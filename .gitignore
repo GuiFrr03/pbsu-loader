@@ -21,3 +21,4 @@ PBSLoaderCommonExtra.Shaders/UserSettings/
 PBSLoaderCommonExtra.Shaders/obj/
 PBSLoaderCommonExtra.Shaders/*.csproj
 PBSLoaderCommonExtra.Shaders/*.sln
+graphify-out

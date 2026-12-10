@@ -227,6 +227,7 @@ public sealed class LightsDoorsSkinsRouteTests : IDisposable
     {
         TestGlb glb = SampleBus.Glb();
         int camDriver = glb.Node("CamMotorista", new[] { -0.7f, 2.0f, 4.8f });
+        glb.Node("BancoMotorista", new[] { -0.7f, 1.15f, 4.9f });
         glb.Node("CamPassageiro", new[] { 0.0f, 1.9f, -1.0f });
         glb.Node("EspelhoEsq", new[] { -1.35f, 1.85f, 5.2f });
         glb.Node("EspelhoDir", new[] { 1.35f, 1.85f, 5.2f });
@@ -246,6 +247,9 @@ public sealed class LightsDoorsSkinsRouteTests : IDisposable
             espelho_esquerdo = "EspelhoEsq"
             espelho_direito = "EspelhoDir"
             espelho_meio = "EspelhoMeio"
+
+            [banco_motorista]
+            no = "BancoMotorista"
 
             [[monitor]]
             tela = "TelaRe"
@@ -275,6 +279,7 @@ public sealed class LightsDoorsSkinsRouteTests : IDisposable
 
         string ini = File.ReadAllText(Path.Combine(_buses, "onibus-teste" + ShellGenerator.IniSuffix));
         Assert.Contains("[posDriverHead]", ini);
+        Assert.Contains("[posDriverHumanoid]", ini);
         Assert.Contains("[posPassengerCam1]", ini);
         Assert.Contains("[leftMirror]", ini);
         Assert.Contains("[rightMirror]", ini);

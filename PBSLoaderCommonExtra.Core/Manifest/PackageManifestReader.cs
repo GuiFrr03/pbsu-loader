@@ -65,7 +65,7 @@ public static class PackageManifestReader
         ["classico"] = SoundMode.Classic, ["fmod"] = SoundMode.Fmod,
     };
 
-    static readonly string[] TableNames = { "modelo", "chassi", "rodas", "volante", "bancos", "som", "skins", "cameras" };
+    static readonly string[] TableNames = { "modelo", "chassi", "rodas", "volante", "bancos", "banco_motorista", "som", "skins", "cameras" };
     const string DoorsArrayName = "portas";
     const string StateArrayName = "estado";
     const string ParameterArrayName = "parametro";
@@ -123,6 +123,7 @@ public static class PackageManifestReader
         WheelsSection? wheels = ReadWheels(Required(tables, "rodas", diagnostics), chassis, diagnostics);
         SteeringWheelSection? steering = Optional(tables, "volante") is { } s ? ReadSteeringWheel(s, diagnostics) : null;
         SeatsSection? seats = Optional(tables, "bancos") is { } b ? ReadSeats(b, diagnostics) : null;
+        DriverSeatSection? driverSeat = Optional(tables, "banco_motorista") is { } ds ? ReadDriverSeat(ds, diagnostics) : null;
         SoundPackageSection? sound = Optional(tables, "som") is { } sm ? ReadSound(sm, packageDirectory, diagnostics) : null;
         SkinsSection? skins = Optional(tables, "skins") is { } sk ? ReadSkins(sk, packageDirectory, diagnostics) : null;
         CamerasSection? cameras = Optional(tables, "cameras") is { } cm ? ReadCameras(cm, diagnostics) : null;
@@ -152,7 +153,7 @@ public static class PackageManifestReader
         if (hasErrors || model is null || chassis is null || wheels is null)
             return new ManifestReadResult(null, diagnostics);
 
-        var manifest = new PackageManifest(format!.Value, id!, name!, author!, version!, model, chassis, wheels, steering, doors, seats, values, parts, buttons, animations, clips, screens, sound, lights, skins, cameras, monitors, standingAreas);
+        var manifest = new PackageManifest(format!.Value, id!, name!, author!, version!, model, chassis, wheels, steering, doors, seats, values, parts, buttons, animations, clips, screens, sound, lights, skins, cameras, monitors, standingAreas, driverSeat);
         return new ManifestReadResult(manifest, diagnostics);
     }
 
@@ -284,6 +285,14 @@ public static class PackageManifestReader
         string? prefix = reader.String("prefixo", required: true);
         reader.ReportUnknownKeys();
         return prefix is null ? null : new SeatsSection(prefix);
+    }
+
+    static DriverSeatSection? ReadDriverSeat(TomlSection section, ICollection<PackageDiagnostic> diagnostics)
+    {
+        var reader = new SectionReader(section, FileName, diagnostics);
+        string? node = reader.String("no", required: true);
+        reader.ReportUnknownKeys();
+        return node is null ? null : new DriverSeatSection(node);
     }
 
     static SkinsSection? ReadSkins(TomlSection section, string packageDirectory, ICollection<PackageDiagnostic> diagnostics)

@@ -56,4 +56,5 @@ public sealed record ModelLayout(
     Vector3? WheelFront2Right = null,
     Vector3? WheelRear2Left = null,
     Vector3? WheelRear2Right = null,
-    IReadOnlyList<StandingAreaPlan>? StandingAreas = null);
+    IReadOnlyList<StandingAreaPlan>? StandingAreas = null,
+    Vector3? DriverSeat = null);

@@ -249,6 +249,11 @@ def test_cameras_monitors_and_weather_states_round_trip():
         "espelho_direito": "EspelhoDir",
         "espelho_meio": "EspelhoMeio",
     }
+    assert "banco_motorista" not in data
+
+    bus_driver_seat = onibus(banco_motorista="BancoMotorista")
+    assert pacote.problemas(bus_driver_seat) == []
+    assert tomllib.loads(pacote.pacote_toml(bus_driver_seat))["banco_motorista"] == {"no": "BancoMotorista"}
     assert len(data["monitor"]) == 2
     assert data["monitor"][0]["espelhar"] is True
     assert data["monitor"][0]["fov"] == 110

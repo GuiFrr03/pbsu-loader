@@ -60,7 +60,7 @@ public static class PackageBuilder
     /// versão. Não usa o identificador do módulo compilado: ele muda entre Debug e Release, e o jogo e o ExtraTool
     /// ficariam refazendo as cascas um do outro.
     /// </summary>
-    public const int GeneratorRevision = 11;
+    public const int GeneratorRevision = 12;
 
     /// <summary>Versão do Extra e revisão do gerador, gravadas no registro do build.</summary>
     public static string BuildFingerprint { get; } = $"{ExtraVersion}+g{GeneratorRevision}";

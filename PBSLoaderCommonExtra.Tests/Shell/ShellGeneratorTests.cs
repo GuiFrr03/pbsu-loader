@@ -82,7 +82,16 @@ public class ShellGeneratorTests
         ShellFiles shell = ShellGenerator.Generate(Manifest(steering: false), Layout(steering: false), "p");
 
         Assert.DoesNotContain("posDriverHead", shell.IniText);
+        Assert.DoesNotContain("posDriverHumanoid", shell.IniText);
         Assert.DoesNotContain("steering_wheel", shell.GeneratedFiles["modelo.txt"]);
+    }
+
+    [Fact]
+    public void DriverSeatEmitsDriverHumanoidPosition()
+    {
+        ShellFiles shell = ShellGenerator.Generate(Manifest(), Layout() with { DriverSeat = new Vector3(-0.69f, 1.15f, 5.1f) }, "p");
+
+        Assert.Contains("[posDriverHumanoid]\r\nposX=-0.69\r\nposY=1.15\r\nposZ=5.1\r\n", shell.IniText);
     }
 
     [Fact]

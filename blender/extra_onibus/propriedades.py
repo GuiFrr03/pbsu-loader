@@ -20,6 +20,7 @@ PAPEIS = [
     ("MONITOR", "Monitor ao vivo", "Tela no painel que exibe a imagem de uma câmera (ré, portas, salão)"),
     ("LUZ", "Luz real", "Farol (spot) ou luminária do salão/cabine (ponto) que ilumina o ambiente"),
     ("CAMERA", "Câmera / Espelho", "Cabeça do motorista, câmera de passageiro, retrovisor ou câmera de monitor"),
+    ("BANCO_MOTORISTA", "Banco do Motorista", "Posição do personagem motorista sentado no banco"),
 ]
 FUNCOES_CAMERA = [
     ("monitor", "Câmera para monitor (ré / portas / salão)", "Usada como fonte de um objeto marcado como Monitor ao vivo"),

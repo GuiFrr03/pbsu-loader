@@ -175,6 +175,10 @@ public sealed record DoorSection(
 /// <param name="Prefix">Todo nó cujo nome começa com este prefixo vira um banco.</param>
 public sealed record SeatsSection(string Prefix);
 
+/// <summary>Seção <c>[banco_motorista]</c>: nó opcional do GLB com a posição do personagem motorista sentado.</summary>
+/// <param name="Node">Nome do nó no GLB.</param>
+public sealed record DriverSeatSection(string Node);
+
 /// <summary>Seção <c>[skins]</c>.</summary>
 /// <param name="Folder">Pasta das skins (com arquivos <c>.txt</c> e imagens), relativa à pasta do pacote.</param>
 public sealed record SkinsSection(string Folder);
@@ -238,4 +242,5 @@ public sealed record PackageManifest(
     SkinsSection? Skins = null,
     CamerasSection? Cameras = null,
     IReadOnlyList<MonitorSection>? Monitors = null,
-    IReadOnlyList<StandingAreaSection>? StandingAreas = null);
+    IReadOnlyList<StandingAreaSection>? StandingAreas = null,
+    DriverSeatSection? DriverSeat = null);

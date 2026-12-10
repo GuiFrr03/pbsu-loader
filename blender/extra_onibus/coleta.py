@@ -107,6 +107,8 @@ def montar(cena) -> pacote.Onibus:
         elif papel == "CAMERA":
             if dados.camera_funcao in pacote.CAMERA_FUNCOES:
                 onibus.cameras[dados.camera_funcao] = nome(objeto)
+        elif papel == "BANCO_MOTORISTA":
+            onibus.banco_motorista = nome(objeto)
     onibus.valores = [pacote.Valor(v.nome, v.tipo, v.salvar, v.inicial_ligado if v.tipo == "estado" else v.inicial, v.unidade) for v in extra.valores]
     onibus.clipes = [pacote.Clipe(c.acao.name, c.quando, c.velocidade) for c in extra.clipes if c.acao is not None]
     return onibus
@@ -232,6 +234,9 @@ def problemas_da_cena(cena) -> list:
     for funcao, objetos in cameras_por_funcao.items():
         if len(objetos) > 1:
             erros.append(f'Há {len(objetos)} câmeras marcadas como "{funcao.replace("_", " ")}": {", ".join(objetos)}.')
+    bancos_motorista = sorted(o.name for o in cena.objects if o.extra_onibus.papel == "BANCO_MOTORISTA")
+    if len(bancos_motorista) > 1:
+        erros.append(f'Há {len(bancos_motorista)} objetos marcados como "Banco do Motorista": {", ".join(bancos_motorista)}.')
     for indice, parte in enumerate(cena.extra_onibus.partes, start=1):
         if parte.colecao is None:
             erros.append(f"Parte {indice}: escolha a coleção com as peças dela.")

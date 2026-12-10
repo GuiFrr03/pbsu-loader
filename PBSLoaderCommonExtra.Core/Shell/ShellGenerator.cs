@@ -133,6 +133,9 @@ public static class ShellGenerator
         else if (layout.SteeringWheel is Vector3 steering)
             ini.Section("posDriverHead").Position(steering + new Vector3(0, 0.4f, -0.4f));
 
+        if (layout.DriverSeat is Vector3 driverSeat)
+            ini.Section("posDriverHumanoid").Position(driverSeat);
+
         if (layout.PassengerCam is Vector3 passengerCam)
             ini.Section("posPassengerCam1").Position(passengerCam);
         WriteMirror(ini, "leftMirror", layout.LeftMirror);

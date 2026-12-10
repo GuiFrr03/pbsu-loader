@@ -251,6 +251,7 @@ class Onibus:
     luzes: list[Luz] = field(default_factory=list)
     areas_em_pe: list[AreaEmPe] = field(default_factory=list)
     cameras: dict[str, str] = field(default_factory=dict)
+    banco_motorista: str | None = None
     arquivo_modelo: str = "modelo.glb"
     som_modo: str = "classico"
     som_classico_arquivo: str = ""
@@ -563,6 +564,8 @@ def pacote_toml(onibus: Onibus) -> str:
         for funcao in CAMERA_FUNCOES:
             if funcao in onibus.cameras:
                 linhas.append(f"{funcao} = {_s(onibus.cameras[funcao])}")
+    if onibus.banco_motorista:
+        linhas += ["", "[banco_motorista]", f"no = {_s(onibus.banco_motorista)}"]
     for parte in sorted(onibus.partes, key=lambda p: p.indice):
         linhas += ["", "[[parte]]", f"massa_kg = {_n(parte.massa_kg)}", f"prefixo = {_s(parte.prefixo)}",
                    f"roda_esquerda = {_s(parte.roda_esquerda or '')}", f"roda_direita = {_s(parte.roda_direita or '')}"]

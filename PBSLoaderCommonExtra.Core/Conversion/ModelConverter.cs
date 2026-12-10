@@ -197,6 +197,7 @@ public static class ModelConverter
                      .Concat((manifest.Lights ?? Array.Empty<Interaction.LightSection>()).Select(l => l.Node))
                      .Concat((manifest.StandingAreas ?? Array.Empty<StandingAreaSection>()).Select(a => a.Node))
                      .Concat(cameraNodes)
+                     .Concat(manifest.DriverSeat is { } driverSeat ? new[] { driverSeat.Node } : Enumerable.Empty<string>())
                      .Concat(monitorNodes)
                      .Distinct(StringComparer.Ordinal))
             FindSingle(document, node, manifest.Model.File, diagnostics);
@@ -518,6 +519,7 @@ public static class ModelConverter
             .ToList();
 
         Vector3? driverHead = MeasureOptionalPosition(document, world, manifest.Cameras?.DriverHead);
+        Vector3? driverSeatPos = MeasureOptionalPosition(document, world, manifest.DriverSeat?.Node);
         Vector3? passengerCam = MeasureOptionalPosition(document, world, manifest.Cameras?.PassengerCam);
         PoseLayout? leftMirror = MeasureOptionalPose(document, world, manifest.Cameras?.LeftMirror);
         PoseLayout? rightMirror = MeasureOptionalPose(document, world, manifest.Cameras?.RightMirror);
@@ -560,7 +562,7 @@ public static class ModelConverter
             bounds!.Value.Min, bounds.Value.Max, partLayouts.Count > 0 ? partLayouts : null,
             driverHead, passengerCam, leftMirror, rightMirror, middleMirror,
             front2Left, front2Right, rear2Left, rear2Right,
-            standingAreas.Count > 0 ? standingAreas : null);
+            standingAreas.Count > 0 ? standingAreas : null, driverSeatPos);
     }
 
     static List<StandingAreaPlan> MeasureStandingAreas(PackageManifest manifest, GltfDocument document,
