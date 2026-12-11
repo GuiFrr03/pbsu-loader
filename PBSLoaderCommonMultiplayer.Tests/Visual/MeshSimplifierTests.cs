@@ -43,6 +43,53 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         }
 
         [Fact]
+        public void AggressiveSimplificationDoesNotEatOpenSheetsOrCorners()
+        {
+            MeshData plane = MeshShapes.Plane(12);
+            MeshData simple = MeshSimplifier.Simplify(plane, 0.01);
+
+            MeshBinary.Validate(simple);
+            Assert.True(simple.TriangleCount >= 2);
+            foreach ((float x, float z) in new[] { (0f, 0f), (1f, 0f), (0f, 1f), (1f, 1f) })
+                Assert.Contains(Enumerable.Range(0, simple.VertexCount), i => simple.Positions[3 * i] == x && simple.Positions[3 * i + 2] == z);
+            Assert.Equal(1.0, Area(simple), 3);
+        }
+
+        [Fact]
+        public void DetachedQuadsAndNonManifoldCreaseSurviveAggressiveRatio()
+        {
+            // Três chapas soltas mais uma junção em T (aresta com 3 triângulos): nenhuma pode sumir ao pedir alvo menor.
+            var positions = new float[]
+            {
+                0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1,
+                3, 0, 0, 4, 0, 0, 4, 0, 1, 3, 0, 1,
+                6, 0, 0, 7, 0, 0, 7, 0, 1, 6, 0, 1,
+                0, 0, 3, 1, 0, 3, 2, 0, 3,
+                0, 0, 4, 1, 0, 4, 2, 0, 4,
+                0, 1, 3, 1, 1, 3, 2, 1, 3,
+                0, 0, 2, 1, 0, 2, 2, 0, 2,
+            };
+            var indices = new[]
+            {
+                0, 2, 1, 0, 3, 2,
+                4, 6, 5, 4, 7, 6,
+                8, 10, 9, 8, 11, 10,
+                12, 15, 13, 13, 15, 16, 13, 16, 14, 14, 16, 17,
+                12, 13, 18, 13, 19, 18, 13, 14, 19, 14, 20, 19,
+                12, 21, 13, 13, 21, 22, 13, 22, 14, 14, 22, 23,
+            };
+            MeshData simple = MeshSimplifier.Simplify(new MeshData(positions, null, null, new[] { indices }), 0.1);
+
+            MeshBinary.Validate(simple);
+            (float[] min, float[] max) = Bounds(simple);
+            Assert.Equal(0f, min[0]);
+            Assert.Equal(7f, max[0]);
+            Assert.Equal(1f, max[1]);
+            Assert.Equal(4f, max[2]);
+            Assert.Equal(9.0, Area(simple), 3);
+        }
+
+        [Fact]
         public void FlatShadedCubeStillSimplifies()
         {
             MeshData cube = MeshShapes.FlatCube(8);

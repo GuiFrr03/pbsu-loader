@@ -16,10 +16,12 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         const float SameSpotMetres = 2f;
         const float StillMetresPerSecond = 0.5f;
-        const int MenuSubstep = 5;
+        const double MaxFrameMs = 33;
+        const int MenuSubstep = 7;
         static readonly Vector3 ForcedShift = new(-300f, 0f, -300f);
 
         GhostClient? _ghost;
+        GameObject? _observer;
         System.Numerics.Vector3 _mapBeforeShift;
         Vector3 _anchorBeforeShift;
         Vector3 _worldBeforeShift;
@@ -50,8 +52,17 @@ namespace PBSLoaderCommonMultiplayer.Client
                 case 0: WaitFor(() => Game is { AnnouncedSections: > 0, SnapshotsSent: > 10 }, 30, "ônibus anunciado e snapshots saindo", StartGhost, null); break;
                 case 1: WaitFor(() => _ghost!.Joined, 15, "fantasma entrou no servidor", Next, null); break;
                 case 2: WaitFor(() => BothSidesSeeEachOther() && HostIsStill(), 20, "snapshots circulam nos dois sentidos", CheckGhostPosition, "mp_sinc_fantasma"); break;
-                case 3: ForceOriginShift(); break;
-                case 4: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
+                case 3:
+                    Observe();
+                    WaitFor(() => GhostPuppet() is { Stage: PuppetStage.Placeholder } p && p.Visual.State != VisualState.Queued
+                        && p.Visual.State != VisualState.Fetching && StepSeconds > 2, 40, "holograma do fantasma na tela", ReleasePlaceholder, "mp_sinc_holograma");
+                    break;
+                case 4:
+                    Observe();
+                    WaitFor(() => ModelShownOrUnavailable() && StepSeconds > 1, 40, "fantasma montado a partir do LOD2", CheckModel, "mp_sinc_fantoche");
+                    break;
+                case 5: ForceOriginShift(); break;
+                case 6: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
                 case MenuSubstep: WaitForMenu(); break;
             }
         }
@@ -64,7 +75,56 @@ namespace PBSLoaderCommonMultiplayer.Client
             VehicleChoice vehicle = GameRedirect.Selection!.Vehicle with { SectionCount = (byte)Game!.AnnouncedSections };
             Note($"seções anunciadas: {Game.AnnouncedSections}; snapshots enviados: {Game.SnapshotsSent}");
             _ghost = new GhostClient(session.EndPoint, session.CatalogDigest.ToArray(), vehicle, JoinFlow.NowMs);
+            Game.Puppets.HoldPlaceholders = true;
             Next();
+        }
+
+        RemotePuppet? GhostPuppet() => GhostSeenHere() is { } ghost && Game!.Puppets.TryGet(ghost.Id, out RemotePuppet puppet) ? puppet : null;
+
+        bool ModelShownOrUnavailable() => GhostPuppet() is { } p && (p.Stage == PuppetStage.Model || p.Visual.State is VisualState.Unavailable or VisualState.Failed);
+
+        // A câmera do jogo pode estar na cabine: uma câmera por cima de todas, na diagonal de trás do fantasma, para a captura.
+        void Observe()
+        {
+            if (GhostPuppet() is not { DistanceToCamera: not null } puppet) return;
+            if (puppet.Root is not { } target) return;
+            if (_observer == null)
+            {
+                _observer = new GameObject("PBSLoaderCommonMultiplayer.TesteCamera");
+                Camera camera = _observer.AddComponent<Camera>();
+                camera.depth = 100;
+                camera.nearClipPlane = 0.3f;
+                camera.farClipPlane = 2000f;
+            }
+            Vector3 focus = target.position + Vector3.up * 1.5f;
+            _observer.transform.position = focus + target.rotation * new Vector3(-9f, 5f, -14f);
+            _observer.transform.LookAt(focus);
+        }
+
+        void ReleasePlaceholder()
+        {
+            RemotePuppet puppet = GhostPuppet()!;
+            Note($"LOD2 do fantasma: {puppet.Visual.State}, caixas {string.Join(" | ", puppet.Visual.Bounds?.Select(b => $"{b.Min} a {b.Max}") ?? new[] { "padrão" })}");
+            Game!.Puppets.HoldPlaceholders = false;
+            Next();
+        }
+
+        void CheckModel()
+        {
+            RemotePuppet puppet = GhostPuppet()!;
+            if (puppet.Visual.State != VisualState.Ready)
+                Note($"o servidor não tem LOD2 deste ônibus ({puppet.Visual.State}); o fantasma ficou no holograma");
+            else Check(puppet.Stage == PuppetStage.Model, "peças do fantasma visíveis");
+            double worst = Game!.Puppets.WorstFrameMs;
+            Check(worst < MaxFrameMs, $"pior quadro do multiplayer com fantoches: {worst:0.0} ms (fila: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
+            DropObserver();
+            Next();
+        }
+
+        void DropObserver()
+        {
+            if (_observer != null && !_observer.WasCollected) UnityEngine.Object.Destroy(_observer);
+            _observer = null;
         }
 
         RemotePlayer? GhostSeenHere() => Game?.Roster.Players.FirstOrDefault(p => p.Name == GhostClient.PlayerName);
@@ -116,6 +176,13 @@ namespace PBSLoaderCommonMultiplayer.Client
                 float drift = System.Numerics.Vector3.Distance(Game.LastSent!.Sections[0].Position, _mapBeforeShift);
                 Check(drift < SameSpotMetres, $"posição de mapa igual antes e depois do deslocamento (diferença {drift:0.00} m)");
             }
+            Transform? ghost = GhostPuppet()?.Root;
+            if (ghost != null)
+            {
+                Vector3 apart = ghost.position - PBSLoaderCommonUtils.Veiculos.Veiculo.Raiz.position;
+                float error = (apart - new Vector3(GhostClient.OffsetMetres, 0, 0)).magnitude;
+                Check(error < SameSpotMetres, $"fantoche continua a {GhostClient.OffsetMetres} m do ônibus no mundo depois do deslocamento (erro {error:0.00} m)");
+            }
             _ghost?.Dispose();
             _ghost = null;
             SceneManager.LoadScene(0);
@@ -124,6 +191,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         protected override void BeforeQuit()
         {
+            DropObserver();
             _ghost?.Dispose();
             _ghost = null;
             base.BeforeQuit();

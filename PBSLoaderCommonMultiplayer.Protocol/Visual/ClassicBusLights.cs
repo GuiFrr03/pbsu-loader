@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
 
 namespace PBSLoaderCommonMultiplayer.Protocol.Visual
 {
@@ -31,6 +32,25 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             }
             return null;
         }
+
+        /// <summary>O bit do snapshot que acende a marca, ou <see cref="LightFlags.None"/> para marca sem bit (luz 5 em diante).</summary>
+        public static LightFlags FlagOf(string mark) => mark switch
+        {
+            "brake" => LightFlags.Brake,
+            "brake2" => LightFlags.Brake2,
+            "reverse" => LightFlags.Reverse,
+            "left_blinker" => LightFlags.LeftBlinker,
+            "right_blinker" => LightFlags.RightBlinker,
+            "low_beam" => LightFlags.LowBeam,
+            "high_beam" => LightFlags.HighBeam,
+            "stop_request" => LightFlags.StopRequest,
+            "electric" => LightFlags.Electric,
+            "light_1" => LightFlags.Light1,
+            "light_2" => LightFlags.Light2,
+            "light_3" => LightFlags.Light3,
+            "light_4" => LightFlags.Light4,
+            _ => LightFlags.None,
+        };
 
         /// <summary>A chave de <c>[specialTextures]</c> com a textura acesa da marca.</summary>
         public static string LitTextureKey(string mark) => mark == "stop_request" ? "stopRequestLightsOn" : "externalLightsOn";

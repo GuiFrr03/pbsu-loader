@@ -19,7 +19,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Func<long> _clockMs;
         int _announcedGeneration = -1;
 
-        internal SessionClient(ServerConnection connection, Welcome welcome, VehicleChoice vehicle, Func<long> clockMs)
+        internal SessionClient(ServerConnection connection, Welcome welcome, VehicleChoice vehicle, Func<long> clockMs, ContentSession content)
         {
             _connection = connection;
             _clockMs = clockMs;
@@ -27,6 +27,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (!Roster.Start(welcome)) throw new InvalidOperationException("server welcome has an invalid snapshot rate");
             _pacer = new SnapshotPacer(Roster.SnapshotRateHz);
             _capture = new LocalVehicleCapture(Anchor);
+            Puppets = new PuppetDirector(Roster, Anchor, content);
             Roster.PlayerAdded += LogJoined;
             Roster.PlayerRemoved += LogLeft;
             connection.SessionPacket = Receive;
@@ -35,6 +36,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal RemoteRoster Roster { get; } = new();
 
         internal MapAnchor Anchor { get; } = new();
+
+        internal PuppetDirector Puppets { get; }
 
         /// <summary>Seções anunciadas ao servidor no último <see cref="ChangeVehicle"/>, ou 0 antes dele.</summary>
         internal int AnnouncedSections { get; private set; }
@@ -49,10 +52,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void Receive(ReadOnlySpan<byte> packet) => Roster.Apply(packet, _clockMs());
 
-        /// <summary>Um quadro: a âncora existe desde a troca de cena; com o ônibus na pista, anuncia e manda snapshot.</summary>
+        /// <summary>Um quadro: a âncora existe desde a troca de cena e os fantoches andam; com o ônibus na pista, anuncia e manda snapshot.</summary>
         internal void Tick(long nowMs)
         {
             Anchor.Ensure();
+            Puppets.Tick(nowMs);
             if (Sdk.Fase != Fase.Dirigindo) return;
             int sections = _capture.Sections(nowMs);
             if (sections == 0) return;
@@ -78,6 +82,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         public void Dispose()
         {
             _connection.SessionPacket = null;
+            Puppets.Dispose();
             Roster.PlayerAdded -= LogJoined;
             Roster.PlayerRemoved -= LogLeft;
             Roster.Clear();

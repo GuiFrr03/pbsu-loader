@@ -18,6 +18,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
         const double BoundaryWeight = 1000;
         const double LengthTieBreak = 1e-3;
         const double MinFlipCosine = 0.2;
+        const double MinBoundaryStraightCosine = 0.9;
         const int MinTriangles = 8;
 
         readonly MeshData _mesh;
@@ -33,6 +34,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
         readonly int[] _stamp;
         readonly bool[] _boundaryWeld;
         readonly HashSet<(int, int)> _boundaryEdges = new();
+        readonly Dictionary<int, int> _incidentCounts = new();
         readonly PriorityQueue<Candidate, double> _queue = new();
         int _liveTriangles;
 
@@ -203,14 +205,69 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
 
         bool CanCollapse(int from, int to)
         {
-            int shared = 0;
+            int shared = 0, unshared = 0;
             foreach (int t in _trianglesOf[from])
             {
                 if (_deadTriangle[t]) continue;
                 if (Touches(t, to)) shared++;
-                else if (Flips(t, from, to)) return false;
+                else
+                {
+                    unshared++;
+                    if (Flips(t, from, to)) return false;
+                }
             }
-            return shared > 0 && PassesLinkCondition(from, to, shared);
+            return shared > 0 && unshared > 0 && PreservesBoundary(from, to) && PassesLinkCondition(from, to, shared);
+        }
+
+        // Vértice de borda só desliza ao longo de uma borda quase reta; quinas e junções ficam fixas para não encolher chapas abertas.
+        bool PreservesBoundary(int from, int to)
+        {
+            _incidentCounts.Clear();
+            foreach (int t in _trianglesOf[from])
+            {
+                if (_deadTriangle[t]) continue;
+                for (int k = 0; k < 3; k++)
+                {
+                    int w = Weld(t, k);
+                    if (w != from) _incidentCounts[w] = _incidentCounts.TryGetValue(w, out int count) ? count + 1 : 1;
+                }
+            }
+            int openCount = 0, nonManifoldCount = 0;
+            int openOther = -1, nonManifoldOther = -1;
+            bool toIsOpen = false, toIsNonManifold = false;
+            foreach (KeyValuePair<int, int> pair in _incidentCounts)
+            {
+                if (pair.Value == 2) continue;
+                if (pair.Value == 1)
+                {
+                    openCount++;
+                    if (pair.Key == to) toIsOpen = true;
+                    else openOther = pair.Key;
+                }
+                else
+                {
+                    nonManifoldCount++;
+                    if (pair.Key == to) toIsNonManifold = true;
+                    else nonManifoldOther = pair.Key;
+                }
+            }
+            if (openCount == 0 && nonManifoldCount == 0) return true;
+            if (openCount > 0) return toIsOpen && openCount == 2 && nonManifoldCount == 0 && IsStraightBoundary(from, to, openOther);
+            return toIsNonManifold && nonManifoldCount == 2 && IsStraightBoundary(from, to, nonManifoldOther);
+        }
+
+        bool IsStraightBoundary(int from, int to, int other)
+        {
+            double ux = _weldPositions[3 * to] - _weldPositions[3 * from];
+            double uy = _weldPositions[3 * to + 1] - _weldPositions[3 * from + 1];
+            double uz = _weldPositions[3 * to + 2] - _weldPositions[3 * from + 2];
+            double vx = _weldPositions[3 * other] - _weldPositions[3 * from];
+            double vy = _weldPositions[3 * other + 1] - _weldPositions[3 * from + 1];
+            double vz = _weldPositions[3 * other + 2] - _weldPositions[3 * from + 2];
+            double uLen = Math.Sqrt(ux * ux + uy * uy + uz * uz);
+            double vLen = Math.Sqrt(vx * vx + vy * vy + vz * vz);
+            if (uLen < 1e-12 || vLen < 1e-12) return true;
+            return (ux * vx + uy * vy + uz * vz) / (uLen * vLen) <= -MinBoundaryStraightCosine;
         }
 
         // Condição de ligação: os vizinhos em comum são só os vértices opostos dos triângulos que somem; mais que isso

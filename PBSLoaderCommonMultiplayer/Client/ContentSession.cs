@@ -68,6 +68,10 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal IPEndPoint EndPoint => _endPoint;
 
+        internal ContentClient Client => _client;
+
+        internal string ContentRoot => _contentRoot;
+
         /// <summary>Se o servidor ainda anuncia o mesmo endereço e o mesmo catálogo desta sessão.</summary>
         internal bool Matches(ServerEntry server) =>
             server == Server && Equals(server.EndPoint, _endPoint) && server.Info?.CatalogSha256 is byte[] digest && digest.AsSpan().SequenceEqual(_digest);
@@ -300,7 +304,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _client.Dispose();
         }
 
-        sealed class Progress : IProgress<long>
+        internal sealed class Progress : IProgress<long>
         {
             readonly Action<long> _report;
 

@@ -161,10 +161,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         string? StartGame(ServerConnection connection, JoinHandshake handshake)
         {
             GameSelection? selection = GameRedirect.Selection;
-            if (selection == null) return "A sessão foi encerrada; volte e escolha o ônibus de novo.";
+            ContentSession? session = _session;
+            if (selection == null || session == null) return "A sessão foi encerrada; volte e escolha o ônibus de novo.";
             try
             {
-                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds);
+                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds, session);
                 return null;
             }
             catch (InvalidOperationException e)
