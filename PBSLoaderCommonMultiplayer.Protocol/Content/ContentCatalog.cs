@@ -12,7 +12,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
 
     /// <summary>
     /// Ônibus que o servidor oferece. <see cref="Id"/> é o nome do <c>.ini</c>, o mesmo que vai no <c>VehicleChoice</c>;
-    /// <see cref="Folder"/> é o <c>baseDir</c>; <see cref="Preview"/> é um caminho dentro do item.
+    /// <see cref="Folder"/> é o <c>baseDir</c>; <see cref="Preview"/> é um caminho dentro do item. <see cref="Visual"/> são os
+    /// itens do pacote de visualização, do LOD0 ao LOD2, ou null enquanto o ônibus não foi exportado.
     /// </summary>
     public sealed record CatalogVehicle(
         string Id,
@@ -22,7 +23,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         long TotalBytes,
         string? Preview,
         string? AuthorUrl,
-        IReadOnlyList<string> Skins);
+        IReadOnlyList<string> Skins,
+        IReadOnlyList<CatalogItem>? Visual = null);
+
+    /// <summary>Referência a um item: o hash do manifesto dele e o tamanho total dos arquivos.</summary>
+    public sealed record CatalogItem(string ManifestSha256, long TotalBytes);
 
     /// <summary>O que o servidor oferece. <see cref="ContentBaseUrl"/> aponta para outra hospedagem dos manifestos e blocos.</summary>
     public sealed record ContentCatalog(
@@ -118,7 +123,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             if (vehicle.Skins.Count > MaxSkinsPerVehicle) throw Reject("too many skins: " + vehicle.Id);
             foreach (string skin in vehicle.Skins)
                 if (!TextRules.IsValidIdentifier(skin)) throw Reject("invalid skin: " + vehicle.Id);
+            if (vehicle.Visual == null) return;
+            if (vehicle.Visual.Count != VisualLevels) throw Reject("invalid visual levels: " + vehicle.Id);
+            foreach (CatalogItem level in vehicle.Visual) CheckManifestReference(level?.ManifestSha256 ?? "", level?.TotalBytes ?? -1);
         }
+
+        /// <summary>LOD0, LOD1 e LOD2.</summary>
+        public const int VisualLevels = 3;
 
         static void CheckManifestReference(string sha256, long totalBytes)
         {
@@ -149,6 +160,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             json.WriteStartArray("skins");
             foreach (string skin in vehicle.Skins) json.WriteStringValue(skin);
             json.WriteEndArray();
+            if (vehicle.Visual != null)
+            {
+                json.WriteStartArray("visual");
+                foreach (CatalogItem level in vehicle.Visual)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("manifestSha256", level.ManifestSha256);
+                    json.WriteNumber("totalBytes", level.TotalBytes);
+                    json.WriteEndObject();
+                }
+                json.WriteEndArray();
+            }
             json.WriteEndObject();
         }
 
@@ -187,7 +210,20 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                 vehicle.GetProperty("totalBytes").GetInt64(),
                 OptionalString(vehicle, "preview"),
                 OptionalString(vehicle, "authorUrl"),
-                skins);
+                skins,
+                VisualFromJson(vehicle));
+        }
+
+        static List<CatalogItem>? VisualFromJson(JsonElement vehicle)
+        {
+            if (!vehicle.TryGetProperty("visual", out JsonElement visual)) return null;
+            var levels = new List<CatalogItem>();
+            foreach (JsonElement level in visual.EnumerateArray())
+            {
+                if (levels.Count >= VisualLevels) throw Reject("invalid visual levels");
+                levels.Add(new CatalogItem(level.GetProperty("manifestSha256").GetString()!, level.GetProperty("totalBytes").GetInt64()));
+            }
+            return levels;
         }
 
         static string? OptionalString(JsonElement element, string name) =>

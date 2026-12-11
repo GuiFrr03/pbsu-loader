@@ -7,6 +7,8 @@ using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonMultiplayer.Server.Config;
 using PBSLoaderCommonMultiplayer.Server.Logging;
+using PBSLoaderCommonMultiplayer.Server.Visual;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
 
 namespace PBSLoaderCommonMultiplayer.Server.Content
 {
@@ -21,6 +23,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
         public const string CatalogFileName = "catalogo.json";
         public const string ManifestFolder = "manifestos";
         public const string ChunkFolder = "blocos";
+        public const string RawVisualFolder = "visual-bruto";
+        public const string VisualFolder = "visual";
 
         sealed record BusGroup(string Folder, List<(string Ini, ClassicModIni Data)> Variants);
 
@@ -56,11 +60,22 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             (ContentManifest mapManifest, string mapSha) = BuildItem(content, content.MapFolder, new[] { mapFile, mapFolder! }, ContentKind.Map,
                 config.MapName, sink, report);
             var vehicles = new List<CatalogVehicle>();
+            var withoutVisual = new List<string>();
             foreach (BusGroup group in groups)
             {
                 IEnumerable<string> entries = group.Variants.Select(v => v.Ini).Append(group.Folder);
                 (ContentManifest manifest, string sha) = BuildItem(content, content.BusFolder, entries, ContentKind.Bus, group.Folder, sink, report);
-                vehicles.AddRange(group.Variants.Select(v => Describe(v.Ini, v.Data, group.Folder, manifest, sha)));
+                foreach ((string ini, ClassicModIni data) in group.Variants)
+                {
+                    List<CatalogItem>? visual = BuildVisual(content, sha, ini, sink, report);
+                    if (visual == null) withoutVisual.Add(ini);
+                    vehicles.Add(Describe(ini, data, group.Folder, manifest, sha) with { Visual = visual });
+                }
+            }
+            if (withoutVisual.Count > 0)
+            {
+                report.WriteLine($"Sem pacote de visualização: {string.Join(", ", withoutVisual)}. Para exportar, abra o jogo com "
+                    + $"--pbsloadercommonmultiplayer-exportar=\"{Path.GetFullPath(content.PreparedFolder)}\" e rode o preparar de novo.");
             }
 
             var catalog = new ContentCatalog(config.ServerName, content.BaseUrl, utcNow(),
@@ -84,6 +99,41 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             report.WriteLine($"{name}: {result.Manifest.Files.Count} arquivos, {Megabytes(result.Manifest.TotalBytes)} MB, guardado {Megabytes(stored)} MB");
             foreach (string skipped in result.Skipped) report.WriteLine("  pulado: " + skipped);
             return (result.Manifest, sha);
+        }
+
+        // O jogo exporta o pacote bruto em visual-bruto/<sha do item completo>/<id sem .ini>: se o mod mudar, o hash muda e a
+        // exportação velha deixa de ser achada. Exportação quebrada conta como ausente, para não segurar os outros ônibus.
+        static List<CatalogItem>? BuildVisual(ContentConfig content, string busSha, string ini, IChunkSink sink, TextWriter report)
+        {
+            string stem = Path.GetFileNameWithoutExtension(ini);
+            string raw = Path.Combine(content.PreparedFolder, RawVisualFolder, busSha, stem);
+            if (!File.Exists(Path.Combine(raw, VisualPackageFiles.Description))) return null;
+            try
+            {
+                VisualPackage package = VisualLodBuilder.ReadRaw(raw);
+                report.WriteLine($"{ini}, pacote de visualização:");
+                var levels = new List<CatalogItem>();
+                for (int lod = 0; lod < VisualLodBuilder.Levels.Count; lod++)
+                {
+                    string folder = raw;
+                    VisualPackage level = package;
+                    if (lod > 0)
+                    {
+                        folder = Path.Combine(content.PreparedFolder, VisualFolder, busSha, stem, "lod" + lod.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        VisualLodBuilder.WriteLevel(package, raw, lod, folder);
+                        level = VisualLodBuilder.ReadLevel(folder);
+                    }
+                    (ContentManifest manifest, string sha) = BuildItem(content, folder, VisualPackageFiles.All(level), ContentKind.Visual,
+                        "LOD" + lod.ToString(System.Globalization.CultureInfo.InvariantCulture), sink, report);
+                    levels.Add(new CatalogItem(sha, manifest.TotalBytes));
+                }
+                return levels;
+            }
+            catch (Exception e) when (e is ContentRejectedException or IOException or UnauthorizedAccessException)
+            {
+                report.WriteLine($"{ini}: pacote de visualização recusado ({e.Message}); exporte esse ônibus de novo.");
+                return null;
+            }
         }
 
         static string? ReadMapFolder(string mapsRoot, string mapFile, List<string> errors)

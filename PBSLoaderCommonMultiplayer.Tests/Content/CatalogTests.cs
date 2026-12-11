@@ -62,6 +62,9 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
             Catalog with { Vehicles = new[] { Bus with { Skins = Enumerable.Repeat("p.png", CatalogJson.MaxSkinsPerVehicle + 1).ToArray() } } },
             Catalog with { Vehicles = new[] { Bus, Bus with { Id = "ONIBUS A.INI" } } },
             Catalog with { Vehicles = Enumerable.Range(0, CatalogJson.MaxVehicles + 1).Select(i => Bus with { Id = $"b{i}.ini" }).ToArray() },
+            Catalog with { Vehicles = new[] { Bus with { Visual = new[] { new CatalogItem(Hash('c'), 1), new CatalogItem(Hash('d'), 1) } } } },
+            Catalog with { Vehicles = new[] { Bus with { Visual = new[] { new CatalogItem(Hash('c'), 1), new CatalogItem("x", 1), new CatalogItem(Hash('e'), 1) } } } },
+            Catalog with { Vehicles = new[] { Bus with { Visual = new[] { new CatalogItem(Hash('c'), 1), new CatalogItem(Hash('d'), -1), null! } } } },
         };
 
         [Theory]
@@ -80,6 +83,20 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
         public void MalformedCatalogJsonIsRejected(string json)
         {
             Assert.Throws<ContentRejectedException>(() => CatalogJson.Read(Encoding.UTF8.GetBytes(json)));
+        }
+
+        [Fact]
+        public void VisualLevelsRoundTripAndAreCapped()
+        {
+            var visual = new[] { new CatalogItem(Hash('c'), 10), new CatalogItem(Hash('d'), 5), new CatalogItem(Hash('e'), 1) };
+            ContentCatalog withVisual = Catalog with { Vehicles = new[] { Bus with { Visual = visual } } };
+            Assert.Equal(visual, CatalogJson.Read(CatalogJson.Write(withVisual)).Vehicles[0].Visual);
+
+            string json = Encoding.UTF8.GetString(CatalogJson.Write(withVisual));
+            string level = "{\"manifestSha256\":\"" + Hash('f') + "\",\"totalBytes\":1}";
+            string four = json.Replace("\"visual\": [", "\"visual\": [" + level + ",");
+            Assert.NotEqual(json, four);
+            Assert.Equal("invalid visual levels", Assert.Throws<ContentRejectedException>(() => CatalogJson.Read(Encoding.UTF8.GetBytes(four))).Message);
         }
 
         [Fact]

@@ -148,7 +148,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             for (int n = 2; ; n++)
             {
                 string suffix = $" ({n})";
-                string candidate = name.Substring(0, Math.Min(name.Length, ProtocolLimits.MaxNameChars - suffix.Length)) + suffix;
+                int cut = Math.Min(name.Length, ProtocolLimits.MaxNameChars - suffix.Length);
+                if (cut > 0 && cut < name.Length && char.IsHighSurrogate(name[cut - 1])) cut--;
+                string candidate = name.Substring(0, cut) + suffix;
                 if (!Taken(candidate)) return candidate;
             }
         }

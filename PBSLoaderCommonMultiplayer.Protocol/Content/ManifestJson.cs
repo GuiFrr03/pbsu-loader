@@ -100,12 +100,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                 file.GetProperty("sha256").GetString()!, chunks);
         }
 
-        static string KindName(ContentKind kind) => kind == ContentKind.Bus ? "bus" : "map";
+        internal static string KindName(ContentKind kind) => kind switch
+        {
+            ContentKind.Bus => "bus",
+            ContentKind.Map => "map",
+            _ => "visual",
+        };
 
         static ContentKind KindFrom(string? name) => name switch
         {
             "bus" => ContentKind.Bus,
             "map" => ContentKind.Map,
+            "visual" => ContentKind.Visual,
             _ => throw new ContentRejectedException("unknown kind"),
         };
     }

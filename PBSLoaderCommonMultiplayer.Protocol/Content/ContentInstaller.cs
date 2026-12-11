@@ -33,7 +33,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
             {
                 json.WriteStartObject();
-                json.WriteString("kind", manifest.Kind == ContentKind.Bus ? "bus" : "map");
+                json.WriteString("kind", ManifestJson.KindName(manifest.Kind));
                 json.WriteString("name", manifest.Name);
                 json.WriteString("server", origin.Server);
                 json.WriteString("manifestSha256", origin.ManifestSha256);

@@ -8,6 +8,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     {
         Bus = 1,
         Map = 2,
+        Visual = 3,
     }
 
     /// <summary>

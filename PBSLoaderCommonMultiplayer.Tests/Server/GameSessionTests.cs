@@ -174,6 +174,18 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
         }
 
         [Fact]
+        public void NumberedNamesDoNotSplitAnEmoji()
+        {
+            var h = new SessionHarness();
+            string name = new string('A', 19) + "\U0001F600BCD";
+            h.Join(name);
+            h.Join(name);
+            int observer = h.Join("Bia");
+            List<string> names = Welcome.Decode(h.Transport.To(observer, MessageType.Welcome).Single()).Players.Select(p => p.Name).ToList();
+            Assert.Contains(new string('A', 19) + " (2)", names);
+        }
+
+        [Fact]
         public void IPv6AddressesAreGroupedBySlash64()
         {
             var h = new SessionHarness(maxPerAddress: 2);

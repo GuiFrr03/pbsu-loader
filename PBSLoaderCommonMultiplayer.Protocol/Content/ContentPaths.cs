@@ -24,12 +24,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         // O jogo abre os arquivos do mod pela API Win32 sem prefixo de caminho longo.
         const int MaxAbsolutePathChars = 259;
 
-        // Só o que um mod clássico usa (levantamento de L:\mods no ADR-MP2). Nada que execute: .dll, .exe, .lua,
-        // .zip e .rar ficam de fora, e o carregador de scripts nunca é acionado pela rede.
+        // Só o que um mod clássico usa (levantamento de L:\mods no ADR-MP2), mais a malha e a textura do pacote de
+        // visualização. Nada que execute: .dll, .exe, .lua, .zip e .rar ficam de fora, e o carregador de scripts nunca é
+        // acionado pela rede.
         static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
             ".ini", ".txt", ".json", ".3ds", ".obj", ".mtl", ".glb",
             ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".pbscompressed", ".ogg", ".wav",
+            ".pbsmesh", ".pbstex",
         };
 
         static StringComparison PathComparison =>
