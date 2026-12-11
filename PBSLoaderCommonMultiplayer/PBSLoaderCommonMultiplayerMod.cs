@@ -17,17 +17,18 @@ namespace PBSLoaderCommonMultiplayer
         internal const string ModName = "PBSLoaderCommonMultiplayer";
         const string ExportFlag = "--pbsloadercommonmultiplayer-exportar=";
         const string ScreenTestFlag = "--pbsloadercommonmultiplayer-teste-telas=";
+        const string EntryTestFlag = "--pbsloadercommonmultiplayer-teste-entrada=";
         const string ScreenTestNoCopyFlag = "--pbsloadercommonmultiplayer-teste-sem-copia";
         const string InterfaceName = "PBSLoaderCommonInterface";
         static readonly Version MinimumInterface = new(0, 9, 0);
 
         VisualExportRun? _export;
         MultiplayerFlow? _flow;
-        ScreenSelfTest? _screenTest;
+        SelfTestBase? _selfTest;
 
         public override void OnInitializeMelon()
         {
-            if (!Sdk.Requer("2.2", ModName)) return;
+            if (!Sdk.Requer("2.2.1", ModName)) return;
             VerifyContentCodec();
             string? preparedFolder = ArgumentValue(ExportFlag);
             if (preparedFolder != null)
@@ -40,13 +41,28 @@ namespace PBSLoaderCommonMultiplayer
             _flow = new MultiplayerFlow();
             Sdk.Quadro += _flow.Tick;
             string? screenTest = ArgumentValue(ScreenTestFlag);
-            if (screenTest == null) return;
+            string? entryTest = ArgumentValue(EntryTestFlag);
+            if (screenTest != null) _selfTest = new ScreenSelfTest(_flow, screenTest);
+            else if (entryTest != null) _selfTest = new EntrySelfTest(_flow, entryTest);
+            if (_selfTest == null) return;
             _flow.CopyFromPlayerMods = !Environment.GetCommandLineArgs().Contains(ScreenTestNoCopyFlag, StringComparer.OrdinalIgnoreCase);
-            _screenTest = new ScreenSelfTest(_flow, screenTest);
-            Sdk.Quadro += _screenTest.Tick;
+            Sdk.Quadro += _selfTest.Tick;
         }
 
-        public override void OnDeinitializeMelon() => _flow?.Dispose();
+        // Antes do OnDestroy do MepPrefs, que grava e fecha o INI do jogo: depois dele a restauração não teria onde gravar.
+        public override void OnApplicationQuit() => Shutdown();
+
+        public override void OnDeinitializeMelon() => Shutdown();
+
+        void Shutdown()
+        {
+            if (_selfTest != null) Sdk.Quadro -= _selfTest.Tick;
+            _selfTest = null;
+            if (_flow == null) return;
+            Sdk.Quadro -= _flow.Tick;
+            _flow.Dispose();
+            _flow = null;
+        }
 
         bool InterfaceIsRecentEnough()
         {

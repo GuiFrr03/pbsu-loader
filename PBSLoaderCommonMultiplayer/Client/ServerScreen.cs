@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using MelonLoader;
 using PBSLoaderCommonInterface;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonUtils;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -16,6 +17,8 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         internal static readonly string[] Steps = { "Servidor", "Conteúdo", "Veículo", "Linha" };
         const string FavoritesKey = "favoritos";
+        const string NameKey = "nome";
+        const string DefaultName = "Jogador";
 
         static readonly Stopwatch Clock = Stopwatch.StartNew();
 
@@ -23,6 +26,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly ServerQueryTransport _transport;
         readonly Action<ServerEntry> _openContent;
         string _newAddress = "";
+        string _playerName;
         string? _transportError;
 
         internal ServerScreen(Action<ServerEntry> openContent)
@@ -31,6 +35,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _saved = Salvos.Global(PBSLoaderCommonMultiplayerMod.ModName);
             Servers = new ServerList(() => Clock.ElapsedMilliseconds, () => BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
             Servers.LoadFavorites(_saved.Ler<string[]>(FavoritesKey, Array.Empty<string>()));
+            _playerName = _saved.Ler<string>(NameKey, DefaultName) ?? DefaultName;
             _transport = new ServerQueryTransport((from, packet) => Servers.Receive(from, packet));
             Screen = Build();
         }
@@ -39,9 +44,34 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal TelaCheia Screen { get; }
 
-        internal ServerEntry? Selected { get; set; }
+        internal ServerEntry? Selected
+        {
+            get => _selected;
+            set
+            {
+                if (value == _selected) return;
+                _selected = value;
+                Password = "";
+            }
+        }
+
+        ServerEntry? _selected;
 
         internal string NewAddress { get => _newAddress; set => _newAddress = value ?? ""; }
+
+        /// <summary>Nome mostrado aos outros jogadores; só fica salvo se passar em <see cref="TextRules.NormalizePlayerName"/>.</summary>
+        internal string PlayerName
+        {
+            get => _playerName;
+            set
+            {
+                _playerName = value ?? "";
+                if (TextRules.NormalizePlayerName(_playerName) != null) _saved.Gravar(NameKey, _playerName);
+            }
+        }
+
+        /// <summary>Senha do servidor escolhido; some ao trocar de servidor. Só na memória: nunca vai para o disco.</summary>
+        internal string Password { get; set; } = "";
 
         internal void Open()
         {
@@ -140,6 +170,12 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Valor("Conteúdo para baixar", () => Selected!.Info == null ? "—" : Selected.Info.CatalogSha256 == null ? "não" : "sim")
                 .Botao("Lista", RemoveSelected, "Tirar da lista")
                 .FimSe()
+                .Se(() => Selected?.Info?.PasswordRequired == true)
+                .Campo("Senha", () => Password, v => Password = v ?? "", "pedida por este servidor; não fica salva")
+                .FimSe()
+                .Secao("Você")
+                .Campo("Seu nome", () => _playerName, v => PlayerName = v, $"como os outros jogadores veem você (até {Protocol.ProtocolLimits.MaxNameChars} letras)",
+                    v => TextRules.NormalizePlayerName(v) == null ? "Nome vazio, longo demais ou com caractere inválido." : null)
                 .Secao("Adicionar por endereço")
                 .Campo("Endereço", () => _newAddress, v => NewAddress = v, "nome:porta, IP:porta ou [IPv6]:porta; sem porta usa 7777",
                     v => string.IsNullOrWhiteSpace(v) || ServerAddress.TryParse(v, out _, out _) ? null : Error(v))

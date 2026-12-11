@@ -15,12 +15,16 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal const long ConfirmAboveBytes = 100L << 20;
 
         readonly Func<ContentSession?> _session;
+        readonly Func<ContentRow, string?> _enterLine;
+        string? _enterError;
         ContentCatalog? _rowsOf;
         IReadOnlyList<ContentRow> _rows = Array.Empty<ContentRow>();
 
-        internal ContentScreens(Func<ContentSession?> session, Action back)
+        /// <summary><paramref name="enterLine"/> leva o ônibus instalado para a tela de linha; devolve o motivo se não der.</summary>
+        internal ContentScreens(Func<ContentSession?> session, Action back, Func<ContentRow, string?> enterLine)
         {
             _session = session;
+            _enterLine = enterLine;
             Content = BuildContent(back);
             Vehicles = BuildVehicles();
         }
@@ -57,6 +61,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             if (vehicle) SelectedVehicle = row;
             else SelectedContent = row;
+            _enterError = null;
             Session?.Plan(row.Kind, row.ManifestSha256, row.ItemName);
             if (row.Vehicle != null) Session?.Preview(row.Vehicle);
         }
@@ -171,19 +176,29 @@ namespace PBSLoaderCommonMultiplayer.Client
             return "O mapa do servidor é obrigatório para entrar: " + RowSummary(map);
         }
 
+        /// <summary>Por que o último "Escolher linha" não abriu a tela de linha; null se abriu.</summary>
+        internal string? EnterError => _enterError;
+
         string VehicleActionLabel() => ActionLabel(SelectedVehicle, "Escolher linha", "ônibus");
 
-        bool VehicleActionEnabled() => ActionEnabled(SelectedVehicle, installedAction: false);
+        bool VehicleActionEnabled() => ActionEnabled(SelectedVehicle, installedAction: true);
 
         internal void VehicleAction()
         {
-            if (SelectedVehicle != null && StateOf(SelectedVehicle)?.Installed != true) Download(SelectedVehicle);
+            if (SelectedVehicle == null) return;
+            if (StateOf(SelectedVehicle)?.Installed != true)
+            {
+                Download(SelectedVehicle);
+                return;
+            }
+            _enterError = _enterLine(SelectedVehicle);
         }
 
         string VehicleStatus()
         {
             if (SelectedVehicle == null) return "Escolha o ônibus que vai dirigir.";
-            if (StateOf(SelectedVehicle)?.Installed == true) return "Ônibus pronto. A entrada no servidor ainda não está disponível nesta versão.";
+            if (_enterError != null) return _enterError;
+            if (StateOf(SelectedVehicle)?.Installed == true) return "Ônibus pronto. Escolha a linha e entre no servidor.";
             return RowSummary(SelectedVehicle);
         }
 

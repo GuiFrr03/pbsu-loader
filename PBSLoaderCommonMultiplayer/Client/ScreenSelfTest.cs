@@ -16,46 +16,18 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// instala o mapa, baixa o menor ônibus com cancelamento e retomada e confere que um ônibus acima do limite pede confirmação.
     /// Grava <c>teste_telas.txt</c> e capturas <c>mp_*.png</c> e fecha o jogo.
     /// </summary>
-    internal sealed class ScreenSelfTest
+    internal sealed class ScreenSelfTest : SelfTestBase
     {
-        const double StartAfterSeconds = 12;
-
-        readonly MultiplayerFlow _flow;
-        readonly string _address;
-        readonly string _folder;
-        readonly List<string> _report = new();
-        readonly Stopwatch _clock = Stopwatch.StartNew();
-        readonly Stopwatch _stepClock = new();
-        int _step;
-        int _failures;
-        Action? _pending;
-        int _pendingFrame;
-
-        internal ScreenSelfTest(MultiplayerFlow flow, string address)
+        internal ScreenSelfTest(MultiplayerFlow flow, string address) : base(flow, address, "teste_telas.txt", "mp_")
         {
-            _flow = flow;
-            _address = address;
-            _folder = Path.Combine(MelonEnvironment.UserDataDirectory, PBSLoaderCommonMultiplayerMod.ModName);
-            Directory.CreateDirectory(_folder);
-            foreach (string old in Directory.GetFiles(_folder, "mp_*.png")) File.Delete(old);
         }
 
-        internal void Tick()
+        protected override void RunStep(int step)
         {
-            if (_step == 0 && _clock.Elapsed.TotalSeconds < StartAfterSeconds) return;
-            if (!_stepClock.IsRunning) _stepClock.Start();
-            if (_pending != null)
-            {
-                if (Time.frameCount < _pendingFrame) return;
-                Action then = _pending;
-                _pending = null;
-                then();
-                return;
-            }
-            switch (_step)
+            switch (step)
             {
                 case 0: AddServer(); break;
-                case 1: WaitFor(() => _flow.Servers.Selected?.State == ServerState.Online && Settled(), 10, "servidor respondeu à consulta", OpenContent, "mp_servidores"); break;
+                case 1: WaitFor(() => Flow.Servers.Selected?.State == ServerState.Online && Settled(), 10, "servidor respondeu à consulta", OpenContent, "mp_servidores"); break;
                 case 2: WaitFor(() => (MapState()?.Plan != null || MapState()?.Error != null) && Settled(), 60, "catálogo lido e mapa conferido", InstallMap, "mp_conteudo"); break;
                 case 3: WaitFor(() => MapState()?.Installed == true, 180, "mapa instalado", OpenVehicles, null); break;
                 case 4: WaitFor(() => VehicleReady() && Settled(), 60, "ônibus conferido e prévia carregada", StartVehicleDownload, "mp_veiculo"); break;
@@ -67,64 +39,39 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
-        void AddServer()
-        {
-            _flow.Servers.Open();
-            _flow.Servers.NewAddress = _address;
-            string? error = _flow.Servers.AddTypedAddress();
-            if (error != null && ServerAddress.TryParse(_address, out ServerAddress? typed, out _))
-                _flow.Servers.Selected = _flow.Servers.Servers.Entries.FirstOrDefault(e => e.Address.Equals(typed));
-            Check(_flow.Servers.Selected != null, "endereço adicionado ou já presente" + (error != null ? $" ({error})" : ""));
-            Check(_flow.Servers.Screen.Aberta, "tela de servidores aberta");
-            Next();
-        }
-
-        void OpenContent()
-        {
-            Check(_flow.Servers.Blocker() == null, "servidor pode avançar: " + (_flow.Servers.Blocker() ?? "ok"));
-            ServerEntry server = _flow.Servers.Selected!;
-            _report.Add($"info: {server.Info!.ServerName}, mapa {server.Info.MapName}, {server.PingMs} ms");
-            _flow.Servers.Screen.Fechar();
-            _flow.OpenContent(server);
-            Check(_flow.Content.Content.Aberta, "tela de conteúdo aberta");
-            Next();
-        }
-
         void InstallMap()
         {
-            Check(_flow.Session?.Catalog != null, "catálogo conferido pelo hash anunciado");
-            ContentRow map = _flow.Content.MapRow!;
-            _report.Add("mapa: " + _flow.Content.RowSummary(map));
+            Check(Flow.Session?.Catalog != null, "catálogo conferido pelo hash anunciado");
+            ContentRow map = Flow.Content.MapRow!;
+            Note("mapa: " + Flow.Content.RowSummary(map));
             Check(MapState()!.Error == null, "plano do mapa sem erro: " + (MapState()!.Error ?? "ok"));
-            _flow.Content.MapAction();
+            Flow.Content.MapAction();
             Next();
         }
 
         void OpenVehicles()
         {
-            _report.Add("mapa depois: " + _flow.Content.RowSummary(_flow.Content.MapRow!));
-            string root = _flow.Session!.ItemRoot(ContentKind.Map, _flow.Content.MapRow!.ItemName);
-            Check(File.Exists(Path.Combine(root, _flow.Session.Catalog!.Map.MapFile)), "arquivo do mapa na pasta do multiplayer");
-            Check(File.Exists(Path.Combine(_flow.ContentRoot, InstallLog.FileName)), "instalacoes.jsonl gravado");
-            _flow.Content.MapAction();
-            Check(_flow.Content.Vehicles.Aberta, "tela de veículo aberta");
-            ContentRow? smallest = _flow.Content.VehicleRows().OrderBy(r => r.TotalBytes).FirstOrDefault();
+            Note("mapa depois: " + Flow.Content.RowSummary(Flow.Content.MapRow!));
+            string root = Flow.Session!.ItemRoot(ContentKind.Map, Flow.Content.MapRow!.ItemName);
+            Check(File.Exists(Path.Combine(root, Flow.Session.Catalog!.Map.MapFile)), "arquivo do mapa na pasta do multiplayer");
+            Check(File.Exists(Path.Combine(Flow.ContentRoot, InstallLog.FileName)), "instalacoes.jsonl gravado");
+            Flow.Content.MapAction();
+            Check(Flow.Content.Vehicles.Aberta, "tela de veículo aberta");
+            ContentRow? smallest = Flow.Content.VehicleRows().OrderBy(r => r.TotalBytes).FirstOrDefault();
             if (!Check(smallest != null, "o servidor tem ônibus")) { Finish(); return; }
-            _flow.Content.Select(smallest!, vehicle: true);
+            Flow.Content.Select(smallest!, vehicle: true);
             Next();
         }
 
-        bool Settled() => _stepClock.Elapsed.TotalSeconds > 1.5;
-
-        ItemState VehicleState() => _flow.Session!.State(_flow.Content.SelectedVehicle!.ManifestSha256);
+        ItemState VehicleState() => Flow.Session!.State(Flow.Content.SelectedVehicle!.ManifestSha256);
 
         void StartVehicleDownload()
         {
-            ContentRow vehicle = _flow.Content.SelectedVehicle!;
-            PreviewImage preview = _flow.Session!.Preview(vehicle.Vehicle!);
-            _report.Add($"ônibus: {vehicle.Name}: {_flow.Content.RowSummary(vehicle)}; prévia: {(preview.Texture != null ? $"{preview.Texture.width}x{preview.Texture.height}" : preview.Note)}");
+            ContentRow vehicle = Flow.Content.SelectedVehicle!;
+            PreviewImage preview = Flow.Session!.Preview(vehicle.Vehicle!);
+            Note($"ônibus: {vehicle.Name}: {Flow.Content.RowSummary(vehicle)}; prévia: {(preview.Texture != null ? $"{preview.Texture.width}x{preview.Texture.height}" : preview.Note)}");
             Check(vehicle.Vehicle!.Preview == null || preview.Texture != null, "prévia carregada como textura");
-            _flow.Session.Download(ContentKind.Bus, vehicle.ManifestSha256, vehicle.ItemName);
+            Flow.Session.Download(ContentKind.Bus, vehicle.ManifestSha256, vehicle.ItemName);
             Check(VehicleState().Downloading, "download do ônibus iniciado");
             Next();
         }
@@ -132,35 +79,35 @@ namespace PBSLoaderCommonMultiplayer.Client
         void CancelVehicle()
         {
             ItemState state = VehicleState();
-            _report.Add($"progresso ao cancelar: {state.Progress:P0}");
+            Note($"progresso ao cancelar: {state.Progress:P0}");
             if (state.Downloading) ContentSession.CancelDownload(state);
-            else _report.Add("info: o download terminou antes do cancelamento");
+            else Note("info: o download terminou antes do cancelamento");
             Next();
         }
 
         void ResumeVehicle()
         {
             ItemState state = VehicleState();
-            _report.Add("depois de cancelar: " + _flow.Content.RowSummary(_flow.Content.SelectedVehicle!));
-            ContentRow vehicle = _flow.Content.SelectedVehicle!;
-            if (!state.Installed) _flow.Session!.Download(ContentKind.Bus, vehicle.ManifestSha256, vehicle.ItemName);
+            Note("depois de cancelar: " + Flow.Content.RowSummary(Flow.Content.SelectedVehicle!));
+            ContentRow vehicle = Flow.Content.SelectedVehicle!;
+            if (!state.Installed) Flow.Session!.Download(ContentKind.Bus, vehicle.ManifestSha256, vehicle.ItemName);
             Next();
         }
 
         void PickLargeVehicle()
         {
-            ContentRow vehicle = _flow.Content.SelectedVehicle!;
-            string root = _flow.Session!.ItemRoot(ContentKind.Bus, vehicle.ItemName);
+            ContentRow vehicle = Flow.Content.SelectedVehicle!;
+            string root = Flow.Session!.ItemRoot(ContentKind.Bus, vehicle.ItemName);
             Check(File.Exists(Path.Combine(root, vehicle.Vehicle!.Id)), "ini do ônibus na pasta do multiplayer");
-            ContentRow? large = _flow.Content.VehicleRows().Where(r => r.TotalBytes > ContentScreens.ConfirmAboveBytes && r.ManifestSha256 != vehicle.ManifestSha256)
+            ContentRow? large = Flow.Content.VehicleRows().Where(r => r.TotalBytes > ContentScreens.ConfirmAboveBytes && r.ManifestSha256 != vehicle.ManifestSha256)
                 .OrderBy(r => r.TotalBytes).FirstOrDefault();
             if (large == null)
             {
-                _report.Add($"info: nenhum outro ônibus acima de {ContentScreens.Bytes(ContentScreens.ConfirmAboveBytes)}; confirmação não testada");
+                Note($"info: nenhum outro ônibus acima de {ContentScreens.Bytes(ContentScreens.ConfirmAboveBytes)}; confirmação não testada");
                 Finish();
                 return;
             }
-            _flow.Content.Select(large, vehicle: true);
+            Flow.Content.Select(large, vehicle: true);
             Next();
         }
 
@@ -169,68 +116,24 @@ namespace PBSLoaderCommonMultiplayer.Client
             long download = VehicleState().Plan?.Fetch.BytesToDownload ?? 0;
             if (download <= ContentScreens.ConfirmAboveBytes)
             {
-                _report.Add($"info: falta baixar só {ContentScreens.Bytes(download)} (cópia dos mods locais); confirmação não testada");
+                Note($"info: falta baixar só {ContentScreens.Bytes(download)} (cópia dos mods locais); confirmação não testada");
                 Finish();
                 return;
             }
-            _flow.Content.VehicleAction();
+            Flow.Content.VehicleAction();
             Check(!VehicleState().Downloading, "download grande espera a confirmação");
             Next();
         }
 
         bool VehicleReady()
         {
-            ContentRow? vehicle = _flow.Content.SelectedVehicle;
-            if (vehicle?.Vehicle == null || _flow.Session == null) return false;
-            ItemState state = _flow.Session.State(vehicle.ManifestSha256);
-            PreviewImage preview = _flow.Session.Preview(vehicle.Vehicle);
+            ContentRow? vehicle = Flow.Content.SelectedVehicle;
+            if (vehicle?.Vehicle == null || Flow.Session == null) return false;
+            ItemState state = Flow.Session.State(vehicle.ManifestSha256);
+            PreviewImage preview = Flow.Session.Preview(vehicle.Vehicle);
             bool previewDone = preview.Texture != null || !preview.Note.StartsWith("Carregando", StringComparison.Ordinal);
             return (state.Plan != null || state.Error != null) && previewDone;
         }
 
-        void Finish()
-        {
-            _report.Add(_failures == 0 ? "RESULTADO: tudo certo" : $"RESULTADO: {_failures} falha(s)");
-            File.WriteAllLines(Path.Combine(_folder, "teste_telas.txt"), _report);
-            MelonLogger.Msg("[Multiplayer] teste das telas: " + _report.Last());
-            _step = 99;
-            Application.Quit();
-        }
-
-        void WaitFor(Func<bool> done, double seconds, string what, Action then, string? capture)
-        {
-            if (done())
-            {
-                Check(true, what);
-                if (capture == null)
-                {
-                    then();
-                    return;
-                }
-                ScreenCapture.CaptureScreenshot(Path.Combine(_folder, capture + ".png"));
-                _pending = then;
-                _pendingFrame = Time.frameCount + 2;
-                return;
-            }
-            if (_stepClock.Elapsed.TotalSeconds < seconds) return;
-            Check(false, what + " (prazo esgotado)");
-            Finish();
-        }
-
-        ItemState? MapState() =>
-            _flow.Session?.Catalog == null ? null : _flow.Session.State(_flow.Session.Catalog.Map.ManifestSha256);
-
-        bool Check(bool ok, string what)
-        {
-            if (!ok) _failures++;
-            _report.Add((ok ? "ok     " : "FALHOU ") + what);
-            return ok;
-        }
-
-        void Next()
-        {
-            _step++;
-            _stepClock.Restart();
-        }
     }
 }

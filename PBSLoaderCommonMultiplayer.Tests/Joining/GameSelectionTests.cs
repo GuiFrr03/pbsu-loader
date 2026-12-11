@@ -51,6 +51,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Joining
         [InlineData(".map.txt")]
         [InlineData("../GraficosLab.map.txt")]
         [InlineData("sub/GraficosLab.map.txt")]
+        [InlineData("GraficosLab\nehModMapa=0\nx.map.txt")]
         public void UnsafeOrWrongMapFileIsRejected(string mapFile)
         {
             Assert.Throws<ContentRejectedException>(() => Create(map: Map with { MapFile = mapFile }));
@@ -60,6 +61,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Joining
         [InlineData("Onibus A.txt")]
         [InlineData(".ini")]
         [InlineData("..\\Onibus A.ini")]
+        [InlineData("Onibus A\r\nusarModBus=0\r\nx.ini")]
         public void UnsafeOrWrongVehicleIdIsRejected(string id)
         {
             Assert.Throws<ContentRejectedException>(() => Create(bus: Bus with { Id = id }));

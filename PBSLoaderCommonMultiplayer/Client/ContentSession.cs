@@ -64,6 +64,10 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal ServerEntry Server { get; }
 
+        internal ReadOnlySpan<byte> CatalogDigest => _digest;
+
+        internal IPEndPoint EndPoint => _endPoint;
+
         /// <summary>Se o servidor ainda anuncia o mesmo endereço e o mesmo catálogo desta sessão.</summary>
         internal bool Matches(ServerEntry server) =>
             server == Server && Equals(server.EndPoint, _endPoint) && server.Info?.CatalogSha256 is byte[] digest && digest.AsSpan().SequenceEqual(_digest);

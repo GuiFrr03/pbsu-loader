@@ -2,6 +2,10 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonUtils 2.2.1 (2026-12-11)
+
+- **`Sdk.Fase`:** o menu principal (cena `cenaCARREGA0`) passa a dar `Menu`. Antes ele dava `Carregando`, e `FaseMudou(Menu)` nunca disparava no jogo 307.
+
 ## PBSLoaderCommonInterface 0.9.0 (2026-12-11)
 
 API nova para mods com fluxo próprio de telas (usada pelo multiplayer):

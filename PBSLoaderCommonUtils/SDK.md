@@ -6,7 +6,7 @@ expõe esses dados em classes estáticas simples, com nomes em português. Tamb�
 
 Um mod comum não precisa tocar em nenhuma classe `Il2Cpp*` do jogo nem escrever patch Harmony.
 
-Versão da API: `Sdk.Versao` (hoje 2.2.0). Mudança no primeiro número quebra mods. Testado no jogo versão 307 com
+Versão da API: `Sdk.Versao` (hoje 2.2.1). Mudança no primeiro número quebra mods. Testado no jogo versão 307 com
 MelonLoader 0.7.3.
 
 ## Sumário

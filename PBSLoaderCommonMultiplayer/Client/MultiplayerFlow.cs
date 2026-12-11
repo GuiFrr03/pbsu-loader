@@ -16,7 +16,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             ContentRoot = Path.Combine(MelonEnvironment.UserDataDirectory, PBSLoaderCommonMultiplayerMod.ModName, "conteudo");
             Servers = new ServerScreen(OpenContent);
-            Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir());
+            Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
+            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Vehicles.Abrir());
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
         }
 
@@ -29,9 +30,28 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal ContentScreens Content { get; }
 
+        internal JoinFlow Join { get; }
+
         internal ContentSession? Session => _session;
 
-        internal void Tick() => Servers.Tick();
+        internal void Tick()
+        {
+            Servers.Tick();
+            Join.Tick();
+        }
+
+        string? EnterLine(ContentRow vehicle)
+        {
+            if (_session == null) return "O conteúdo do servidor ainda não foi lido.";
+            string? error = Join.OpenLineScreen(_session, vehicle);
+            if (error == null)
+            {
+                Content.Vehicles.Fechar();
+                Content.Content.Fechar();
+                Servers.Screen.Fechar();
+            }
+            return error;
+        }
 
         internal void OpenContent(ServerEntry server)
         {
@@ -52,6 +72,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         public void Dispose()
         {
+            Join.Dispose();
             _session?.Dispose();
             Servers.Dispose();
         }

@@ -18,7 +18,7 @@ namespace PBSLoaderCommonUtils
     public static class Sdk
     {
         /// <summary>Versão da API (semver). Mudança no primeiro número quebra mods.</summary>
-        public const string Versao = "2.2.0";
+        public const string Versao = "2.2.1";
 
         /// <summary>
         /// <paramref name="instalada"/> é pelo menos <paramref name="minima"/>? Aceita "2", "2.1" ou "2.1.3". Mínima vazia
@@ -89,11 +89,14 @@ namespace PBSLoaderCommonUtils
         internal static void AvisarPassoFisico() => _passoFisico.Disparar();
         internal static void AvisarQuadroTardio() => _quadroTardio.Disparar();
 
+        // O menu principal do jogo 307 é a cena cenaCARREGA0 (a cena 0); "MainMenu" fica para versões que a usem.
+        const string MenuScene = "cenaCARREGA0";
+
         internal static void AtualizarFase()
         {
             Cena = SceneManager.GetActiveScene().name ?? "";
             var f = Veiculos.Veiculo.Existe ? Fase.Dirigindo
-                : Cena == "MainMenu" ? Fase.Menu
+                : Cena == MenuScene || Cena == "MainMenu" ? Fase.Menu
                 : Cena.StartsWith("LOAD", StringComparison.Ordinal) ? Fase.Selecao
                 : Fase.Carregando;
             if (f == Fase) return;
