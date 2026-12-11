@@ -62,6 +62,7 @@ namespace PBSLoaderCommonInterface
                     c = Color.Lerp(c, at, a);
                     return Color.Lerp(c, pr, p * (1f - a));
                 }
+                Color Atenuar(Color c) { c.a *= d; return c; }
                 if (varre != null)
                 {
                     // O fundo fica no estado normal; a camada varre por cima com a cor de hover/seleção.
@@ -70,9 +71,9 @@ namespace PBSLoaderCommonInterface
                     varre.anchorMax = new Vector2(e, 1f);
                     var cv = Color.Lerp(Color.Lerp(fH, fA, a), fP, p * (1f - a));
                     varreImg.color = cv;
-                    if (fundo != null) fundo.color = fN;
+                    if (fundo != null) fundo.color = Atenuar(fN);
                 }
-                else if (fundo != null) fundo.color = Mix(fN, fH, fP, fA);
+                else if (fundo != null) fundo.color = Atenuar(Mix(fN, fH, fP, fA));
                 if (borda != null) { var bc = Mix(bN, bH, bH, bA); bc.a *= d; borda.color = bc; }
                 if (marca != null)
                 {

@@ -9,9 +9,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
     internal sealed record CatalogVersion(byte[] Bytes, byte[] Digest);
 
     /// <summary>
-    /// O catálogo que o servidor serve, em memória, com o hash que a sessão anuncia: o HTTP e o handshake leem a mesma cópia,
-    /// então o hash anunciado sempre é o do arquivo entregue. O arquivo é conferido no máximo uma vez por
-    /// <see cref="RecheckMs"/>; um <c>preparar</c> rodando com o servidor no ar troca a cópia sem reiniciar.
+    /// O catálogo que o servidor serve, em memória, com o hash que a sessão anuncia: o HTTP e o handshake leem a mesma cópia
+    /// (<see cref="Latest"/>). O arquivo é conferido no máximo uma vez por <see cref="RecheckMs"/>; um <c>preparar</c> rodando
+    /// com o servidor no ar troca a cópia sem reiniciar, e o cliente que recebeu o hash antigo vê a divergência e pede de novo.
     /// </summary>
     internal sealed class CatalogSnapshot
     {

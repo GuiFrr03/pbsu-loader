@@ -68,12 +68,21 @@ namespace PBSLoaderCommonInterface
 
         internal readonly List<Item> Itens = new();
         internal GameObject Janela;
+        // Dono que não é janela de painel (a coluna de detalhes de uma TelaCheia): remonta a si mesmo quando o painel muda.
+        internal Action AoMudar;
 
         internal Painel(string mod, string id, string titulo) { Mod = mod; Id = id; Titulo = titulo; }
 
         Func<bool> _condicao;
 
-        Painel Add(Item i) { i.Visivel = _condicao; Itens.Add(i); Paineis.Refazer(this); return this; }
+        Painel Add(Item i)
+        {
+            i.Visivel = _condicao;
+            Itens.Add(i);
+            if (AoMudar != null) AoMudar();
+            else Paineis.Refazer(this);
+            return this;
+        }
 
         /// <summary>Título de grupo.</summary>
         public Painel Secao(string titulo) => Add(new Item { Tipo = Tipo.Secao, Rotulo = titulo });
@@ -389,13 +398,13 @@ namespace PBSLoaderCommonInterface
             catch (Exception e) { PBSLoaderCommonUtils.Sdk.Registrar(e, $"Painel {p.Mod}.{p.Id}"); return 0f; }
         }
 
-        static bool LerCondicao(Painel p, Func<bool> f)
+        internal static bool LerCondicao(Painel p, Func<bool> f)
         {
             try { return f(); }
             catch (Exception e) { PBSLoaderCommonUtils.Sdk.Registrar(e, $"Painel {p.Mod}.{p.Id}"); return false; }
         }
 
-        static void Rodar(Painel p, Action a)
+        internal static void Rodar(Painel p, Action a)
         {
             try { a(); }
             catch (Exception e) { MelonLogger.Warning($"[Painel] {p.Mod}.{p.Id}: {e.Message}"); }
@@ -428,7 +437,7 @@ namespace PBSLoaderCommonInterface
             return ctrl;
         }
 
-        static void Item(Transform j, Painel p, Painel.Item it)
+        internal static void Item(Transform j, Painel p, Painel.Item it)
         {
             switch (it.Tipo)
             {

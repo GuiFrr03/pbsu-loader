@@ -118,7 +118,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
                     VisualPackage level = package;
                     if (lod > 0)
                     {
-                        folder = Path.Combine(content.PreparedFolder, VisualFolder, busSha, stem, "lod" + lod.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(content.PreparedFolder));
+                        folder = Path.Combine(root, VisualFolder, busSha, stem, "lod" + lod.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        if (ContentPaths.PassesThroughLink(root, folder)) throw new ContentRejectedException("visual level folder goes through a link");
                         VisualLodBuilder.WriteLevel(package, raw, lod, folder);
                         level = VisualLodBuilder.ReadLevel(folder);
                     }

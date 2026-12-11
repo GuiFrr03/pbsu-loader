@@ -2,6 +2,19 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonInterface 0.9.0 (2026-12-11)
+
+API nova para mods com fluxo próprio de telas (usada pelo multiplayer):
+
+- **`Menu.AcaoPrincipal` / `Menu.Remover`:** ação numerada na coluna "Jogar" do menu principal, depois das três do jogo e no mesmo estilo.
+- **`Telas.Criar` → `TelaCheia`:** tela cheia no visual das telas de seleção, sem depender de cena do jogo. Tem cabeçalho com etapas; lista com busca, setas, Enter e Esc, e estados de carregando, erro (com "Tentar de novo") e vazio; prévia de imagem ajustada sem distorcer; coluna de detalhes montada com os itens do `Painel`; ação principal com rótulo e habilitação dinâmicos; status no rodapé.
+- **`Telas.Confirmar`:** janela de confirmação (Enter confirma, Esc cancela).
+- **`Telas.NaThreadPrincipal`:** fila para rodar uma ação na thread principal a partir de qualquer thread.
+- **`Selecao.FluxoDaLinha` / `EncerrarFluxoDaLinha`:** outro mod troca o "Iniciar viagem" e o "Voltar" da tela de linha e responde se o jogo segue (`true`) ou fica (`false`). Até a resposta, o botão fica desabilitado.
+- Uma tecla Enter ou Esc que abre ou fecha uma tela cheia ou confirmação não chega também à tela de seleção do jogo por baixo.
+- Botão principal desabilitado agora aparece apagado (antes só o texto ficava mais claro).
+- O teste da API (`--pbsloadercommoninterface-teste-sdk`) cobre as peças novas.
+
 ## PBSLoaderCommonExtra 0.1.3 (2026-12-03)
 
 - **Luzes reais (`[[luz]]`) e add-on do Blender (`extra_onibus` 0.1.3):** modera o halo e o feixe aditivos de `Extra/VolumetricLight` para evitar clarão excessivo dentro do salão/cabine e reduz os padrões iniciais no Blender (`luz_intensidade = 1.0`, `luz_atmosfera = 0.65`, com calibração automática em `0.65 / 4 m` para luzes pontuais e predefinições internas/de porta).

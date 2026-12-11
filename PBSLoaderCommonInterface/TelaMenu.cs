@@ -115,6 +115,7 @@ namespace PBSLoaderCommonInterface
             AcaoPrincipal(col, 1, "btIniciar Jogo", "txt Iniciar Jogo", "Iniciar jogo", "Escolher veículo, pintura, mapa e linha", true);
             AcaoPrincipal(col, 2, "btContinuar Jogo", "txt Continuar Jogo", "Continuar jogo", "Retomar a última viagem", false);
             AcaoPrincipal(col, 3, ME + "/btCarregar Salvo", ME + "/txt Carregar Salvo", "Carregar salvo", "Abrir uma viagem salva", false, ME);
+            AcoesDeMods(col, 4);
 
             Secao(col, "Ajustes");
             Kit.NovoBotao(col, "Condições da viagem", Ico.Nuvem, Estilo.Fantasma, () => AbrirCondicoes(true), 40);
@@ -139,12 +140,7 @@ namespace PBSLoaderCommonInterface
         // A ação de destaque é um bloco vermelho, como o botão principal.
         void AcaoPrincipal(Transform pai, int n, string caminho, string caminhoRotulo, string rotulo, string meta, bool destaque, string ate = null)
         {
-            var item = Kit.NovoItemLista(pai, n, rotulo.ToUpperInvariant(), meta, null);
-            item.b.maiusculas = true;
-            item.nome.fontSize = 20;
-            item.nome.fontStyle = FontStyle.BoldAndItalic;
-            Kit.Tam(item.nome, -1, 24);
-            Kit.Tam(item.b.go.GetComponent<RectTransform>(), -1, 66);
+            var item = NovaAcao(pai, n, rotulo, meta, null);
             if (destaque)
             {
                 var v = item.b.visual;
@@ -156,6 +152,38 @@ namespace PBSLoaderCommonInterface
             }
             Vincular(item.b, P(caminho), P(caminhoRotulo), P(ate));
             if (n == 1) Navega(item.b); // "Iniciar jogo" vai para a seleção do veículo
+        }
+
+        static Kit.ItemLista NovaAcao(Transform pai, int n, string rotulo, string meta, System.Action aoClicar)
+        {
+            var item = Kit.NovoItemLista(pai, n, rotulo.ToUpperInvariant(), meta, aoClicar);
+            item.b.maiusculas = true;
+            item.nome.fontSize = 20;
+            item.nome.fontStyle = FontStyle.BoldAndItalic;
+            Kit.Tam(item.nome, -1, 24);
+            Kit.Tam(item.b.go.GetComponent<RectTransform>(), -1, 66);
+            return item;
+        }
+
+        void AcoesDeMods(Transform pai, int primeiro)
+        {
+            var bloco = Kit.Novo("AcoesDeMods", pai);
+            Kit.Coluna(bloco, 8);
+            bloco.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            int versao = -1;
+            Sync(() =>
+            {
+                if (versao == Menu.Versao) return;
+                versao = Menu.Versao;
+                for (int i = bloco.childCount - 1; i >= 0; i--) Object.Destroy(bloco.GetChild(i).gameObject);
+                int n = primeiro;
+                foreach (var a in Menu.Acoes)
+                {
+                    var acao = a;
+                    NovaAcao(bloco, n++, acao.Rotulo, acao.Descricao, () => Menu.Rodar(acao));
+                }
+                bloco.gameObject.SetActive(Menu.Acoes.Count > 0);
+            });
         }
 
         // Item de menu com rótulo fixo (os textos do jogo variam: "Opções do Simulador", "Pasta dos mods"...).

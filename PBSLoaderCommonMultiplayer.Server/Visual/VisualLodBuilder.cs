@@ -97,7 +97,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
 
         static List<VisualPart> KeptParts(VisualPackage raw, string rawFolder, double minFraction)
         {
-            if (minFraction <= 0) return raw.Parts.ToList();
+            if (minFraction <= 0 || raw.Parts.Count == 0) return raw.Parts.ToList();
             var meshBounds = new Dictionary<int, Bounds>();
             foreach (int mesh in raw.Parts.Select(p => p.Mesh).Distinct()) meshBounds[mesh] = Bounds.Of(ReadMesh(rawFolder, mesh).Positions);
             List<Bounds> partBounds = raw.Parts.Select(p => meshBounds[p.Mesh].Transformed(p.Matrix)).ToList();

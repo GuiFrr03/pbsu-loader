@@ -164,6 +164,33 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         }
 
         [Fact]
+        public void PackageWithoutPartsMakesAnEmptyFarLevel()
+        {
+            using var folder = new TempFolder();
+            string raw = RawPackage.Write(folder.Sub("bruto"), RawPackage.Package() with { Parts = Array.Empty<VisualPart>() });
+            VisualLodBuilder.WriteLevel(VisualLodBuilder.ReadRaw(raw), raw, 2, folder.Sub("lod2"));
+            Assert.Empty(VisualLodBuilder.ReadLevel(folder.Sub("lod2")).Parts);
+        }
+
+        [Fact]
+        public void LevelFolderBehindAJunctionIsRefusedWithoutTouchingTheTarget()
+        {
+            using var mods = new FakeMods();
+            using var outside = new TempFolder();
+            outside.Write("Onibus A/lod1/segredo.txt", new byte[] { 1 });
+            string busSha = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), TextWriter.Null, () => DateTime.UtcNow).Catalog!.Vehicles[0].ManifestSha256;
+            RawPackage.Write(Path.Combine(mods.Prepared, VisualPackageFiles.RawRoot, busSha, "Onibus A"));
+            Directory.CreateDirectory(Path.Combine(mods.Prepared, ContentPreparer.VisualFolder));
+            if (!ContentData.TryCreateJunction(Path.Combine(mods.Prepared, ContentPreparer.VisualFolder, busSha), outside.Path)) return;
+
+            var report = new StringWriter();
+            PrepareResult result = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), report, () => DateTime.UtcNow);
+            Assert.Null(result.Catalog!.Vehicles[0].Visual);
+            Assert.True(File.Exists(outside.Sub("Onibus A/lod1/segredo.txt")));
+            Assert.Contains("Onibus A.ini: pacote de visualização recusado", report.ToString());
+        }
+
+        [Fact]
         public void ModelMadeOnlyOfSmallPartsKeepsItsLargestPart()
         {
             using var folder = new TempFolder();

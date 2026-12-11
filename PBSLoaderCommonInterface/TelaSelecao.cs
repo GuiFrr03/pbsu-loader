@@ -635,7 +635,7 @@ namespace PBSLoaderCommonInterface
 
         void AtualizarTeclado(Dropdown dd)
         {
-            if (Inspecao.Ativa || Anim.Cobrindo) return;
+            if (Inspecao.Ativa || Anim.Cobrindo || Telas.Ocupando) return;
 
             // Modal aberto: Esc fecha; bloqueia atalhos da lista por trás.
             for (int i = 0; i < raiz.childCount; i++)
@@ -1114,7 +1114,8 @@ namespace PBSLoaderCommonInterface
     internal sealed class TelaLinha : TelaControlada<Il2Cpp.cenaEscolhaLinha>
     {
         protected override string Titulo => "Linha";
-        protected override int Passo => 3;
+        protected override string[] Fluxo => Selecao.Linha?.Etapas ?? base.Fluxo;
+        protected override int Passo => Selecao.Linha?.Etapas is { } etapas ? Mathf.Clamp(Selecao.Linha.Etapa, 0, etapas.Length - 1) : 3;
         protected override Dropdown ListaDe(Il2Cpp.cenaEscolhaLinha c) => c.listaEscolhaLinha;
         protected override RawImage PreviaDe(Il2Cpp.cenaEscolhaLinha c) => c.imgDemoLinha;
         protected override string MetodoAvancar => "SalvaLinhaEVaiproMapa";
@@ -1123,12 +1124,88 @@ namespace PBSLoaderCommonInterface
         protected override InfoSelecao Descrever(string bruto, int total) => MetaSelecao.Linha(bruto, total);
         protected override string NotaSemPrevia(InfoSelecao info) => "Pronto para iniciar a viagem nesta linha";
 
+        // Botão próprio (e não o vinculado ao original) para o fluxo de outro mod (Selecao.FluxoDaLinha) poder segurar o
+        // avanço até responder.
         protected override Kit.Botao CriarAvancar(Transform pai)
         {
-            var b = base.CriarAvancar(pai);
-            b.btn.onClick.AddListener((UnityEngine.Events.UnityAction)(System.Action)Carregando.Antecipar);
+            var original = Chama(MetodoAvancar);
+            var b = Kit.NovoBotao(pai, RotuloAvancar, Ico.Avancar, Estilo.Primario, () => ClicarAvancar(original), 52, 15);
+            Sync(() =>
+            {
+                var o = original();
+                bool vis = o != null ? Orig.Ativo(o, RaizOriginal) : Vivo;
+                b.Visivel(vis);
+                if (!vis) return;
+                b.Interagivel(!_avancoPendente && (o != null ? Orig.Clicavel(o) : Vivo));
+                b.Rotulo(Selecao.Linha?.Rotulo ?? RotuloAvancar);
+            });
             return b;
         }
+
+        bool _avancoPendente;
+
+        void ClicarAvancar(Func<Transform> original)
+        {
+            var fluxo = Selecao.Linha;
+            if (fluxo == null)
+            {
+                SeguirViagem(original);
+                return;
+            }
+            if (_avancoPendente) return;
+            _avancoPendente = true;
+            int respondido = 0;
+            void Responder(bool seguir)
+            {
+                if (System.Threading.Interlocked.Exchange(ref respondido, 1) != 0) return;
+                Telas.NaThreadPrincipal(() =>
+                {
+                    _avancoPendente = false;
+                    if (seguir) SeguirViagem(original);
+                });
+            }
+            try { fluxo.AoAvancar(Responder); }
+            catch (Exception e)
+            {
+                MelonLoader.MelonLogger.Warning($"[Selecao] {fluxo.Mod}: {e.Message}");
+                Responder(false);
+            }
+        }
+
+        void SeguirViagem(Func<Transform> original)
+        {
+            if (!Vivo) return;
+            Carregando.Antecipar();
+            var o = original();
+            if (o != null) Orig.Clicar(o);
+            else Avancar(ctrl);
+        }
+
+        protected override Kit.Botao CriarVoltar(Transform pai)
+        {
+            var original = Chama("clicouVoltar");
+            Kit.Botao b = null;
+            b = Kit.NovoBotao(pai, "Voltar", Ico.Voltar, Estilo.Secundario, () =>
+            {
+                var voltar = Selecao.Linha?.AoVoltar;
+                if (voltar != null)
+                {
+                    try { voltar(); }
+                    catch (Exception e) { MelonLoader.MelonLogger.Warning($"[Selecao] voltar: {e.Message}"); }
+                    return;
+                }
+                void VoltarNoJogo()
+                {
+                    var o = original();
+                    if (o != null) Orig.Clicar(o);
+                    else if (Vivo) Invocar("clicouVoltar");
+                }
+                if (b.navega) Anim.Cobrir(VoltarNoJogo);
+                else VoltarNoJogo();
+            }, 40, 12);
+            return b;
+        }
+
         protected override void Avancar(Il2Cpp.cenaEscolhaLinha c) => c.SalvaLinhaEVaiproMapa();
 
         protected override void Detalhes(Transform pai)

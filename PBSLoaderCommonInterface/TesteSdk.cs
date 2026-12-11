@@ -80,6 +80,121 @@ namespace PBSLoaderCommonInterface
             return false;
         }
 
+
+        static TelaCheia _tela;
+        static string _telaCarregando = "Procurando servidores…", _telaErro, _telaEscolhido;
+        static int _telaAvancos, _telaVoltas;
+        static bool _confirmado, _naPrincipal;
+        static Texture2D _telaImagem;
+
+        static int LinhasDaTela()
+        {
+            var raiz = _tela?.Vista?.Raiz;
+            if (raiz == null) return -1;
+            int n = 0;
+            foreach (var t in raiz.GetComponentsInChildren<RectTransform>(false)) if (t.name == "Item") n++;
+            return n;
+        }
+
+        static bool TextoNaTela(string texto)
+        {
+            var raiz = _tela?.Vista?.Raiz;
+            if (raiz == null) return false;
+            foreach (var t in raiz.GetComponentsInChildren<UnityEngine.UI.Text>(false)) if (string.Equals(t.text, texto, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static UnityEngine.UI.Button BotaoComTexto(string texto)
+        {
+            foreach (var t in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Text>())
+                if (string.Equals(t.text, texto, StringComparison.OrdinalIgnoreCase) && t.GetComponentInParent<UnityEngine.UI.Button>() is { } b) return b;
+            return null;
+        }
+
+        static void AbrirTelaDeTeste()
+        {
+            int versao = Menu.Versao;
+            Menu.AcaoPrincipal("PBSLoaderCommonInterface", "Teste do SDK", "Ação de teste", () => { }, 500);
+            Checar("ação registrada no menu principal", Menu.Versao == versao + 1 && Menu.Acoes.Any(a => a.Rotulo == "Teste do SDK"));
+            _telaImagem = new Texture2D(2, 1);
+            _tela = Telas.Criar("PBSLoaderCommonInterface", "TesteSdk", "Servidores");
+            _tela.Trilha = "Teste";
+            _tela.Etapas = new[] { "Servidor", "Conteúdo", "Veículo", "Linha" };
+            _tela.Lista(() => _itens, x => x, x => _telaEscolhido = x, x => x == _telaEscolhido, x => "detalhe " + x, "Nenhum servidor.", busca: true)
+                .Situacao(() => _telaCarregando, () => _telaErro, () => _telaErro = null)
+                .AcaoDaLista("Adicionar por endereço", () => { })
+                .Previa(() => _telaImagem, () => "Sem prévia")
+                .Voltar(() => _telaVoltas++)
+                .Avancar(() => _telaEscolhido == null ? "Escolha um servidor" : "Continuar", () => _telaEscolhido != null, () => _telaAvancos++)
+                .Status(() => "Status de teste");
+            _tela.Detalhes.Secao("Servidor").Valor("Jogadores", () => "3/32").Barra("Download", () => 0.4f, () => "40%");
+            _tela.Abrir();
+        }
+
+        static void TelaCheiaPorQuadro()
+        {
+            switch (_frames)
+            {
+                case 1:
+                    AbrirTelaDeTeste();
+                    break;
+                case 30:
+                    Checar("tela cheia aberta", _tela.Aberta && _tela.Vista != null && _tela.Vista.Raiz.gameObject.activeInHierarchy);
+                    Checar("estado carregando no lugar da lista", TextoNaTela(_telaCarregando) && LinhasDaTela() == 0);
+                    Checar("tela cheia solta o cursor", PBSLoaderCommonUtils.Entrada.Mouse.Solto);
+                    Print("tela_carregando");
+                    _telaCarregando = null;
+                    break;
+                case 60:
+                    Checar($"lista da tela com {_itens.Count} linhas ({LinhasDaTela()})", LinhasDaTela() == _itens.Count);
+                    Checar("ação principal desabilitada diz o motivo", TextoNaTela("ESCOLHA UM SERVIDOR"));
+                    Checar("detalhes do Painel na coluna direita", TextoNaTela("3/32"));
+                    Print("tela_lista");
+                    _tela.Vista.Mover(1);
+                    break;
+                case 75:
+                    Checar($"seta para baixo escolhe o primeiro ({_telaEscolhido})", _telaEscolhido == _itens[0]);
+                    _tela.ApertarAvancar();
+                    _tela.ApertarVoltar();
+                    Checar("Enter avança e Esc volta", _telaAvancos == 1 && _telaVoltas == 1);
+                    _tela.Busca = "b";
+                    break;
+                case 90:
+                    Checar($"busca filtra ({LinhasDaTela()} linha)", LinhasDaTela() == 1);
+                    _tela.Busca = "";
+                    _telaErro = "Sem conexão com o servidor.";
+                    break;
+                case 105:
+                    Checar("erro com tentar de novo", TextoNaTela(_telaErro) && BotaoComTexto("TENTAR DE NOVO") != null);
+                    Print("tela_erro");
+                    _telaErro = null;
+                    Telas.Confirmar("Baixar o mapa?", "Faltam 2,7 GB. Livre no disco: 40 GB.", "Baixar 2,7 GB", () => _confirmado = true);
+                    break;
+                case 120:
+                    Print("tela_confirmar");
+                    var baixar = BotaoComTexto("BAIXAR 2,7 GB");
+                    Checar("confirmação aberta", baixar != null);
+                    baixar?.onClick.Invoke();
+                    System.Threading.Tasks.Task.Run(() => Telas.NaThreadPrincipal(() => _naPrincipal = true));
+                    break;
+                case 135:
+                    Checar("confirmar chama a ação", _confirmado);
+                    Checar("fila da thread principal roda a ação", _naPrincipal);
+                    Selecao.FluxoDaLinha("PBSLoaderCommonInterface", "Entrar no servidor", responder => responder(true), null, new[] { "Servidor", "Linha" }, 1);
+                    Checar("fluxo da linha ativo", Selecao.Linha?.Rotulo == "Entrar no servidor");
+                    Selecao.EncerrarFluxoDaLinha("PBSLoaderCommonInterface");
+                    Checar("fluxo da linha encerrado", Selecao.Linha == null);
+                    _tela.Fechar();
+                    Checar("tela cheia fechada", !_tela.Aberta && Telas.Atual == null);
+                    Checar("teclas do quadro em que a tela fechou não passam para trás", Telas.Ocupando);
+                    int versao = Menu.Versao;
+                    Menu.Remover("PBSLoaderCommonInterface", "Teste do SDK");
+                    Checar("ação do menu removida", Menu.Versao != versao && Menu.Acoes.All(x => x.Rotulo != "Teste do SDK"));
+                    Proxima();
+                    break;
+            }
+        }
+
         internal static void Quadro()
         {
             if (!_ativo) return;
@@ -139,7 +254,7 @@ namespace PBSLoaderCommonInterface
                         Campo(1).onEndEdit.Invoke("42,5");
                         var busca = Campo(2);
                         if (busca != null) busca.text = "ab";
-                        var fileira = _painel.Janela.transform.Find("Botoes");
+                        var fileira = _painel.Janela.GetComponentsInChildren<RectTransform>(true).FirstOrDefault(t => t.name == "Botoes");
                         if (fileira != null) foreach (var b in fileira.GetComponentsInChildren<UnityEngine.UI.Button>()) b.onClick.Invoke();
                     }
                     if (_frames == 62) Campo(1).onEndEdit.Invoke("abc");
@@ -176,7 +291,7 @@ namespace PBSLoaderCommonInterface
                     {
                         if (_frames < 300) break;
                         _r.Append("(o ônibus não tem scripts/: permissão não testada)\n");
-                        _etapa = 7; _frames = 0;
+                        _etapa = 6; _frames = 0;
                         break;
                     }
                     if (_frames < 60) break;
@@ -223,7 +338,7 @@ namespace PBSLoaderCommonInterface
                     break;
 
                 case 6:
-                    Proxima();
+                    TelaCheiaPorQuadro();
                     break;
 
                 case 7:

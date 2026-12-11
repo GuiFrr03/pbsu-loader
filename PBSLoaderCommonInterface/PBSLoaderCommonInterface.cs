@@ -5,7 +5,7 @@ using PBSLoaderCommonUtils;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.8.1", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.9.0", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 
 namespace PBSLoaderCommonInterface
@@ -122,6 +122,7 @@ namespace PBSLoaderCommonInterface
             }
             using (Desempenho.Medir("painel mods")) TelaMods.Atualizar();
             using (Desempenho.Medir("paineis")) Paineis.Atualizar();
+            using (Desempenho.Medir("telas cheias")) PBSLoaderCommonInterface.Telas.Atualizar();
             using (Desempenho.Medir("permissão")) PermissaoScripts.Atualizar();
             using (Desempenho.Medir("visuais")) Kit.AtualizarVisuais();
             using (Desempenho.Medir("animações")) { Anim.Atualizar(); Anim.AtualizarTransicao(); }

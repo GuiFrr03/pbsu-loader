@@ -91,7 +91,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         /// Se algum nível de <paramref name="full"/> abaixo de <paramref name="fullRoot"/> (exclusive) é link ou junção.
         /// Os dois caminhos já vêm absolutos e normalizados.
         /// </summary>
-        internal static bool PassesThroughLink(string fullRoot, string full)
+        public static bool PassesThroughLink(string fullRoot, string full)
         {
             for (string? dir = full; dir != null && dir.Length > fullRoot.Length; dir = Path.GetDirectoryName(dir))
             {

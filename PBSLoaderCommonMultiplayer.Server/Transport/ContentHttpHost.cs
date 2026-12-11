@@ -202,7 +202,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
 
         async Task SendCatalogAsync(HttpContext context)
         {
-            CatalogVersion? catalog = _catalog.Current;
+            CatalogVersion? catalog = _catalog.Latest ?? _catalog.Current;
             if (catalog == null)
             {
                 NotFound(context.Response);
