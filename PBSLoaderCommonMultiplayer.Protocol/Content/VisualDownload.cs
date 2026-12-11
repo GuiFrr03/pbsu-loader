@@ -15,6 +15,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         /// <summary>Maior LOD2 aceito, pelo catálogo e pelo manifesto.</summary>
         public const long MaxLod2Bytes = 32L << 20;
 
+        /// <summary>Maior LOD1 aceito, pelo catálogo e pelo manifesto.</summary>
+        public const long MaxLod1Bytes = 96L << 20;
+
+        /// <summary>Maior LOD0 visual aceito, pelo catálogo e pelo manifesto.</summary>
+        public const long MaxLod0Bytes = 256L << 20;
+
+        /// <summary>Teto em bytes do pacote visual para o nível <paramref name="lod"/> (0, 1 ou 2).</summary>
+        public static long MaxBytesForLod(int lod) => lod switch
+        {
+            0 => MaxLod0Bytes,
+            1 => MaxLod1Bytes,
+            2 => MaxLod2Bytes,
+            _ => throw new ArgumentOutOfRangeException(nameof(lod)),
+        };
+
         // Dois jogadores com o mesmo ônibus pedem o mesmo pacote: um download por pasta do cache.
         static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.OrdinalIgnoreCase);
 

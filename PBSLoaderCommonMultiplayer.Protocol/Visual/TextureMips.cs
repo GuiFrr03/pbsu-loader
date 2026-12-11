@@ -66,6 +66,61 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             return (data, width >> skip, height >> skip, mips - skip);
         }
 
+        /// <summary>
+        /// Recorta a cadeia pulando ao menos <paramref name="firstMip"/> mips e continuando até que o maior lado fique em no
+        /// máximo <paramref name="maxDimension"/> pixels. Para texturas fora de potência de dois cujo mip seguinte não é múltiplo
+        /// de 4, arredonda as dimensões para o múltiplo de 4 do bloco DXT (mesma quantidade de bytes daquele mip) e mantém a
+        /// cadeia completa só quando cada mip restante tem o mesmo número de blocos; caso contrário devolve só o mip escolhido.
+        /// </summary>
+        public static (byte[] Data, int Width, int Height, int Mips) SliceToMaxSize(byte[] chain, int width, int height, TextureCodec codec, int mips,
+            int firstMip, int maxDimension)
+        {
+            Validate(width, height, codec, mips);
+            if (chain.LongLength != ChainBytes(width, height, codec, mips)) throw new ContentRejectedException("texture size does not match its mips");
+            int skip = 0;
+            while (skip + 1 < mips && (skip < firstMip || Math.Max(width >> skip, height >> skip) > maxDimension))
+            {
+                int nextW = width >> (skip + 1);
+                int nextH = height >> (skip + 1);
+                if (nextW < MinSize || nextH < MinSize) break;
+                skip++;
+            }
+            if (skip == 0) return ((byte[])chain.Clone(), width, height, mips);
+
+            int rawW = width >> skip;
+            int rawH = height >> skip;
+            int paddedW = PadToBlock(rawW);
+            int paddedH = PadToBlock(rawH);
+            long offset = ChainBytes(width, height, codec, skip);
+            int remainingMips = mips - skip;
+
+            if (MipsMatchBlocks(rawW, rawH, paddedW, paddedH, codec, remainingMips))
+            {
+                var data = new byte[chain.LongLength - offset];
+                Array.Copy(chain, offset, data, 0, data.LongLength);
+                return (data, paddedW, paddedH, remainingMips);
+            }
+
+            long singleBytes = MipBytes(paddedW, paddedH, codec);
+            var single = new byte[singleBytes];
+            Array.Copy(chain, offset, single, 0, singleBytes);
+            return (single, paddedW, paddedH, 1);
+        }
+
         static bool IsValidSize(int size) => size >= MinSize && size % 4 == 0;
+
+        static int PadToBlock(int size) => ((size + 3) / 4) * 4;
+
+        static bool MipsMatchBlocks(int rawW, int rawH, int paddedW, int paddedH, TextureCodec codec, int mips)
+        {
+            if (mips > MaxMips(paddedW, paddedH)) return false;
+            for (int level = 0; level < mips; level++)
+            {
+                if (MipBytes(Math.Max(1, rawW >> level), Math.Max(1, rawH >> level), codec)
+                    != MipBytes(Math.Max(1, paddedW >> level), Math.Max(1, paddedH >> level), codec))
+                    return false;
+            }
+            return true;
+        }
     }
 }

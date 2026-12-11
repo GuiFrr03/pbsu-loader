@@ -7,20 +7,21 @@ using PBSLoaderCommonMultiplayer.Protocol.Visual;
 
 namespace PBSLoaderCommonMultiplayer.Server.Visual
 {
-    /// <summary>Quanto cada nível guarda: fração dos triângulos, primeiro mip das texturas e tamanho mínimo de peça.</summary>
-    internal sealed record VisualLevel(double MeshRatio, int FirstMip, double MinPartFraction);
+    /// <summary>Quanto cada nível guarda: fração dos triângulos, mips pulados, teto de textura, tamanho mínimo de peça e mescla.</summary>
+    internal sealed record VisualLevel(double MeshRatio, int FirstMip, int MaxTextureSize, double MinPartFraction, bool MergeByMaterial);
 
     /// <summary>
     /// Lê o pacote bruto que o jogo exporta (LOD0) e grava o LOD1 e o LOD2: malhas simplificadas, texturas sem os mips de
-    /// cima e, no LOD2, sem as peças pequenas demais para aparecer de longe. Peça com marca de luz nunca sai.
+    /// cima, descarte de materiais/texturas sem uso e, no LOD2, peças pequenas removidas e o restante mesclado por material.
+    /// Peça com marca de luz nunca sai.
     /// </summary>
     internal static class VisualLodBuilder
     {
         public static readonly IReadOnlyList<VisualLevel> Levels = new[]
         {
-            new VisualLevel(1, 0, 0),
-            new VisualLevel(0.3, 1, 0),
-            new VisualLevel(0.08, 3, 0.02),
+            new VisualLevel(1, 0, TextureMips.MaxSize, 0, false),
+            new VisualLevel(0.3, 1, 1024, 0, false),
+            new VisualLevel(0.03, 3, 128, 0.02, true),
         };
 
         /// <summary>
@@ -64,35 +65,122 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
             Directory.CreateDirectory(output);
 
-            List<VisualPart> parts = KeptParts(raw, rawFolder, level.MinPartFraction);
-            var meshRemap = new Dictionary<int, int>();
-            var meshes = new List<VisualMeshInfo>();
-            foreach (int original in parts.Select(p => p.Mesh).Distinct())
-            {
-                MeshData simple = MeshSimplifier.Simplify(ReadMesh(rawFolder, original), level.MeshRatio);
-                meshRemap[original] = meshes.Count;
-                File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Mesh(meshes.Count)), MeshBinary.Write(simple));
-                meshes.Add(new VisualMeshInfo(simple.VertexCount, simple.TriangleCount));
-            }
+            List<VisualPart> keptParts = KeptParts(raw, rawFolder, level.MinPartFraction);
+            (List<VisualPart> builtParts, List<VisualMeshInfo> meshes) = level.MergeByMaterial
+                ? BuildMergedParts(keptParts, rawFolder, output, level.MeshRatio)
+                : BuildIndividualParts(keptParts, rawFolder, output, level.MeshRatio);
 
-            var textures = new List<VisualTexture>();
-            for (int i = 0; i < raw.Textures.Count; i++)
-            {
-                VisualTexture t = raw.Textures[i];
-                byte[] chain = File.ReadAllBytes(Path.Combine(rawFolder, VisualPackageFiles.Texture(i)));
-                (byte[] data, int width, int height, int mips) = TextureMips.Slice(chain, t.Width, t.Height, t.Codec, t.Mips, level.FirstMip);
-                File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Texture(i)), data);
-                textures.Add(new VisualTexture(width, height, t.Codec, mips));
-            }
+            (List<VisualPart> finalParts, List<VisualMaterial> materials, List<VisualTexture> textures) =
+                CompactMaterialsAndTextures(raw, rawFolder, output, builtParts, level);
 
             VisualPackage package = raw with
             {
                 Lod = lod,
-                Parts = parts.Select(p => p with { Mesh = meshRemap[p.Mesh] }).ToList(),
+                Parts = finalParts,
+                Materials = materials,
                 Meshes = meshes,
                 Textures = textures,
             };
             File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Description), VisualPackageJson.Write(package));
+        }
+
+        static (List<VisualPart> Parts, List<VisualMeshInfo> Meshes) BuildIndividualParts(List<VisualPart> kept, string rawFolder, string output,
+            double meshRatio)
+        {
+            var meshRemap = new Dictionary<int, int>();
+            var meshes = new List<VisualMeshInfo>();
+            foreach (int original in kept.Select(p => p.Mesh).Distinct())
+            {
+                MeshData simple = MeshSimplifier.Simplify(ReadMesh(rawFolder, original), meshRatio);
+                meshRemap[original] = meshes.Count;
+                File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Mesh(meshes.Count)), MeshBinary.Write(simple));
+                meshes.Add(new VisualMeshInfo(simple.VertexCount, simple.TriangleCount));
+            }
+            return (kept.Select(p => p with { Mesh = meshRemap[p.Mesh] }).ToList(), meshes);
+        }
+
+        static (List<VisualPart> Parts, List<VisualMeshInfo> Meshes) BuildMergedParts(List<VisualPart> kept, string rawFolder, string output,
+            double meshRatio)
+        {
+            var rawMeshes = new Dictionary<int, MeshData>();
+            foreach (int id in kept.Select(p => p.Mesh).Distinct()) rawMeshes[id] = ReadMesh(rawFolder, id);
+
+            // Agrupa por (seção, material, luz) mantendo a ordem de aparição para a saída ser determinística.
+            var groups = new List<((int Section, int Material, string? Light) Key, List<(string Name, SubMeshPiece Piece)> Items)>();
+            var groupIndex = new Dictionary<(int, int, string?), int>();
+            foreach (VisualPart part in kept)
+            {
+                MeshData mesh = rawMeshes[part.Mesh];
+                for (int sub = 0; sub < part.Materials.Length; sub++)
+                {
+                    if (mesh.SubMeshes[sub].Length == 0) continue;
+                    var key = (part.Section, part.Materials[sub], part.Light);
+                    if (!groupIndex.TryGetValue(key, out int at))
+                    {
+                        at = groups.Count;
+                        groupIndex[key] = at;
+                        groups.Add((key, new List<(string, SubMeshPiece)>()));
+                    }
+                    groups[at].Items.Add((part.Name, new SubMeshPiece(mesh, sub, part.Matrix)));
+                }
+            }
+
+            var parts = new List<VisualPart>();
+            var meshes = new List<VisualMeshInfo>();
+            foreach (((int section, int material, string? light), List<(string Name, SubMeshPiece Piece)> items) in groups)
+            {
+                IReadOnlyList<MeshData> merged = MeshMerger.Merge(items.Select(i => i.Piece).ToList());
+                for (int b = 0; b < merged.Count; b++)
+                {
+                    MeshData simple = MeshSimplifier.Simplify(merged[b], meshRatio);
+                    if (simple.TriangleCount == 0) continue;
+                    int meshId = meshes.Count;
+                    File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Mesh(meshId)), MeshBinary.Write(simple));
+                    meshes.Add(new VisualMeshInfo(simple.VertexCount, simple.TriangleCount));
+                    string name = items.Count == 1 && merged.Count == 1
+                        ? items[0].Name
+                        : $"s{section}_m{material}{(light == null ? "" : "_" + light)}{(merged.Count == 1 ? "" : "_" + b)}";
+                    parts.Add(new VisualPart(name, section, meshId, new[] { material }, MeshMerger.Identity, light));
+                }
+            }
+            return (parts, meshes);
+        }
+
+        static (List<VisualPart> Parts, List<VisualMaterial> Materials, List<VisualTexture> Textures) CompactMaterialsAndTextures(VisualPackage raw,
+            string rawFolder, string output, List<VisualPart> builtParts, VisualLevel level)
+        {
+            var materialRemap = new Dictionary<int, int>();
+            var textureRemap = new Dictionary<int, int>();
+            var materials = new List<VisualMaterial>();
+            var textures = new List<VisualTexture>();
+
+            int MapTexture(int oldIndex)
+            {
+                if (oldIndex < 0) return -1;
+                if (textureRemap.TryGetValue(oldIndex, out int mapped)) return mapped;
+                mapped = textures.Count;
+                textureRemap[oldIndex] = mapped;
+                VisualTexture t = raw.Textures[oldIndex];
+                byte[] chain = File.ReadAllBytes(Path.Combine(rawFolder, VisualPackageFiles.Texture(oldIndex)));
+                (byte[] data, int width, int height, int mips) = TextureMips.SliceToMaxSize(chain, t.Width, t.Height, t.Codec, t.Mips, level.FirstMip, level.MaxTextureSize);
+                File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Texture(mapped)), data);
+                textures.Add(new VisualTexture(width, height, t.Codec, mips));
+                return mapped;
+            }
+
+            int MapMaterial(int oldIndex)
+            {
+                if (materialRemap.TryGetValue(oldIndex, out int mapped)) return mapped;
+                mapped = materials.Count;
+                materialRemap[oldIndex] = mapped;
+                VisualMaterial m = raw.Materials[oldIndex];
+                List<VisualTextureSlot> slots = m.Textures.Select(s => s with { Texture = MapTexture(s.Texture) }).ToList();
+                materials.Add(m with { Textures = slots, LitTexture = MapTexture(m.LitTexture) });
+                return mapped;
+            }
+
+            var finalParts = builtParts.Select(p => p with { Materials = Array.ConvertAll(p.Materials, MapMaterial) }).ToList();
+            return (finalParts, materials, textures);
         }
 
         static List<VisualPart> KeptParts(VisualPackage raw, string rawFolder, double minFraction)
