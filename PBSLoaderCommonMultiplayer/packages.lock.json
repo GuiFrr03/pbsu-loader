@@ -2,6 +2,18 @@
   "version": 1,
   "dependencies": {
     "net6.0": {
+      "LiteNetLib": {
+        "type": "Direct",
+        "requested": "[2.1.5, 2.1.5]",
+        "resolved": "2.1.5",
+        "contentHash": "inIiisoxrbxLgTPeKDzkfdEVuQuITo/cCdZYrNs0iUNTlg1AnnTi2orYqHL5Dqz0yo5qeOX5zvywh0RIUi675g=="
+      },
+      "pbsloadercommoninterface": {
+        "type": "Project",
+        "dependencies": {
+          "PBSLoaderCommonUtils": "[1.0.0, )"
+        }
+      },
       "pbsloadercommonmultiplayer.protocol": {
         "type": "Project"
       },

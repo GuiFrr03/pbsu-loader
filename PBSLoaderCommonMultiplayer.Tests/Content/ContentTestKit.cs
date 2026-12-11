@@ -66,6 +66,16 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
 
         public static byte[] Repeated(int size) => Enumerable.Repeat((byte)'a', size).ToArray();
 
+        /// <summary>Cabeçalho PNG com as dimensões dadas seguido de bytes aleatórios: basta para a leitura de tamanho.</summary>
+        public static byte[] PngHeader(uint width, uint height, int size = 300, int seed = 1)
+        {
+            byte[] bytes = Random(Math.Max(size, 24), seed);
+            new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R' }.CopyTo(bytes, 0);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16), width);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(20), height);
+            return bytes;
+        }
+
         public static string Hash(char c) => new(c, ContentHash.HexLength);
 
         public static ManifestFile SmallFile(string path, byte[] content)

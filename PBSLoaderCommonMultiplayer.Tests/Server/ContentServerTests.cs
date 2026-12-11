@@ -22,7 +22,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
         {
             Folder.Write("buses/Onibus A.ini", Latin1("; comentário com acento\n[mod]\nname=Ônibus A\npreview=preview.png\nurl=https://autor.example/a\n[config]\nbaseDir=Onibus A\n[folders]\nskins=pinturas\n"));
             Folder.Write("buses/Onibus A Sul.ini", Latin1("[mod]\nname=Sul\u0007\npreview=nao-existe.png\nurl=javascript:alert(1)\n[config]\nbaseDir=Onibus A\n"));
-            Folder.Write("buses/Onibus A/preview.png", ContentData.Random(300, 1));
+            Folder.Write("buses/Onibus A/preview.png", ContentData.PngHeader(640, 360));
             Folder.Write("buses/Onibus A/modelo.3ds", ContentData.Random(2000, 2));
             Folder.Write("buses/Onibus A/pinturas/p1.png", ContentData.Random(50, 3));
             Folder.Write("buses/Onibus A/pinturas/p2.txt", Latin1("[skin]\nskin001=p1.png\n"));
