@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -67,7 +68,7 @@ namespace PBSLoaderCommonInterface
             IReadOnlyList<T> ultimo = Array.Empty<T>();
             Linhas = () =>
             {
-                ultimo = itens() ?? Array.Empty<T>();
+                ultimo = itens()?.ToArray() ?? Array.Empty<T>();
                 var r = new Painel.LinhaDaLista[ultimo.Count];
                 for (int i = 0; i < r.Length; i++)
                 {

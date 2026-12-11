@@ -46,7 +46,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
         public readonly Dictionary<string, byte[]> Chunks = new();
         public int Puts;
 
-        public int? StoredSizeOf(string sha256) => Chunks.TryGetValue(sha256, out byte[]? stored) ? stored.Length : null;
+        public int? StoredSizeOf(string sha256, int rawSize) => Chunks.TryGetValue(sha256, out byte[]? stored) ? stored.Length : null;
 
         public void Put(string sha256, byte[] stored)
         {

@@ -33,7 +33,17 @@ namespace PBSLoaderCommonMultiplayer.Client
             Note = "";
         }
 
-        internal void Failed(string message) => Note = "Sem prévia: " + message;
+        const long RetryAfterMs = 10_000;
+        long? _failedAtMs;
+
+        internal void Failed(string message, long nowMs)
+        {
+            Note = "Sem prévia: " + message;
+            _failedAtMs = nowMs;
+        }
+
+        /// <summary>Uma falha de rede pode passar; a tela pede a prévia a cada quadro, então a nova tentativa espera.</summary>
+        internal bool CanRetry(long nowMs) => _failedAtMs is long failed && nowMs - failed >= RetryAfterMs;
 
         public void Dispose()
         {

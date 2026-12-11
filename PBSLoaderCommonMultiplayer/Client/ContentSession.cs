@@ -16,6 +16,8 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         internal ItemPlan? Plan;
         internal string? Error;
+        /// <summary>Como terminou o último download que não instalou (cancelado ou com erro); some no próximo.</summary>
+        internal string? Notice;
         internal bool Planning;
         internal bool Downloading;
         internal long Done;
@@ -112,6 +114,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 return () =>
                 {
                     state.Planning = false;
+                    state.Error = null;
                     state.Plan = plan;
                 };
             }, error =>
@@ -128,6 +131,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (state.Plan == null || state.Downloading) return;
             state.Downloading = true;
             state.Error = null;
+            state.Notice = null;
             Interlocked.Exchange(ref state.Done, 0);
             state.Total = state.Plan.Fetch.BytesToDownload;
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
@@ -147,7 +151,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 state.Downloading = false;
                 state.Plan = null;
                 Plan(kind, manifestSha256, itemName);
-                state.Error = cancel.IsCancellationRequested ? "Download cancelado; o que já veio fica guardado." : error;
+                state.Notice = cancel.IsCancellationRequested ? "Download cancelado; o que já veio fica guardado." : error;
             }, cancel.Token);
         }
 
@@ -166,7 +170,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Prévia do ônibus, criada na primeira chamada; a textura fica null enquanto carrega ou se ele não tem.</summary>
         internal PreviewImage Preview(CatalogVehicle vehicle)
         {
-            if (_previews.TryGetValue(vehicle.ManifestSha256, out PreviewImage? preview)) return preview;
+            if (_previews.TryGetValue(vehicle.ManifestSha256, out PreviewImage? preview) && !preview.CanRetry(Environment.TickCount64)) return preview;
             preview = new PreviewImage();
             _previews[vehicle.ManifestSha256] = preview;
             string cache = Path.Combine(_contentRoot, "previas");
@@ -175,7 +179,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 string? path = await VehiclePreview.GetAsync(_client, vehicle, cache, Path.Combine(cache, ".preparo"), token).ConfigureAwait(false);
                 byte[]? bytes = path == null ? null : await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
                 return () => preview.Load(bytes);
-            }, error => preview.Failed(error));
+            }, error => preview.Failed(error, Environment.TickCount64));
             return preview;
         }
 

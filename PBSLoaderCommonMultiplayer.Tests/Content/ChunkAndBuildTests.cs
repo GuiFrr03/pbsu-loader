@@ -121,7 +121,26 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
             ContentManifest second = ManifestBuilder.Build(source.Path, ContentKind.Map, "Mapa", sink).Manifest;
             Assert.Equal(first.Files[0].Chunks, second.Files[0].Chunks);
             Assert.Equal(written, File.GetLastWriteTimeUtc(stored));
-            Assert.Throws<ArgumentException>(() => sink.StoredSizeOf("../x"));
+            Assert.Throws<ArgumentException>(() => sink.StoredSizeOf("../x", 1));
+        }
+
+        [Fact]
+        public void DamagedStoredChunkIsWrittenAgain()
+        {
+            using var source = new TempFolder();
+            using var blocks = new TempFolder();
+            source.Write("a.ini", Repeated(3000));
+            var sink = new DirectoryChunkSink(blocks.Path);
+            ManifestChunk chunk = ManifestBuilder.Build(source.Path, ContentKind.Map, "Mapa", sink).Manifest.Files[0].Chunks[0];
+            string stored = Path.Combine(blocks.Path, DirectoryChunkSink.RelativePathOf(chunk.Sha256));
+            byte[] good = File.ReadAllBytes(stored);
+
+            File.WriteAllBytes(stored, new byte[] { 9, 9, 9 });
+            Assert.Null(sink.StoredSizeOf(chunk.Sha256, chunk.Size));
+            ContentManifest again = ManifestBuilder.Build(source.Path, ContentKind.Map, "Mapa", sink).Manifest;
+            Assert.Equal(chunk, again.Files[0].Chunks[0]);
+            Assert.Equal(good, File.ReadAllBytes(stored));
+            Assert.Null(sink.StoredSizeOf(new string('c', ContentHash.HexLength), 10));
         }
 
         [Fact]

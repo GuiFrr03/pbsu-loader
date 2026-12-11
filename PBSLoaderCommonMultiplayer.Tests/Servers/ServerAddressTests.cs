@@ -36,6 +36,8 @@ namespace PBSLoaderCommonMultiplayer.Tests.Servers
         [InlineData("7777", "Nome ou IP inválido.")]
         [InlineData("10.0.0.256", "Nome ou IP inválido.")]
         [InlineData("010.0.0.1", "Nome ou IP inválido.")]
+        [InlineData("0x7f.1:7777", "Nome ou IP inválido.")]
+        [InlineData("0x7f000001", "Nome ou IP inválido.")]
         [InlineData("a.com:80", "A porta vai de 1024 a 65535.")]
         [InlineData("a.com:70000", "A porta vai de 1024 a 65535.")]
         [InlineData("a.com:-1", "A porta vai de 1024 a 65535.")]

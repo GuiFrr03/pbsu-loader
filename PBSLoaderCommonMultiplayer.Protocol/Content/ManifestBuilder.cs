@@ -8,8 +8,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     /// <summary>Para onde vão os blocos gerados. O mesmo bloco pode aparecer em vários arquivos e itens.</summary>
     public interface IChunkSink
     {
-        /// <summary>Tamanho guardado de um bloco que já existe, ou null.</summary>
-        int? StoredSizeOf(string sha256);
+        /// <summary>
+        /// Tamanho guardado de um bloco que já existe e decodifica para <paramref name="rawSize"/> bytes com o hash
+        /// <paramref name="sha256"/>; null se não existe ou não confere, e então o bloco é gravado de novo.
+        /// </summary>
+        int? StoredSizeOf(string sha256, int rawSize);
 
         void Put(string sha256, byte[] stored);
     }
@@ -26,10 +29,20 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
 
         public static string RelativePathOf(string sha256) => sha256.Substring(0, 2) + "/" + sha256;
 
-        public int? StoredSizeOf(string sha256)
+        public int? StoredSizeOf(string sha256, int rawSize)
         {
-            var info = new FileInfo(PathOf(sha256));
-            return info.Exists ? (int)info.Length : null;
+            string path = PathOf(sha256);
+            if (!File.Exists(path)) return null;
+            byte[] stored = File.ReadAllBytes(path);
+            try
+            {
+                ChunkCodec.Decode(stored, new ManifestChunk(sha256, rawSize, stored.Length));
+                return stored.Length;
+            }
+            catch (ContentIntegrityException)
+            {
+                return null;
+            }
         }
 
         public void Put(string sha256, byte[] stored)
@@ -130,7 +143,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                 ReadOnlySpan<byte> raw = buffer.AsSpan(0, read);
                 whole.AppendData(raw);
                 string sha = ContentHash.Of(raw);
-                int? stored = sink.StoredSizeOf(sha);
+                int? stored = sink.StoredSizeOf(sha, read);
                 if (stored == null)
                 {
                     byte[] encoded = ChunkCodec.Encode(raw);

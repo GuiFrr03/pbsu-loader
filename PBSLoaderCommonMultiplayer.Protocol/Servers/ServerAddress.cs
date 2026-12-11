@@ -48,7 +48,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
                 if (colon >= 0 && value.IndexOf(':', colon + 1) >= 0) return Fail("Endereço IPv6 vai entre colchetes: [::1]:7777.", out error);
                 host = colon >= 0 ? value.Substring(0, colon) : value;
                 if (colon >= 0) portText = value.Substring(colon + 1);
-                if (!IsHostName(host) || (IsDigitsAndDots(host) && !IsFullIPv4(host))) return Fail("Nome ou IP inválido.", out error);
+                if (!IsHostName(host) || (LooksLikeIPv4(host) && !IsFullIPv4(host))) return Fail("Nome ou IP inválido.", out error);
             }
 
             int port = DefaultPort;
@@ -74,9 +74,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
             return true;
         }
 
-        static bool IsDigitsAndDots(string host) => host.All(c => c is '.' or (>= '0' and <= '9'));
+        static bool LooksLikeIPv4(string host) => host.All(c => c is '.' or (>= '0' and <= '9')) || IPAddress.TryParse(host, out _);
 
-        // O IPAddress.TryParse aceita formas curtas ("192.168.1", "7777") que viram outro endereço; só quatro octetos valem.
+        // O IPAddress.TryParse aceita formas curtas e hexadecimais ("192.168.1", "7777", "0x7f.1") que viram outro endereço; só quatro octetos decimais valem.
         static bool IsFullIPv4(string host) => IPAddress.TryParse(host, out IPAddress? ip) && ip.ToString() == host;
 
         static bool Fail(string message, out string? error)

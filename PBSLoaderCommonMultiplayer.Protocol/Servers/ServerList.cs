@@ -264,7 +264,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
             long now = _nowMs();
             foreach (ServerEntry e in _entries)
             {
-                if (e.State == ServerState.NotFound)
+                // Um nome sem resposta pode ter mudado de IP (DNS dinâmico): resolve de novo.
+                if (e.State == ServerState.NotFound || (e.State == ServerState.NoResponse && !IPAddress.TryParse(e.Address.Host, out _)))
                 {
                     e.State = ServerState.Resolving;
                     continue;

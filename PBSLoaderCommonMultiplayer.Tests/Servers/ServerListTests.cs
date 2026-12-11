@@ -78,6 +78,21 @@ namespace PBSLoaderCommonMultiplayer.Tests.Servers
         }
 
         [Fact]
+        public void SilentNamedServerIsResolvedAgainOnRefresh()
+        {
+            _list.AddFavorite("meu-servidor.example", out ServerEntry? entry, out _);
+            _list.Resolved(_list.TakeResolves().Single(), IPAddress.Parse("10.0.0.1"));
+            _list.TakeDueQueries();
+            _now += ServerList.QueryTimeoutMs + 1;
+            _list.Tick();
+            Assert.Equal(ServerState.NoResponse, entry!.State);
+            _list.Refresh();
+            Assert.Equal(ServerState.Resolving, entry.State);
+            _list.Resolved(_list.TakeResolves().Single(), IPAddress.Parse("10.0.0.2"));
+            Assert.Equal(IPAddress.Parse("10.0.0.2"), _list.TakeDueQueries().Single().Target.Address);
+        }
+
+        [Fact]
         public void SilentServerTimesOutAndIsRequeriedNoSoonerThanTheMinimum()
         {
             _list.AddFavorite("192.168.0.5", out ServerEntry? entry, out _);

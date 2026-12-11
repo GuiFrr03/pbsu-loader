@@ -128,6 +128,12 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (state.Downloading) return "Baixando " + Progress(state);
             if (state.Error != null) return state.Error;
             if (state.Installed) return "Instalado";
+            string summary = PlanSummary(state, row);
+            return state.Notice == null ? summary : state.Notice + " " + summary;
+        }
+
+        static string PlanSummary(ItemState state, ContentRow row)
+        {
             if (state.Planning) return "Conferindo o que você já tem…";
             if (state.Plan == null) return Bytes(row.TotalBytes);
             long download = state.Plan.Fetch.BytesToDownload;

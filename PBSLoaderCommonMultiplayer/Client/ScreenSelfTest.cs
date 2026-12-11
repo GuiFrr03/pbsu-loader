@@ -141,7 +141,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         void ResumeVehicle()
         {
             ItemState state = VehicleState();
-            _report.Add("depois de cancelar: " + (state.Error ?? _flow.Content.RowSummary(_flow.Content.SelectedVehicle!)));
+            _report.Add("depois de cancelar: " + _flow.Content.RowSummary(_flow.Content.SelectedVehicle!));
             ContentRow vehicle = _flow.Content.SelectedVehicle!;
             if (!state.Installed) _flow.Session!.Download(ContentKind.Bus, vehicle.ManifestSha256, vehicle.ItemName);
             Next();
