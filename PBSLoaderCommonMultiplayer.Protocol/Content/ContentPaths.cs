@@ -41,16 +41,30 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         /// </summary>
         public static string? NormalizeFilePath(string? relativePath)
         {
-            if (string.IsNullOrEmpty(relativePath) || relativePath.Length > MaxPathChars) return null;
-            string[] segments = relativePath.Split('/', '\\');
-            if (segments.Length > MaxDepth) return null;
-            foreach (string segment in segments)
-                if (!TextRules.IsSafeFileName(segment)) return null;
+            string[]? segments = SafeSegments(relativePath);
+            if (segments == null) return null;
             string last = segments[segments.Length - 1];
             if (string.Equals(last, OwnerMarkerFileName, StringComparison.OrdinalIgnoreCase)) return null;
             if (last.EndsWith(TemporarySuffix, StringComparison.OrdinalIgnoreCase)) return null;
             if (!AllowedExtensions.Contains(Path.GetExtension(last))) return null;
             return string.Join("/", segments);
+        }
+
+        /// <summary>Caminho relativo de pasta com <c>/</c>, quando cada segmento é um nome seguro; caso contrário, null.</summary>
+        public static string? NormalizeFolderPath(string? relativePath)
+        {
+            string[]? segments = SafeSegments(relativePath);
+            return segments == null ? null : string.Join("/", segments);
+        }
+
+        static string[]? SafeSegments(string? relativePath)
+        {
+            if (string.IsNullOrEmpty(relativePath) || relativePath.Length > MaxPathChars) return null;
+            string[] segments = relativePath.Split('/', '\\');
+            if (segments.Length > MaxDepth) return null;
+            foreach (string segment in segments)
+                if (!TextRules.IsSafeFileName(segment)) return null;
+            return segments;
         }
 
         /// <summary>
@@ -67,11 +81,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             if (full.Length + TemporarySuffix.Length > MaxAbsolutePathChars)
                 throw new ContentRejectedException("path too long for the game: " + normalizedPath);
             // Uma junção já existente dentro da raiz levaria a gravação para fora dela sem mudar o texto do caminho.
-            for (string? dir = full; dir != null && dir.Length >= fullRoot.Length; dir = Path.GetDirectoryName(dir))
-            {
-                if (IsLink(dir)) throw new ContentRejectedException("path goes through a link");
-            }
+            if (IsLink(fullRoot) || PassesThroughLink(fullRoot, full)) throw new ContentRejectedException("path goes through a link");
             return full;
+        }
+
+        /// <summary>
+        /// Se algum nível de <paramref name="full"/> abaixo de <paramref name="fullRoot"/> (exclusive) é link ou junção.
+        /// Os dois caminhos já vêm absolutos e normalizados.
+        /// </summary>
+        internal static bool PassesThroughLink(string fullRoot, string full)
+        {
+            for (string? dir = full; dir != null && dir.Length > fullRoot.Length; dir = Path.GetDirectoryName(dir))
+            {
+                if (IsLink(dir)) return true;
+            }
+            return false;
         }
 
         static bool IsLink(string path)

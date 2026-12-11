@@ -56,8 +56,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Validation
         }
 
         /// <summary>Texto do letreiro: pode ser vazio, sem caractere invisível.</summary>
-        public static bool IsValidSign(string? value) =>
-            value != null && Encoding.UTF8.GetByteCount(value) <= ProtocolLimits.MaxSignBytes && !HasHiddenCharacters(value);
+        public static bool IsValidSign(string? value) => IsDisplayText(value, ProtocolLimits.MaxSignBytes);
+
+        /// <summary>Texto só para mostrar ao jogador: pode ser vazio, até <paramref name="maxBytes"/> em UTF-8, sem caractere invisível.</summary>
+        public static bool IsDisplayText(string? value, int maxBytes) =>
+            value != null && Encoding.UTF8.GetByteCount(value) <= maxBytes && !HasHiddenCharacters(value);
 
         static bool IsReservedDeviceName(string value)
         {

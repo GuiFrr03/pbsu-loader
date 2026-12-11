@@ -1,0 +1,178 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
+using PBSLoaderCommonMultiplayer.Server.Config;
+using PBSLoaderCommonMultiplayer.Server.Logging;
+
+namespace PBSLoaderCommonMultiplayer.Server.Content
+{
+    internal sealed record PrepareResult(ContentCatalog? Catalog, IReadOnlyList<string> Errors);
+
+    /// <summary>
+    /// O <c>mp-servidor preparar</c>: monta o item do mapa e os itens de ônibus, grava blocos e manifestos e, por último, o
+    /// catálogo. Nada é apagado, então um cliente que leu o catálogo anterior continua achando o que ele aponta.
+    /// </summary>
+    internal static class ContentPreparer
+    {
+        public const string CatalogFileName = "catalogo.json";
+        public const string ManifestFolder = "manifestos";
+        public const string ChunkFolder = "blocos";
+
+        sealed record BusGroup(string Folder, List<(string Ini, ClassicModIni Data)> Variants);
+
+        public static PrepareResult Prepare(ServerConfig config, ISessionLog log, TextWriter report, Func<DateTime> utcNow)
+        {
+            ContentConfig content = config.Content;
+            var errors = new List<string>();
+            if (content.MapFolder.Length == 0) errors.Add("conteudo.pasta_mapas é obrigatório");
+            if (content.BusFolder.Length == 0) errors.Add("conteudo.pasta_onibus é obrigatório");
+            if (content.Buses.Count == 0) errors.Add("conteudo.onibus precisa de pelo menos um .ini");
+            if (errors.Count > 0) return new PrepareResult(null, errors);
+
+            try
+            {
+                return PrepareItems(config, log, report, utcNow, errors);
+            }
+            catch (Exception e) when (e is ContentRejectedException or IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                errors.Add(e.Message);
+                return new PrepareResult(null, errors);
+            }
+        }
+
+        static PrepareResult PrepareItems(ServerConfig config, ISessionLog log, TextWriter report, Func<DateTime> utcNow, List<string> errors)
+        {
+            ContentConfig content = config.Content;
+            string mapFile = config.MapName + ".map.txt";
+            string? mapFolder = ReadMapFolder(content.MapFolder, mapFile, errors);
+            List<BusGroup> groups = ReadBusGroups(content.BusFolder, content.Buses, errors);
+            if (errors.Count > 0) return new PrepareResult(null, errors);
+
+            var sink = new DirectoryChunkSink(Path.Combine(content.PreparedFolder, ChunkFolder));
+            (ContentManifest mapManifest, string mapSha) = BuildItem(content, content.MapFolder, new[] { mapFile, mapFolder! }, ContentKind.Map,
+                config.MapName, sink, report);
+            var vehicles = new List<CatalogVehicle>();
+            foreach (BusGroup group in groups)
+            {
+                IEnumerable<string> entries = group.Variants.Select(v => v.Ini).Append(group.Folder);
+                (ContentManifest manifest, string sha) = BuildItem(content, content.BusFolder, entries, ContentKind.Bus, group.Folder, sink, report);
+                vehicles.AddRange(group.Variants.Select(v => Describe(v.Ini, v.Data, group.Folder, manifest, sha)));
+            }
+
+            var catalog = new ContentCatalog(config.ServerName, content.BaseUrl, utcNow(),
+                new CatalogMap(mapFile, config.MapName, mapSha, mapManifest.TotalBytes), vehicles);
+            WriteAtomically(Path.Combine(content.PreparedFolder, CatalogFileName), CatalogJson.Write(catalog));
+            log.Write(new SessionEvent(utcNow(), "content_prepared",
+                Reason: $"map {config.MapName} {mapSha}; " + string.Join("; ", vehicles.Select(v => $"{v.Id} {v.ManifestSha256}"))));
+            return new PrepareResult(catalog, errors);
+        }
+
+        static (ContentManifest Manifest, string Sha256) BuildItem(ContentConfig content, string root, IEnumerable<string> entries, ContentKind kind,
+            string name, IChunkSink sink, TextWriter report)
+        {
+            BuildResult result = ManifestBuilder.BuildFromEntries(root, entries, kind, name, sink);
+            byte[] json = ManifestJson.Write(result.Manifest);
+            string sha = ContentHash.Of(json);
+            string path = Path.Combine(content.PreparedFolder, ManifestFolder, sha + ".json");
+            if (!File.Exists(path)) WriteAtomically(path, json);
+
+            long stored = result.Manifest.Files.SelectMany(f => f.Chunks).GroupBy(c => c.Sha256).Sum(g => (long)g.First().StoredSize);
+            report.WriteLine($"{name}: {result.Manifest.Files.Count} arquivos, {Megabytes(result.Manifest.TotalBytes)} MB, guardado {Megabytes(stored)} MB");
+            foreach (string skipped in result.Skipped) report.WriteLine("  pulado: " + skipped);
+            return (result.Manifest, sha);
+        }
+
+        static string? ReadMapFolder(string mapsRoot, string mapFile, List<string> errors)
+        {
+            string path = Path.Combine(mapsRoot, mapFile);
+            if (!File.Exists(path))
+            {
+                errors.Add("mapa não encontrado: " + path);
+                return null;
+            }
+            string? folder = ContentPaths.NormalizeFolderPath(ClassicModIni.Load(path).Get("map", "baseDir"));
+            if (folder == null || !Directory.Exists(Path.Combine(mapsRoot, folder)))
+            {
+                errors.Add($"{mapFile}: [map] baseDir ausente, inseguro ou sem a pasta correspondente");
+                return null;
+            }
+            return folder;
+        }
+
+        static List<BusGroup> ReadBusGroups(string busesRoot, IReadOnlyList<string> inis, List<string> errors)
+        {
+            var groups = new List<BusGroup>();
+            foreach (string ini in inis.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string path = Path.Combine(busesRoot, ini);
+                if (!TextRules.IsValidIdentifier(ini) || !ini.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                {
+                    errors.Add("ônibus não encontrado: " + ini);
+                    continue;
+                }
+                ClassicModIni data = ClassicModIni.Load(path);
+                string? folder = ContentPaths.NormalizeFolderPath(data.Get("config", "baseDir"));
+                if (folder == null || folder.Contains('/') || !Directory.Exists(Path.Combine(busesRoot, folder)))
+                {
+                    errors.Add($"{ini}: [config] baseDir ausente, inseguro ou sem a pasta correspondente");
+                    continue;
+                }
+                BusGroup? group = groups.FirstOrDefault(g => string.Equals(g.Folder, folder, StringComparison.OrdinalIgnoreCase));
+                if (group == null) groups.Add(group = new BusGroup(folder, new List<(string, ClassicModIni)>()));
+                group.Variants.Add((ini, data));
+            }
+            return groups;
+        }
+
+        static CatalogVehicle Describe(string ini, ClassicModIni data, string folder, ContentManifest manifest, string sha)
+        {
+            string stem = Path.GetFileNameWithoutExtension(ini);
+            string? displayName = data.Get("mod", "name");
+            if (displayName == null || !TextRules.IsDisplayText(displayName, CatalogJson.MaxDisplayBytes)) displayName = stem;
+
+            string? wantedPreview = data.Get("mod", "preview") is string p ? ContentPaths.NormalizeFilePath(folder + "/" + p) : null;
+            string? preview = wantedPreview == null ? null
+                : manifest.Files.FirstOrDefault(f => string.Equals(f.Path, wantedPreview, StringComparison.OrdinalIgnoreCase))?.Path;
+
+            string? url = data.Get("mod", "url");
+            if (url != null && !CatalogJson.IsWebUrl(url)) url = null;
+
+            string skinsPrefix = folder + "/" + (ContentPaths.NormalizeFolderPath(data.Get("folders", "skins")) ?? "skins") + "/";
+            List<string> skins = manifest.Files
+                .Where(f => f.Path.StartsWith(skinsPrefix, StringComparison.OrdinalIgnoreCase) && f.Path.IndexOf('/', skinsPrefix.Length) < 0)
+                .Select(f => f.Path.Substring(skinsPrefix.Length))
+                .Where(TextRules.IsValidIdentifier)
+                .Take(CatalogJson.MaxSkinsPerVehicle).ToList();
+
+            return new CatalogVehicle(ini, displayName, folder, sha, manifest.TotalBytes, preview, url, skins);
+        }
+
+        static void WriteAtomically(string path, byte[] content)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            string temporary = path + ContentPaths.TemporarySuffix;
+            File.WriteAllBytes(temporary, content);
+            // O HTTP pode estar lendo o catálogo neste instante, e no Windows a troca falha enquanto ele estiver aberto.
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(temporary, path, overwrite: true);
+                    return;
+                }
+                catch (Exception e) when (attempt < MoveAttempts && e is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(100);
+                }
+            }
+        }
+
+        const int MoveAttempts = 20;
+
+        static string Megabytes(long bytes) => (bytes / 1048576.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+    }
+}

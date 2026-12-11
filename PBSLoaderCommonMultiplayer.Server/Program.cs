@@ -4,9 +4,11 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Threading;
 using PBSLoaderCommonMultiplayer.Server.Bots;
 using PBSLoaderCommonMultiplayer.Server.Config;
+using PBSLoaderCommonMultiplayer.Server.Content;
 using PBSLoaderCommonMultiplayer.Server.Logging;
 using PBSLoaderCommonMultiplayer.Server.Transport;
 
@@ -16,6 +18,7 @@ namespace PBSLoaderCommonMultiplayer.Server
     {
         const string Usage = @"Uso:
   mp-servidor servir [--config servidor.toml]
+  mp-servidor preparar [--config servidor.toml]
   mp-servidor robos --endereco 127.0.0.1:7777 [--quantidade 31] [--segundos 30] [--espalhar 0] [--senha X]
   mp-servidor medir [--quantidade 31] [--segundos 20] [--espalhar 0]
 ";
@@ -29,6 +32,7 @@ namespace PBSLoaderCommonMultiplayer.Server
                 return command switch
                 {
                     "servir" => ServeUntilCtrlC(options),
+                    "preparar" => Prepare(options),
                     "robos" => RunBots(options),
                     "medir" => Measure(options),
                     _ => PrintUsage(),
@@ -68,29 +72,81 @@ namespace PBSLoaderCommonMultiplayer.Server
                 e.Cancel = true;
                 stop.Cancel();
             };
+            using PosixSignalRegistration terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+            {
+                signal.Cancel = true;
+                stop.Cancel();
+            });
             return Serve(options, stop.Token, PeriodicReport.EveryMinuteMs);
         }
 
         internal static int Serve(Dictionary<string, string> options, CancellationToken stop, long reportEveryMs)
         {
-            string path = options.TryGetValue("config", out string? configPath) ? configPath : "servidor.toml";
-            ServerConfigLoader.Result loaded = ServerConfigLoader.LoadFile(path);
-            if (loaded.Config is not ServerConfig config)
+            if (LoadConfig(options) is not ServerConfig config) return 1;
+
+            if (!TryStartContent(config, out ContentHttpHost? http)) return 1;
+            try
             {
-                Console.Error.WriteLine($"{path} tem problemas:");
-                foreach (string error in loaded.Errors) Console.Error.WriteLine("  - " + error);
-                return 1;
+                var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
+                using var host = new RelayHost(config, log);
+                host.Start();
+                Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Ctrl+C encerra.");
+                var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
+                host.Run(stop, report.MaybePrint);
             }
-
-            var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
-            using var host = new RelayHost(config, log);
-            host.Start();
-            Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Ctrl+C encerra.");
-
-            var report = new PeriodicReport(host, reportEveryMs);
-            host.Run(stop, report.MaybePrint);
+            finally
+            {
+                http?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
             Console.WriteLine("Encerrando.");
             return 0;
+        }
+
+        // O HTTP sobe antes do relé: com a porta TCP ocupada, o servidor sai com a explicação em vez de cair já anunciado.
+        static bool TryStartContent(ServerConfig config, out ContentHttpHost? http)
+        {
+            http = null;
+            if (!File.Exists(Path.Combine(config.Content.PreparedFolder, ContentPreparer.CatalogFileName)))
+            {
+                Console.WriteLine($"Sem conteúdo preparado em {config.Content.PreparedFolder}: rode \"mp-servidor preparar\" para os jogadores baixarem mapa e ônibus.");
+                return true;
+            }
+            try
+            {
+                http = ContentHttpHost.StartAsync(config.Content.PreparedFolder, config.Port, HttpLimits.Default).GetAwaiter().GetResult();
+            }
+            catch (IOException e)
+            {
+                Console.Error.WriteLine($"Não deu para servir o conteúdo na porta TCP {config.Port} (ocupada?): {e.Message}");
+                return false;
+            }
+            Console.WriteLine($"Conteúdo de {config.Content.PreparedFolder} por HTTP na porta TCP {http.Port}.");
+            return true;
+        }
+
+        internal static int Prepare(Dictionary<string, string> options)
+        {
+            if (LoadConfig(options) is not ServerConfig config) return 1;
+            var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
+            PrepareResult result = ContentPreparer.Prepare(config, log, Console.Out, () => DateTime.UtcNow);
+            if (result.Catalog == null)
+            {
+                Console.Error.WriteLine("Preparação não concluída:");
+                foreach (string error in result.Errors) Console.Error.WriteLine("  - " + error);
+                return 1;
+            }
+            Console.WriteLine($"Catálogo gravado em {Path.Combine(config.Content.PreparedFolder, ContentPreparer.CatalogFileName)}: mapa {result.Catalog.Map.Name}, {result.Catalog.Vehicles.Count} ônibus.");
+            return 0;
+        }
+
+        static ServerConfig? LoadConfig(Dictionary<string, string> options)
+        {
+            string path = options.TryGetValue("config", out string? configPath) ? configPath : "servidor.toml";
+            ServerConfigLoader.Result loaded = ServerConfigLoader.LoadFile(path);
+            if (loaded.Config != null) return loaded.Config;
+            Console.Error.WriteLine($"{path} tem problemas:");
+            foreach (string error in loaded.Errors) Console.Error.WriteLine("  - " + error);
+            return null;
         }
 
         internal static int RunBots(Dictionary<string, string> options)
@@ -138,14 +194,16 @@ namespace PBSLoaderCommonMultiplayer.Server
         {
             public const long EveryMinuteMs = 60_000;
             readonly RelayHost _host;
+            readonly HttpStats? _http;
             readonly long _everyMs;
             long _nextMs;
             long _lastSent;
             long _lastReceived;
 
-            public PeriodicReport(RelayHost host, long everyMs)
+            public PeriodicReport(RelayHost host, HttpStats? http, long everyMs)
             {
                 _host = host;
+                _http = http;
                 _everyMs = everyMs;
                 _nextMs = everyMs;
             }
@@ -156,7 +214,7 @@ namespace PBSLoaderCommonMultiplayer.Server
                 _nextMs = nowMs + _everyMs;
                 long sent = _host.Statistics.BytesSent, received = _host.Statistics.BytesReceived;
                 Console.WriteLine(FormattableString.Invariant(
-                    $"[{DateTime.Now:HH:mm}] {_host.Session.JoinedCount} jogadores | entrada {(received - _lastReceived) / 1.024 / _everyMs:0.0} KB/s, saída {(sent - _lastSent) / 1.024 / _everyMs:0.0} KB/s | {_host.Session.Stats}"));
+                    $"[{DateTime.Now:HH:mm}] {_host.Session.JoinedCount} jogadores | entrada {(received - _lastReceived) / 1.024 / _everyMs:0.0} KB/s, saída {(sent - _lastSent) / 1.024 / _everyMs:0.0} KB/s | {_host.Session.Stats}{(_http == null ? "" : " | " + _http)}"));
                 _lastSent = sent;
                 _lastReceived = received;
             }

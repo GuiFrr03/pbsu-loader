@@ -17,6 +17,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Kestrel do próprio .NET 8 para o HTTP de conteúdo (ADR-MP3): nenhum pacote novo. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="LiteNetLib" Version="[2.1.5]" />
     <PackageReference Include="Tomlyn" Version="[0.20.0]" />
   </ItemGroup>

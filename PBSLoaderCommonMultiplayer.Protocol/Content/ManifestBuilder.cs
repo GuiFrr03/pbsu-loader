@@ -59,11 +59,44 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         /// </summary>
         public static BuildResult Build(string folder, ContentKind kind, string name, IChunkSink sink)
         {
-            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            // Ordenar pelo caminho com "/" dá o mesmo manifesto (e o mesmo hash) no servidor Windows e no Linux.
             var paths = new List<(string Full, string Relative)>();
-            foreach (string full in Directory.EnumerateFiles(folder, "*", options))
+            foreach (string full in Directory.EnumerateFiles(folder, "*", RecursiveNoLinks))
                 paths.Add((full, Path.GetRelativePath(folder, full).Replace('\\', '/')));
+            return BuildFrom(paths, kind, name, sink);
+        }
+
+        /// <summary>
+        /// Monta o item a partir de entradas de <paramref name="root"/>: cada uma é um arquivo ou uma pasta inteira (caminho
+        /// relativo, pode ter mais de um nível). É o caso de um ônibus clássico, que são os <c>.ini</c> mais a pasta do
+        /// <c>baseDir</c>, ao lado de outros mods. Lança <see cref="ContentRejectedException"/> se uma entrada for insegura
+        /// ou não existir.
+        /// </summary>
+        public static BuildResult BuildFromEntries(string root, IEnumerable<string> entries, ContentKind kind, string name, IChunkSink sink)
+        {
+            var paths = new List<(string Full, string Relative)>();
+            string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            foreach (string entry in entries)
+            {
+                string normalized = ContentPaths.NormalizeFolderPath(entry) ?? throw new ContentRejectedException("unsafe entry: " + entry);
+                string full = Path.Combine(fullRoot, normalized.Replace('/', Path.DirectorySeparatorChar));
+                if (ContentPaths.PassesThroughLink(fullRoot, full)) throw new ContentRejectedException("entry goes through a link: " + entry);
+                if (File.Exists(full))
+                {
+                    paths.Add((full, normalized));
+                    continue;
+                }
+                if (!Directory.Exists(full)) throw new ContentRejectedException("entry not found: " + entry);
+                foreach (string file in Directory.EnumerateFiles(full, "*", RecursiveNoLinks))
+                    paths.Add((file, normalized + "/" + Path.GetRelativePath(full, file).Replace('\\', '/')));
+            }
+            return BuildFrom(paths, kind, name, sink);
+        }
+
+        static EnumerationOptions RecursiveNoLinks => new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+
+        static BuildResult BuildFrom(List<(string Full, string Relative)> paths, ContentKind kind, string name, IChunkSink sink)
+        {
+            // Ordenar pelo caminho com "/" dá o mesmo manifesto (e o mesmo hash) no servidor Windows e no Linux.
             paths.Sort((a, b) => string.CompareOrdinal(a.Relative, b.Relative));
 
             var files = new List<ManifestFile>();

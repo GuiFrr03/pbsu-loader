@@ -37,10 +37,24 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
             }
         }
 
+        // O servidor usa o mesmo número em UDP (relé) e TCP (conteúdo), então a porta precisa estar livre nos dois.
         static int FreeUdpPort()
         {
-            using var probe = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
-            return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+            while (true)
+            {
+                using var probe = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
+                int port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+                try
+                {
+                    var tcp = new TcpListener(IPAddress.Any, port);
+                    tcp.Start();
+                    tcp.Stop();
+                    return port;
+                }
+                catch (SocketException)
+                {
+                }
+            }
         }
 
         [Fact]
@@ -110,6 +124,70 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
             {
                 Directory.Delete(folder, true);
             }
+        }
+
+        [Fact]
+        public void PrepareThenServeSharesTheContentOverHttp()
+        {
+            using var mods = new FakeMods();
+            string path = mods.Folder.Write("servidor.toml", System.Text.Encoding.UTF8.GetBytes(mods.Toml().Replace("porta = 7777", $"porta = {FreeUdpPort()}")));
+
+            (int code, string output) = Capture(() => ServerProgram.Main(new[] { "preparar", "--config", path }));
+            Assert.Equal(0, code);
+            Assert.Contains("Catálogo gravado", output);
+            Assert.Contains("3 ônibus", output);
+
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+            var options = new Dictionary<string, string> { ["config"] = path };
+            (code, output) = Capture(() => ServerProgram.Serve(options, stop.Token, reportEveryMs: 100));
+            Assert.Equal(0, code);
+            Assert.Contains("por HTTP na porta TCP", output);
+            Assert.Contains("| http ", output);
+        }
+
+        [Fact]
+        public void ServeRefusesToStartWhenTheTcpPortIsTaken()
+        {
+            using var mods = new FakeMods();
+            int port = FreeUdpPort();
+            string path = mods.Folder.Write("servidor.toml", System.Text.Encoding.UTF8.GetBytes(mods.Toml().Replace("porta = 7777", $"porta = {port}")));
+            Assert.Equal(0, Capture(() => ServerProgram.Main(new[] { "preparar", "--config", path })).Code);
+
+            TcpListener busy = TcpListener.Create(port);
+            busy.Start();
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                (int code, string output) = Capture(() => ServerProgram.Serve(new Dictionary<string, string> { ["config"] = path }, deadline.Token, 100));
+                Assert.Equal(1, code);
+                Assert.Contains($"porta TCP {port}", output);
+                Assert.DoesNotContain("Ctrl+C encerra", output);
+            }
+            finally
+            {
+                busy.Stop();
+            }
+        }
+
+        [Fact]
+        public void PrepareListsProblemsAndFails()
+        {
+            using var mods = new FakeMods();
+            string path = mods.Folder.Write("servidor.toml", System.Text.Encoding.UTF8.GetBytes(mods.Toml(buses: "\"Nao Existe.ini\"")));
+            (int code, string output) = Capture(() => ServerProgram.Main(new[] { "preparar", "--config", path }));
+            Assert.Equal(1, code);
+            Assert.Contains("Nao Existe.ini", output);
+        }
+
+        [Fact]
+        public void ServeWithoutPreparedContentExplainsWhatToDo()
+        {
+            using var mods = new FakeMods();
+            string path = mods.Folder.Write("servidor.toml", System.Text.Encoding.UTF8.GetBytes(mods.Toml().Replace("porta = 7777", $"porta = {FreeUdpPort()}")));
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            (int code, string output) = Capture(() => ServerProgram.Serve(new Dictionary<string, string> { ["config"] = path }, stop.Token, reportEveryMs: 100));
+            Assert.Equal(0, code);
+            Assert.Contains("mp-servidor preparar", output);
         }
 
         [Fact]

@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using PBSLoaderCommonMultiplayer.Protocol;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using Tomlyn;
 using Tomlyn.Model;
 
@@ -20,6 +23,17 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
         internal const int MaxPlayersLimit = 64;
 
         public bool PasswordRequired => Password.Length > 0;
+
+        public ContentConfig Content { get; init; } = ContentConfig.Empty;
+    }
+
+    /// <summary>
+    /// Seção [conteudo]: de onde o preparar lê os mods e para onde grava; <see cref="BaseUrl"/> é outra hospedagem dos
+    /// manifestos e blocos, anunciada no catálogo.
+    /// </summary>
+    internal sealed record ContentConfig(string BusFolder, string MapFolder, IReadOnlyList<string> Buses, string PreparedFolder, string? BaseUrl)
+    {
+        public static readonly ContentConfig Empty = new("", "", Array.Empty<string>(), "conteudo", null);
     }
 
     /// <summary>Lê o servidor.toml e lista todos os problemas de uma vez, para quem administra corrigir tudo numa passada só.</summary>
@@ -50,6 +64,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TomlTable server = Section(root, "servidor", errors);
             TomlTable map = Section(root, "mapa", errors);
             TomlTable log = Section(root, "log", errors);
+            TomlTable content = Section(root, "conteudo", errors);
 
             string name = Text(server, "servidor.nome", "nome", "Servidor PBSU", errors);
             int port = Integer(server, "servidor.porta", "porta", 7777, 1024, 65535, errors);
@@ -64,10 +79,40 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             if (mapName.Length == 0) errors.Add("mapa.nome é obrigatório");
             if (password.Length > 128) errors.Add("servidor.senha passa de 128 caracteres");
 
+            ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
+
             if (errors.Count > 0) return new Result(null, errors);
-            string logPath = Path.IsPathRooted(logFolder) ? logFolder : Path.Combine(baseFolder, logFolder);
-            return new Result(new ServerConfig(name, port, maxPlayers, maxPerAddress, password, mapName, logPath), errors);
+            return new Result(new ServerConfig(name, port, maxPlayers, maxPerAddress, password, mapName, Rooted(logFolder, baseFolder))
+            {
+                Content = contentConfig,
+            }, errors);
         }
+
+        static ContentConfig ReadContent(TomlTable content, string baseFolder, List<string> errors)
+        {
+            string busFolder = Text(content, "conteudo.pasta_onibus", "pasta_onibus", "", errors);
+            string mapFolder = Text(content, "conteudo.pasta_mapas", "pasta_mapas", "", errors);
+            string prepared = Text(content, "conteudo.pasta_preparada", "pasta_preparada", "conteudo", errors);
+            string baseUrl = Text(content, "conteudo.url_base", "url_base", "", errors);
+            var buses = new List<string>();
+            if (content.TryGetValue("onibus", out object? list))
+            {
+                if (list is TomlArray array && array.All(item => item is string))
+                    buses.AddRange(array.Cast<string>().Select(item => item.Trim()));
+                else
+                    errors.Add("conteudo.onibus deveria ser uma lista de nomes de .ini");
+            }
+            if (baseUrl.Length > 0 && !CatalogJson.IsWebUrl(baseUrl))
+                errors.Add($"conteudo.url_base deveria ser um endereço http:// ou https:// de até {CatalogJson.MaxUrlChars} caracteres");
+            return new ContentConfig(
+                busFolder.Length == 0 ? "" : Rooted(busFolder, baseFolder),
+                mapFolder.Length == 0 ? "" : Rooted(mapFolder, baseFolder),
+                buses,
+                Rooted(prepared, baseFolder),
+                baseUrl.Length == 0 ? null : baseUrl.TrimEnd('/'));
+        }
+
+        static string Rooted(string path, string baseFolder) => Path.IsPathRooted(path) ? path : Path.Combine(baseFolder, path);
 
         static TomlTable Section(TomlTable root, string key, List<string> errors)
         {
@@ -97,12 +142,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
         {
             if (Encoding.UTF8.GetByteCount(value) > ProtocolLimits.MaxServerTextBytes)
                 errors.Add($"{label} passa de {ProtocolLimits.MaxServerTextBytes} bytes");
-            foreach (char c in value)
-            {
-                if (!char.IsControl(c)) continue;
-                errors.Add($"{label} tem caractere de controle");
-                break;
-            }
+            if (!TextRules.IsDisplayText(value, int.MaxValue))
+                errors.Add($"{label} tem caractere de controle ou invisível");
         }
     }
 }

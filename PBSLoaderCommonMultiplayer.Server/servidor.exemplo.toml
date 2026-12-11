@@ -17,3 +17,14 @@ nome = "GraficosLab"
 [log]
 # Pasta dos arquivos sessao-AAAAMMDD.jsonl, relativa a este arquivo.
 pasta = "logs"
+
+[conteudo]
+# Pastas de mods de onde o "mp-servidor preparar" lê o mapa e os ônibus (as mesmas do jogo).
+pasta_onibus = "../mods/buses"
+pasta_mapas = "../mods/maps"
+# Ônibus oferecidos, pelo nome do .ini. Variantes que dividem a pasta viram um item só.
+onibus = ["GRT3D Torino Plus OF 1519.ini", "GRT3D Torino Plus OF 1519 Sul.ini"]
+# Saída do preparar, servida por HTTP na porta TCP de mesmo número da UDP.
+pasta_preparada = "conteudo"
+# Opcional: outra hospedagem (CDN) com o conteúdo de "pasta_preparada"; os jogadores baixam os blocos dali.
+url_base = ""
