@@ -228,7 +228,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 Kick(slot.PeerId, RejectReason.WrongPassword);
                 return;
             }
-            if (!IsValidVehicle(join.Vehicle))
+            if (!PlayerRules.IsValidVehicle(join.Vehicle))
             {
                 Kick(slot.PeerId, RejectReason.InvalidVehicle);
                 return;
@@ -261,7 +261,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
 
         void HandleChangeVehicle(PlayerSlot slot, ChangeVehicle change, long nowMs)
         {
-            if (!IsValidVehicle(change.Vehicle))
+            if (!PlayerRules.IsValidVehicle(change.Vehicle))
             {
                 Fault(slot, nowMs, invalid: true);
                 return;
@@ -282,11 +282,6 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             slot.Sign = sign.Text;
             Broadcast(new SignChanged(slot.PlayerId, sign.Text).Encode(), except: slot);
         }
-
-        static bool IsValidVehicle(VehicleChoice vehicle) =>
-            TextRules.IsValidIdentifier(vehicle.VehicleId) &&
-            TextRules.IsValidIdentifier(vehicle.Skin) &&
-            vehicle.SectionCount >= 1 && vehicle.SectionCount <= ProtocolLimits.MaxSections;
 
         void Fault(PlayerSlot slot, long nowMs, bool invalid)
         {

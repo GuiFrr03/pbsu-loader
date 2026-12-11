@@ -40,6 +40,19 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             return Path.Combine(contentRoot, serverFolder, kindFolder, itemName);
         }
 
+        /// <summary>Pasta, dentro do cache, dos pacotes de visualização.</summary>
+        public const string VisualFolder = "visual";
+
+        /// <summary>
+        /// Pacote de visualização no cache. Fica pelo hash do manifesto, não pelo servidor: o mesmo LOD de dois servidores é o
+        /// mesmo conteúdo. O preparo dele é <c>Staging(cacheRoot, VisualFolder, sha)</c>.
+        /// </summary>
+        public static string VisualRoot(string cacheRoot, string manifestSha256)
+        {
+            if (!ContentHash.IsWellFormed(manifestSha256)) throw new ContentRejectedException("malformed manifest hash");
+            return Path.Combine(cacheRoot, VisualFolder, manifestSha256);
+        }
+
         /// <summary>Preparo dos blocos de um item, apagado depois da instalação.</summary>
         public static string Staging(string contentRoot, string serverFolder, string manifestSha256)
         {
