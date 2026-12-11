@@ -84,11 +84,14 @@ namespace PBSLoaderCommonMultiplayer.Server
         {
             if (LoadConfig(options) is not ServerConfig config) return 1;
 
-            if (!TryStartContent(config, out ContentHttpHost? http)) return 1;
+            var catalog = new CatalogSnapshot(config.Content.PreparedFolder);
+            if (!TryStartContent(config, catalog, out ContentHttpHost? http)) return 1;
             try
             {
                 var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
                 using var host = new RelayHost(config, log);
+                using var catalogRefresh = new Timer(_ => _ = catalog.Current, null, 0, CatalogSnapshot.RecheckMs);
+                if (http != null) host.Session.CatalogDigest = () => catalog.Latest?.Digest;
                 host.Start();
                 Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Ctrl+C encerra.");
                 var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
@@ -103,7 +106,7 @@ namespace PBSLoaderCommonMultiplayer.Server
         }
 
         // O HTTP sobe antes do relé: com a porta TCP ocupada, o servidor sai com a explicação em vez de cair já anunciado.
-        static bool TryStartContent(ServerConfig config, out ContentHttpHost? http)
+        static bool TryStartContent(ServerConfig config, CatalogSnapshot catalog, out ContentHttpHost? http)
         {
             http = null;
             if (!File.Exists(Path.Combine(config.Content.PreparedFolder, ContentPreparer.CatalogFileName)))
@@ -113,7 +116,7 @@ namespace PBSLoaderCommonMultiplayer.Server
             }
             try
             {
-                http = ContentHttpHost.StartAsync(config.Content.PreparedFolder, config.Port, HttpLimits.Default).GetAwaiter().GetResult();
+                http = ContentHttpHost.StartAsync(config.Content.PreparedFolder, catalog, config.Port, HttpLimits.Default).GetAwaiter().GetResult();
             }
             catch (IOException e)
             {

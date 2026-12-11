@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using MelonLoader;
 using PBSLoaderCommonMultiplayer.Export;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonUtils;
 
 [assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.1.0", "nzrn")]
@@ -20,10 +21,23 @@ namespace PBSLoaderCommonMultiplayer
         public override void OnInitializeMelon()
         {
             if (!Sdk.Requer("2.2", ModName)) return;
+            VerifyContentCodec();
             string? preparedFolder = ArgumentValue(ExportFlag);
             if (preparedFolder == null) return;
             _export = new VisualExportRun(preparedFolder);
             Sdk.Quadro += _export.Tick;
+        }
+
+        void VerifyContentCodec()
+        {
+            try
+            {
+                ChunkCodec.VerifyRuntime();
+            }
+            catch (Exception e)
+            {
+                LoggerInstance.Error($"Brotli indisponível neste runtime; o download de conteúdo não vai funcionar: {e.GetType().Name}: {e.Message}");
+            }
         }
 
         static string? ArgumentValue(string prefix)

@@ -102,8 +102,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
                 else
                     errors.Add("conteudo.onibus deveria ser uma lista de nomes de .ini");
             }
-            if (baseUrl.Length > 0 && !CatalogJson.IsWebUrl(baseUrl))
-                errors.Add($"conteudo.url_base deveria ser um endereço http:// ou https:// de até {CatalogJson.MaxUrlChars} caracteres");
+            if (baseUrl.Length > 0 && !CatalogJson.IsContentBaseUrl(baseUrl))
+                errors.Add($"conteudo.url_base deveria ser um endereço http:// ou https:// de até {CatalogJson.MaxUrlChars} caracteres, sem ?consulta, #fragmento nem usuário");
             return new ContentConfig(
                 busFolder.Length == 0 ? "" : Rooted(busFolder, baseFolder),
                 mapFolder.Length == 0 ? "" : Rooted(mapFolder, baseFolder),

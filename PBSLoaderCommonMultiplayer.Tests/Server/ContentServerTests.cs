@@ -25,11 +25,14 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
             Folder.Write("buses/Onibus A/preview.png", ContentData.Random(300, 1));
             Folder.Write("buses/Onibus A/modelo.3ds", ContentData.Random(2000, 2));
             Folder.Write("buses/Onibus A/pinturas/p1.png", ContentData.Random(50, 3));
-            Folder.Write("buses/Onibus A/pinturas/p2.txt", ContentData.Repeated(50));
+            Folder.Write("buses/Onibus A/pinturas/p2.txt", Latin1("[skin]\nskin001=p1.png\n"));
+            Folder.Write("buses/Onibus A/pinturas/leiame.txt", Latin1("[skin]\nskin001=nao-existe.png\n"));
             Folder.Write("buses/Onibus A/pinturas/virus.dll", new byte[] { 1 });
             Folder.Write("buses/Onibus A/plugin.dll", new byte[] { 1 });
             Folder.Write("buses/Onibus B.ini", Latin1("[config]\nbaseDir=Onibus B\n"));
             Folder.Write("buses/Onibus B/modelo.3ds", ContentData.Random(100, 4));
+            Folder.Write("buses/Onibus B/skins/b1.png", ContentData.Random(40, 7));
+            Folder.Write("buses/Onibus B/skins/notas.txt", Latin1("sem pinturas aqui\n"));
             Folder.Write("buses/Inseguro.ini", Latin1("[config]\nbaseDir=../maps\n"));
             Folder.Write("buses/Sem Pasta.ini", Latin1("[config]\nbaseDir=Nao Existe\n"));
             Folder.Write("maps/Mapa.map.txt", Latin1("[map]\nbaseDir=Pacote/Mapa\nmodelsDir=tiles\n"));
@@ -146,13 +149,13 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
             Assert.Equal("Ônibus A", a.DisplayName);
             Assert.Equal("Onibus A/preview.png", a.Preview);
             Assert.Equal("https://autor.example/a", a.AuthorUrl);
-            Assert.Equal(new[] { "p1.png", "p2.txt" }, a.Skins);
+            Assert.Equal(new[] { "p2.txt" }, a.Skins);
             Assert.Equal("Onibus A Sul", sul.DisplayName);
             Assert.Null(sul.Preview);
             Assert.Null(sul.AuthorUrl);
             Assert.Equal(a.ManifestSha256, sul.ManifestSha256);
             Assert.Equal("Onibus B", b.DisplayName);
-            Assert.Empty(b.Skins);
+            Assert.Equal(new[] { "b1.png" }, b.Skins);
 
             ContentManifest busA = ReadManifest(mods, a.ManifestSha256);
             Assert.Contains("Onibus A.ini", busA.Files.Select(f => f.Path));
@@ -262,7 +265,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
         {
             var mods = new FakeMods();
             ContentPreparer.Prepare(mods.Config(), new MemoryLog(), TextWriter.Null, () => DateTime.UtcNow);
-            ContentHttpHost host = await ContentHttpHost.StartAsync(mods.Prepared, 0, limits ?? HttpLimits.Default);
+            ContentHttpHost host = await ContentHttpHost.StartAsync(mods.Prepared, new CatalogSnapshot(mods.Prepared), 0, limits ?? HttpLimits.Default);
             return (mods, host, new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{host.Port}"), Timeout = TimeSpan.FromSeconds(5) });
         }
 

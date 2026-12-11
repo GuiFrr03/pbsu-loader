@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -68,7 +69,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
                 {
                     List<CatalogItem>? visual = BuildVisual(content, sha, ini, sink, report);
                     if (visual == null) withoutVisual.Add(ini);
-                    vehicles.Add(Describe(ini, data, group.Folder, manifest, sha) with { Visual = visual });
+                    vehicles.Add(Describe(content.BusFolder, ini, data, group.Folder, manifest, sha) with { Visual = visual });
                 }
             }
             if (withoutVisual.Count > 0)
@@ -176,7 +177,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             return groups;
         }
 
-        static CatalogVehicle Describe(string ini, ClassicModIni data, string folder, ContentManifest manifest, string sha)
+        static CatalogVehicle Describe(string busesRoot, string ini, ClassicModIni data, string folder, ContentManifest manifest, string sha)
         {
             string stem = Path.GetFileNameWithoutExtension(ini);
             string? displayName = data.Get("mod", "name");
@@ -190,14 +191,39 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             if (url != null && !CatalogJson.IsWebUrl(url)) url = null;
 
             string skinsPrefix = folder + "/" + (ContentPaths.NormalizeFolderPath(data.Get("folders", "skins")) ?? "skins") + "/";
-            List<string> skins = manifest.Files
-                .Where(f => f.Path.StartsWith(skinsPrefix, StringComparison.OrdinalIgnoreCase) && f.Path.IndexOf('/', skinsPrefix.Length) < 0)
-                .Select(f => f.Path.Substring(skinsPrefix.Length))
-                .Where(TextRules.IsValidIdentifier)
-                .Take(CatalogJson.MaxSkinsPerVehicle).ToList();
-
+            List<string> skins = SkinNames(busesRoot, skinsPrefix, manifest);
             return new CatalogVehicle(ini, displayName, folder, sha, manifest.TotalBytes, preview, url, skins);
         }
+
+        // Mesma lista de pinturas do jogo (OnibusMod.Skins na Interface): os .txt com ao menos um [skin] skinNNN que aponta
+        // para arquivo existente; sem nenhum, as imagens soltas da pasta. O nome é o que vai no skinDoMod.
+        static List<string> SkinNames(string busesRoot, string skinsPrefix, ContentManifest manifest)
+        {
+            var known = new HashSet<string>(manifest.Files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+            List<string> inFolder = known
+                .Where(p => p.StartsWith(skinsPrefix, StringComparison.OrdinalIgnoreCase) && p.IndexOf('/', skinsPrefix.Length) < 0)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            List<string> chosen = inFolder
+                .Where(p => p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) && HasSkinSlot(Path.Combine(busesRoot, p), skinsPrefix, known))
+                .ToList();
+            if (chosen.Count == 0) chosen = inFolder.Where(IsSkinImage).ToList();
+            return chosen.Select(p => p.Substring(skinsPrefix.Length)).Where(TextRules.IsValidIdentifier).Take(CatalogJson.MaxSkinsPerVehicle).ToList();
+        }
+
+        static bool HasSkinSlot(string descriptor, string skinsPrefix, HashSet<string> known)
+        {
+            ClassicModIni skin = ClassicModIni.Load(descriptor);
+            for (int slot = 1; slot <= 10; slot++)
+            {
+                if (skin.Get("skin", "skin" + slot.ToString("000", CultureInfo.InvariantCulture)) is string entry
+                    && ContentPaths.NormalizeFilePath(skinsPrefix + entry) is string path && known.Contains(path)) return true;
+            }
+            return false;
+        }
+
+        static bool IsSkinImage(string path) =>
+            path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".tga", StringComparison.OrdinalIgnoreCase);
 
         static void WriteAtomically(string path, byte[] content)
         {

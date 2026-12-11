@@ -29,7 +29,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         }
     }
 
-    /// <summary>Resposta sem conexão mostrada na lista de servidores.</summary>
+    /// <summary>
+    /// Resposta sem conexão mostrada na lista de servidores. <see cref="CatalogSha256"/> é o hash do catálogo que o HTTP do
+    /// servidor entrega, ou null quando ele não tem conteúdo preparado.
+    /// </summary>
     public sealed record InfoResponse(
         uint Token,
         ushort ProtocolVersion,
@@ -37,16 +40,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         string MapName,
         byte Players,
         byte MaxPlayers,
-        bool PasswordRequired)
+        bool PasswordRequired,
+        byte[]? CatalogSha256)
     {
         /// <summary>Maior tamanho possível depois de serializada; precisa ficar abaixo de <see cref="ProtocolLimits.InfoRequestBytes"/>.</summary>
-        public const int MaxBytes = 1 + 4 + 4 + 2 + (1 + ProtocolLimits.MaxServerTextBytes) * 2 + 3;
+        public const int MaxBytes = 1 + 4 + 4 + 2 + (1 + ProtocolLimits.MaxServerTextBytes) * 2 + 3 + ProtocolLimits.CatalogDigestBytes;
 
         public byte[] Encode() => MessageCodec.Begin(MessageType.InfoResponse)
             .WriteUInt32(ProtocolLimits.Magic).WriteUInt32(Token).WriteUInt16(ProtocolVersion)
             .WriteString(ServerName, ProtocolLimits.MaxServerTextBytes)
             .WriteString(MapName, ProtocolLimits.MaxServerTextBytes)
             .WriteByte(Players).WriteByte(MaxPlayers).WriteByte(PasswordRequired ? (byte)1 : (byte)0)
+            .WriteCatalogDigest(CatalogSha256)
             .ToArray();
 
         public static InfoResponse Decode(ReadOnlySpan<byte> packet)
@@ -56,7 +61,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
             var response = new InfoResponse(
                 r.ReadUInt32(), r.ReadUInt16(),
                 r.ReadString(ProtocolLimits.MaxServerTextBytes), r.ReadString(ProtocolLimits.MaxServerTextBytes),
-                r.ReadByte(), r.ReadByte(), r.ReadByte() != 0);
+                r.ReadByte(), r.ReadByte(), r.ReadByte() != 0, CatalogDigest.Read(ref r));
             r.EnsureEnd();
             return response;
         }

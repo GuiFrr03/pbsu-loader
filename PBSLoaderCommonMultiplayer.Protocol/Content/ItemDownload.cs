@@ -1,0 +1,141 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
+
+namespace PBSLoaderCommonMultiplayer.Protocol.Content
+{
+    /// <summary>
+    /// Onde fica o conteúdo baixado de cada servidor (decisão D9): <c>&lt;raiz&gt;/&lt;servidor&gt;/&lt;tipo&gt;/&lt;item&gt;</c>.
+    /// Cada item tem a própria raiz, porque a instalação apaga dela o que saiu do manifesto; durante a sessão o jogo é
+    /// apontado para a raiz do ônibus escolhido e para a do mapa.
+    /// </summary>
+    public static class ContentRoots
+    {
+        const string StagingFolder = ".preparo";
+
+        /// <summary>Nome de pasta do servidor: host e porta, com o que não é letra, dígito, ponto ou hífen trocado por <c>_</c>.</summary>
+        public static string ServerFolder(string host, int port)
+        {
+            var name = new StringBuilder();
+            foreach (char c in host.ToLowerInvariant()) name.Append(c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '-' ? c : '_');
+            name.Append('_').Append(port);
+            return name.ToString().Trim('.');
+        }
+
+        /// <summary>Raiz do item. O nome vem do catálogo e precisa ser um nome de pasta seguro.</summary>
+        public static string ItemRoot(string contentRoot, string serverFolder, ContentKind kind, string itemName)
+        {
+            if (!TextRules.IsSafeFileName(itemName)) throw new ContentRejectedException("bad item name");
+            string kindFolder = kind switch
+            {
+                ContentKind.Bus => "onibus",
+                ContentKind.Map => "mapas",
+                _ => throw new ContentRejectedException("only buses and maps are installed"),
+            };
+            return Path.Combine(contentRoot, serverFolder, kindFolder, itemName);
+        }
+
+        /// <summary>Preparo dos blocos de um item, apagado depois da instalação.</summary>
+        public static string Staging(string contentRoot, string serverFolder, string manifestSha256)
+        {
+            if (!ContentHash.IsWellFormed(manifestSha256)) throw new ContentRejectedException("malformed manifest hash");
+            return Path.Combine(contentRoot, serverFolder, StagingFolder, manifestSha256);
+        }
+    }
+
+    /// <summary>O que falta para instalar um item, para mostrar ao jogador e pedir confirmação antes de baixar.</summary>
+    public sealed record ItemPlan(ContentManifest Manifest, string ManifestSha256, FetchPlan Fetch, long BytesToWrite)
+    {
+        /// <summary>Nada a baixar nem a copiar.</summary>
+        public bool UpToDate => Fetch.Files.All(f => f.Action == FileAction.Present);
+
+        /// <summary>
+        /// Espaço que o disco precisa ter livre: os blocos no preparo e os arquivos gravados no destino, com folga de 5%
+        /// para o sistema de arquivos.
+        /// </summary>
+        public long BytesNeeded => (long)((Fetch.ChunksToDownload.Sum(c => (long)c.Size) + BytesToWrite) * 1.05);
+    }
+
+    public sealed record InstallRecord(DateTime Utc, string Server, ContentKind Kind, string Name, string ManifestSha256, long BytesDownloaded,
+        int Written, int Copied, string Outcome, string? Reason);
+
+    /// <summary>Baixa e instala um item numa raiz do multiplayer: plano, conferência de espaço, blocos e instalação.</summary>
+    public static class ItemDownload
+    {
+        public static async Task<ItemPlan> PlanAsync(ContentClient client, string manifestSha256, ContentKind expectedKind, string root,
+            LocalContentIndex index, ChunkStaging staging, CancellationToken token)
+        {
+            ContentManifest manifest = await client.GetManifestAsync(manifestSha256, token).ConfigureAwait(false);
+            if (manifest.Kind != expectedKind) throw new ContentRejectedException("manifest is not of the expected kind");
+            FetchPlan fetch = FetchPlanner.Plan(manifest, root, index, staging);
+            long write = fetch.Files.Where(f => f.Action != FileAction.Present).Sum(f => f.File.Size);
+            return new ItemPlan(manifest, manifestSha256, fetch, write);
+        }
+
+        /// <summary>
+        /// Espaço livre no disco de <paramref name="path"/>, ou <see cref="long.MaxValue"/> quando o sistema não informa
+        /// (compartilhamento de rede, que o <see cref="DriveInfo"/> não aceita); aí a falta de espaço aparece na gravação.
+        /// </summary>
+        public static long FreeBytes(string path)
+        {
+            try
+            {
+                return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace;
+            }
+            catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                return long.MaxValue;
+            }
+        }
+
+        /// <summary>
+        /// Baixa os blocos que faltam e instala. Recusa antes de baixar se <paramref name="freeBytes"/> não cobre o
+        /// <see cref="ItemPlan.BytesNeeded"/>. O preparo é apagado depois da instalação.
+        /// </summary>
+        public static async Task<InstallReport> RunAsync(ContentClient client, ItemPlan plan, string root, ChunkStaging staging, InstallOrigin origin,
+            long freeBytes, IProgress<long>? progress, CancellationToken token)
+        {
+            if (freeBytes < plan.BytesNeeded) throw new ContentRejectedException("not enough free disk space");
+            await client.DownloadChunksAsync(plan.Fetch.ChunksToDownload, staging, progress, token).ConfigureAwait(false);
+            ContentInstaller.PrepareOwnedRoot(root, plan.Manifest, origin);
+            InstallReport report = ContentInstaller.Install(root, plan.Fetch, staging);
+            staging.Clear();
+            return report;
+        }
+    }
+
+    /// <summary>Registro só acrescentado de cada instalação (<c>instalacoes.jsonl</c>), uma linha JSON por item.</summary>
+    public static class InstallLog
+    {
+        public const string FileName = "instalacoes.jsonl";
+
+        public static void Append(string folder, InstallRecord record)
+        {
+            Directory.CreateDirectory(folder);
+            using var stream = new MemoryStream();
+            using (var json = new Utf8JsonWriter(stream))
+            {
+                json.WriteStartObject();
+                json.WriteString("utc", record.Utc.ToUniversalTime().ToString("O"));
+                json.WriteString("server", record.Server);
+                json.WriteString("kind", ManifestJson.KindName(record.Kind));
+                json.WriteString("name", record.Name);
+                json.WriteString("manifestSha256", record.ManifestSha256);
+                json.WriteNumber("bytesDownloaded", record.BytesDownloaded);
+                json.WriteNumber("written", record.Written);
+                json.WriteNumber("copied", record.Copied);
+                json.WriteString("outcome", record.Outcome);
+                if (record.Reason != null) json.WriteString("reason", record.Reason);
+                json.WriteEndObject();
+            }
+            stream.WriteByte((byte)'\n');
+            using var file = new FileStream(Path.Combine(folder, FileName), FileMode.Append, FileAccess.Write, FileShare.Read);
+            stream.WriteTo(file);
+        }
+    }
+}

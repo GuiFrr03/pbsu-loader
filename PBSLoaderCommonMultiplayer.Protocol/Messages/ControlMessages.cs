@@ -42,18 +42,23 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         }
     }
 
-    public sealed record Challenge(byte[] Nonce, bool PasswordRequired)
+    /// <summary>
+    /// Desafio da entrada. <see cref="CatalogSha256"/> repete o hash do catálogo: se mudou desde a lista de servidores, o
+    /// conteúdo do servidor mudou e o cliente precisa reler o catálogo antes de entrar.
+    /// </summary>
+    public sealed record Challenge(byte[] Nonce, bool PasswordRequired, byte[]? CatalogSha256)
     {
         public byte[] Encode()
         {
             if (Nonce.Length != ProtocolLimits.NonceBytes) throw new ArgumentException("nonce size", nameof(Nonce));
-            return MessageCodec.Begin(MessageType.Challenge).WriteBytes(Nonce).WriteByte(PasswordRequired ? (byte)1 : (byte)0).ToArray();
+            return MessageCodec.Begin(MessageType.Challenge).WriteBytes(Nonce).WriteByte(PasswordRequired ? (byte)1 : (byte)0)
+                .WriteCatalogDigest(CatalogSha256).ToArray();
         }
 
         public static Challenge Decode(ReadOnlySpan<byte> packet)
         {
             PacketReader r = MessageCodec.Open(packet, MessageType.Challenge);
-            var challenge = new Challenge(r.ReadBytes(ProtocolLimits.NonceBytes), r.ReadByte() != 0);
+            var challenge = new Challenge(r.ReadBytes(ProtocolLimits.NonceBytes), r.ReadByte() != 0, CatalogDigest.Read(ref r));
             r.EnsureEnd();
             return challenge;
         }

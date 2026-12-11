@@ -31,6 +31,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         }
 
         /// <summary>
+        /// Comprime e descomprime um bloco pequeno. Lança se o Brotli nativo faltar no runtime (o .NET embutido do
+        /// MelonLoader, no cliente) ou se a volta não conferir.
+        /// </summary>
+        public static void VerifyRuntime()
+        {
+            byte[] raw = new byte[4096];
+            byte[] stored = Encode(raw);
+            if (stored[0] != Brotli) throw new ContentIntegrityException("brotli did not compress a zero block");
+            Decode(stored, new ManifestChunk(ContentHash.Of(raw), raw.Length, stored.Length));
+        }
+
+        /// <summary>
         /// Conteúdo cru do bloco, conferido contra o manifesto. A saída nunca passa de <see cref="ManifestChunk.Size"/>,
         /// o que barra bomba de descompressão. Lança <see cref="ContentIntegrityException"/> se não conferir.
         /// </summary>

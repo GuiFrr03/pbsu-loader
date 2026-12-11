@@ -104,11 +104,13 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
 
         readonly WebApplication _app;
         readonly string _folder;
+        readonly CatalogSnapshot _catalog;
 
-        ContentHttpHost(WebApplication app, string folder, HttpStats stats)
+        ContentHttpHost(WebApplication app, string folder, CatalogSnapshot catalog, HttpStats stats)
         {
             _app = app;
             _folder = folder;
+            _catalog = catalog;
             Stats = stats;
         }
 
@@ -116,7 +118,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
 
         public int Port => new Uri(_app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()).Port;
 
-        public static async Task<ContentHttpHost> StartAsync(string preparedFolder, int port, HttpLimits limits)
+        public static async Task<ContentHttpHost> StartAsync(string preparedFolder, CatalogSnapshot catalog, int port, HttpLimits limits)
         {
             var stats = new HttpStats();
             var gate = new ConnectionsPerAddressGate(limits.ConnectionsPerAddress, stats);
@@ -156,7 +158,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
             });
 
             WebApplication app = builder.Build();
-            var host = new ContentHttpHost(app, Path.GetFullPath(preparedFolder), stats);
+            var host = new ContentHttpHost(app, Path.GetFullPath(preparedFolder), catalog, stats);
             app.UseRateLimiter();
             app.Run(host.HandleAsync);
             await app.StartAsync().ConfigureAwait(false);
@@ -178,34 +180,52 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
                 response.StatusCode = StatusCodes.Status405MethodNotAllowed;
                 return;
             }
-            (string? file, string? contentType, bool immutable) = Resolve(context.Request.Path.Value ?? "");
+            string path = context.Request.Path.Value ?? "";
+            if (path == "/" + ContentPreparer.CatalogFileName)
+            {
+                await SendCatalogAsync(context).ConfigureAwait(false);
+                return;
+            }
+            (string? file, string? contentType) = Resolve(path);
             await using FileStream? stream = file == null ? null : OpenShared(file);
             if (stream == null)
             {
-                Interlocked.Increment(ref Stats.NotFound);
-                response.StatusCode = StatusCodes.Status404NotFound;
+                NotFound(response);
                 return;
             }
             long length = stream.Length;
+            StartResponse(response, contentType!, length, ImmutableCache);
+            if (HttpMethods.IsHead(context.Request.Method)) return;
+            await stream.CopyToAsync(response.Body, context.RequestAborted).ConfigureAwait(false);
+            Interlocked.Add(ref Stats.BytesSent, length);
+        }
+
+        async Task SendCatalogAsync(HttpContext context)
+        {
+            CatalogVersion? catalog = _catalog.Current;
+            if (catalog == null)
+            {
+                NotFound(context.Response);
+                return;
+            }
+            StartResponse(context.Response, "application/json", catalog.Bytes.Length, "no-cache");
+            if (HttpMethods.IsHead(context.Request.Method)) return;
+            await context.Response.Body.WriteAsync(catalog.Bytes, context.RequestAborted).ConfigureAwait(false);
+            Interlocked.Add(ref Stats.BytesSent, catalog.Bytes.Length);
+        }
+
+        void NotFound(HttpResponse response)
+        {
+            Interlocked.Increment(ref Stats.NotFound);
+            response.StatusCode = StatusCodes.Status404NotFound;
+        }
+
+        static void StartResponse(HttpResponse response, string contentType, long length, string cacheControl)
+        {
             response.ContentType = contentType;
             response.ContentLength = length;
-            response.Headers.CacheControl = immutable ? ImmutableCache : "no-cache";
+            response.Headers.CacheControl = cacheControl;
             response.Headers["X-Content-Type-Options"] = "nosniff";
-            if (HttpMethods.IsHead(context.Request.Method)) return;
-            if (immutable)
-            {
-                await stream.CopyToAsync(response.Body, context.RequestAborted).ConfigureAwait(false);
-            }
-            else
-            {
-                // O Windows não deixa o "preparar" trocar um arquivo aberto: o catálogo (até 1 MiB) é lido e fechado antes de
-                // enviar, para um cliente lento não segurá-lo.
-                byte[] content = new byte[length];
-                await stream.ReadExactlyAsync(content, context.RequestAborted).ConfigureAwait(false);
-                await stream.DisposeAsync().ConfigureAwait(false);
-                await response.Body.WriteAsync(content, context.RequestAborted).ConfigureAwait(false);
-            }
-            Interlocked.Add(ref Stats.BytesSent, length);
         }
 
         static FileStream? OpenShared(string file)
@@ -221,16 +241,13 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
             }
         }
 
-        (string? File, string? ContentType, bool Immutable) Resolve(string path)
+        (string? File, string? ContentType) Resolve(string path)
         {
-            if (path == "/" + ContentPreparer.CatalogFileName)
-                return (Path.Combine(_folder, ContentPreparer.CatalogFileName), "application/json", false);
-
             const string manifests = "/" + ContentPreparer.ManifestFolder + "/";
             if (path.StartsWith(manifests, StringComparison.Ordinal) && path.EndsWith(".json", StringComparison.Ordinal))
             {
                 string sha = path.Substring(manifests.Length, path.Length - manifests.Length - ".json".Length);
-                if (ContentHash.IsWellFormed(sha)) return (Path.Combine(_folder, ContentPreparer.ManifestFolder, sha + ".json"), "application/json", true);
+                if (ContentHash.IsWellFormed(sha)) return (Path.Combine(_folder, ContentPreparer.ManifestFolder, sha + ".json"), "application/json");
             }
 
             const string chunks = "/" + ContentPreparer.ChunkFolder + "/";
@@ -239,9 +256,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
                 string prefix = path.Substring(chunks.Length, 2);
                 string sha = path.Substring(chunks.Length + 3);
                 if (path[chunks.Length + 2] == '/' && ContentHash.IsWellFormed(sha) && sha.StartsWith(prefix, StringComparison.Ordinal))
-                    return (Path.Combine(_folder, ContentPreparer.ChunkFolder, prefix, sha), "application/octet-stream", true);
+                    return (Path.Combine(_folder, ContentPreparer.ChunkFolder, prefix, sha), "application/octet-stream");
             }
-            return (null, null, false);
+            return (null, null);
         }
 
         public async ValueTask DisposeAsync()

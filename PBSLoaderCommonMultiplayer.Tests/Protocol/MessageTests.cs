@@ -41,11 +41,15 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
         [Fact]
         public void ChallengeRoundTripsAndChecksNonceSize()
         {
-            var challenge = new Challenge(new byte[ProtocolLimits.NonceBytes], true);
+            byte[] digest = Enumerable.Range(1, ProtocolLimits.CatalogDigestBytes).Select(i => (byte)i).ToArray();
+            var challenge = new Challenge(new byte[ProtocolLimits.NonceBytes], true, digest);
             Challenge back = Challenge.Decode(challenge.Encode());
             Assert.True(back.PasswordRequired);
             Assert.Equal(challenge.Nonce, back.Nonce);
-            Assert.Throws<ArgumentException>(() => new Challenge(new byte[3], false).Encode());
+            Assert.Equal(digest, back.CatalogSha256);
+            Assert.Null(Challenge.Decode(new Challenge(new byte[ProtocolLimits.NonceBytes], false, null).Encode()).CatalogSha256);
+            Assert.Throws<ArgumentException>(() => new Challenge(new byte[3], false, null).Encode());
+            Assert.Throws<ArgumentException>(() => new Challenge(new byte[ProtocolLimits.NonceBytes], false, new byte[5]).Encode());
         }
 
         [Fact]
@@ -164,7 +168,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
             Assert.True(InfoResponse.MaxBytes < ProtocolLimits.InfoRequestBytes);
 
             string longest = new string('x', ProtocolLimits.MaxServerTextBytes);
-            Assert.True(new InfoResponse(1, 1, longest, longest, 32, 32, true).Encode().Length <= InfoResponse.MaxBytes);
+            Assert.True(new InfoResponse(1, 1, longest, longest, 32, 32, true, new byte[ProtocolLimits.CatalogDigestBytes]).Encode().Length <= InfoResponse.MaxBytes);
         }
 
         [Fact]
@@ -179,8 +183,14 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
         [Fact]
         public void InfoResponseRoundTrips()
         {
-            var response = new InfoResponse(9, 1, "Servidor", "GraficosLab", 3, 32, false);
+            var response = new InfoResponse(9, 1, "Servidor", "GraficosLab", 3, 32, false, null);
             Assert.Equal(response, InfoResponse.Decode(response.Encode()));
+            byte[] catalog = { 1, 2, 3 };
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(catalog);
+            InfoResponse withContent = InfoResponse.Decode((response with { CatalogSha256 = digest }).Encode());
+            Assert.True(CatalogDigest.Matches(withContent.CatalogSha256!, catalog));
+            Assert.False(CatalogDigest.Matches(withContent.CatalogSha256!, new byte[] { 1, 2 }));
+            Assert.Equal(digest, CatalogDigest.FromHex(Convert.ToHexString(digest).ToLowerInvariant()));
             byte[] bad = response.Encode();
             bad[1] = 0;
             Assert.Throws<MalformedPacketException>(() => InfoResponse.Decode(bad));

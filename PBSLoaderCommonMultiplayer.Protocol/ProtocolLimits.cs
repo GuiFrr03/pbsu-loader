@@ -6,7 +6,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol
         public const uint Magic = 0x504D4250;
 
         /// <summary>Sobe a cada mudança incompatível no formato da rede.</summary>
-        public const ushort Version = 1;
+        public const ushort Version = 2;
 
         public const int MaxNameChars = 24;
 
@@ -30,8 +30,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol
         /// <summary>Tamanho da prova de senha HMAC-SHA256.</summary>
         public const int ProofBytes = 32;
 
+        /// <summary>SHA-256 do <c>catalogo.json</c> que o servidor serve, anunciado na consulta e no desafio.</summary>
+        public const int CatalogDigestBytes = 32;
+
         /// <summary>Tamanho exato da consulta de informação; maior que qualquer resposta, para o servidor nunca amplificar.</summary>
-        public const int InfoRequestBytes = 160;
+        public const int InfoRequestBytes = 192;
 
         /// <summary>Maior lote de snapshots que o servidor manda: a LiteNetLib recusa pacote não confiável acima de 1023 bytes.</summary>
         public const int MaxBatchBytes = 1000;

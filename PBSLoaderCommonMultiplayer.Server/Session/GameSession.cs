@@ -57,6 +57,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
 
         public SessionStats Stats { get; } = new();
 
+        /// <summary>Hash do catálogo servido agora, anunciado na consulta e no desafio; null sem conteúdo.</summary>
+        public Func<byte[]?> CatalogDigest { get; set; } = () => null;
+
         public int JoinedCount => _slots.Values.Count(s => s.State == SlotState.Joined);
 
         public int SlotCount => _slots.Count;
@@ -101,7 +104,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         {
             var slot = new PlayerSlot(peerId, address, UniqueName(name), PasswordProof.CreateNonce(), nowMs);
             _slots[peerId] = slot;
-            _transport.Send(peerId, new Challenge(slot.Nonce, _config.PasswordRequired).Encode(), Delivery.ReliableOrdered);
+            _transport.Send(peerId, new Challenge(slot.Nonce, _config.PasswordRequired, CatalogDigest()).Encode(), Delivery.ReliableOrdered);
         }
 
         public void OnDisconnected(int peerId)
@@ -308,7 +311,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             }
             Stats.InfoRequestsAnswered++;
             return new InfoResponse(request.Token, ProtocolLimits.Version, _config.ServerName, _config.MapName,
-                (byte)JoinedCount, (byte)_config.MaxPlayers, _config.PasswordRequired).Encode();
+                (byte)JoinedCount, (byte)_config.MaxPlayers, _config.PasswordRequired, CatalogDigest()).Encode();
         }
 
         public void Tick(long nowMs)

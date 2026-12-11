@@ -96,7 +96,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         public static void Validate(ContentCatalog catalog)
         {
             if (!TextRules.IsDisplayText(catalog.ServerName, ProtocolLimits.MaxServerTextBytes)) throw Reject("invalid server name");
-            if (catalog.ContentBaseUrl != null && !IsWebUrl(catalog.ContentBaseUrl)) throw Reject("invalid content base url");
+            if (catalog.ContentBaseUrl != null && !IsContentBaseUrl(catalog.ContentBaseUrl)) throw Reject("invalid content base url");
             CatalogMap map = catalog.Map ?? throw Reject("missing map");
             if (!TextRules.IsValidIdentifier(map.MapFile) || !map.MapFile.EndsWith(".map.txt", StringComparison.OrdinalIgnoreCase))
                 throw Reject("invalid map file");
@@ -147,6 +147,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
             && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
             && TextRules.IsDisplayText(value, MaxUrlChars);
+
+        /// <summary>
+        /// <see cref="IsWebUrl"/> sem query, fragmento nem usuário: os caminhos de manifesto e bloco são anexados ao fim dela.
+        /// </summary>
+        public static bool IsContentBaseUrl(string value) =>
+            IsWebUrl(value) && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            && uri.Query.Length == 0 && uri.Fragment.Length == 0 && uri.UserInfo.Length == 0;
 
         static void WriteVehicle(Utf8JsonWriter json, CatalogVehicle vehicle)
         {

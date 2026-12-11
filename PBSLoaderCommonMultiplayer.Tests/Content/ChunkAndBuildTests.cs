@@ -30,6 +30,9 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
         }
 
         [Fact]
+        public void RuntimeCheckPassesWhereBrotliExists() => ChunkCodec.VerifyRuntime();
+
+        [Fact]
         public void EmptyChunkEncodesRaw()
         {
             Assert.Equal(new[] { ChunkCodec.Raw }, ChunkCodec.Encode(ReadOnlySpan<byte>.Empty));
