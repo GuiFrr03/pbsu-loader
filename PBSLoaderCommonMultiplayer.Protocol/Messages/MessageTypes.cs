@@ -1,0 +1,94 @@
+using System;
+
+namespace PBSLoaderCommonMultiplayer.Protocol.Messages
+{
+    /// <summary>Primeiro byte de todo pacote.</summary>
+    public enum MessageType : byte
+    {
+        /// <summary>Saudação do cliente, nos dados do pedido de conexão.</summary>
+        Hello = 1,
+        Challenge = 2,
+        Join = 3,
+        Welcome = 4,
+        PlayerJoined = 5,
+        PlayerLeft = 6,
+        ChangeVehicle = 7,
+        VehicleChanged = 8,
+        SetSign = 9,
+        SignChanged = 10,
+        Snapshot = 11,
+        SnapshotBatch = 12,
+        /// <summary>Consulta ao servidor sem conexão.</summary>
+        InfoRequest = 13,
+        /// <summary>Resposta do servidor sem conexão.</summary>
+        InfoResponse = 14,
+        /// <summary>Motivo de recusa ou expulsão, nos dados da desconexão.</summary>
+        Rejected = 15,
+    }
+
+    /// <summary>Só o código vai pela rede.</summary>
+    public enum RejectReason : byte
+    {
+        ProtocolMismatch = 1,
+        ServerFull = 2,
+        WrongPassword = 3,
+        /// <summary>Nome vazio, longo demais ou com caractere invisível.</summary>
+        InvalidName = 4,
+        /// <summary>Id de veículo ou de pintura malformado.</summary>
+        InvalidVehicle = 5,
+        TooManyFromAddress = 6,
+        /// <summary>Pacotes demais ou pacotes inválidos.</summary>
+        Flooding = 7,
+        AuthTimeout = 8,
+        Kicked = 9,
+        ServerShutdown = 10,
+        MalformedHello = 11,
+    }
+
+    /// <summary>
+    /// Luzes de um ônibus de mod clássico. Cada bit corresponde a uma peça <c>_tex_&lt;nome&gt;_</c>, o nome que o jogo usa
+    /// para acender a carroceria (ADR-MP0, decisão (a)).
+    /// </summary>
+    [Flags]
+    public enum LightFlags : uint
+    {
+        None = 0,
+        /// <summary><c>_tex_low_beam_</c>.</summary>
+        LowBeam = 1 << 0,
+        /// <summary><c>_tex_high_beam_</c>.</summary>
+        HighBeam = 1 << 1,
+        /// <summary><c>_tex_brake_</c>.</summary>
+        Brake = 1 << 2,
+        /// <summary><c>_tex_brake2_</c>.</summary>
+        Brake2 = 1 << 3,
+        /// <summary><c>_tex_reverse_</c>.</summary>
+        Reverse = 1 << 4,
+        /// <summary><c>_tex_left_blinker_</c>.</summary>
+        LeftBlinker = 1 << 5,
+        /// <summary><c>_tex_right_blinker_</c>.</summary>
+        RightBlinker = 1 << 6,
+        /// <summary><c>_tex_stop_request_</c>.</summary>
+        StopRequest = 1 << 7,
+        /// <summary><c>_tex_electric_</c>.</summary>
+        Electric = 1 << 8,
+        /// <summary><c>_tex_external_lights_</c>.</summary>
+        ExternalLights = 1 << 9,
+        /// <summary><c>_tex_light_1_</c>.</summary>
+        Light1 = 1 << 10,
+        /// <summary><c>_tex_light_2_</c>.</summary>
+        Light2 = 1 << 11,
+        /// <summary><c>_tex_light_3_</c>.</summary>
+        Light3 = 1 << 12,
+        /// <summary><c>_tex_light_4_</c>.</summary>
+        Light4 = 1 << 13,
+    }
+
+    [Flags]
+    public enum VehicleExtras : byte
+    {
+        None = 0,
+        ParkingBrake = 1 << 0,
+        Wipers = 1 << 1,
+        EngineOn = 1 << 2,
+    }
+}

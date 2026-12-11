@@ -22,3 +22,10 @@ PBSLoaderCommonExtra.Shaders/obj/
 PBSLoaderCommonExtra.Shaders/*.csproj
 PBSLoaderCommonExtra.Shaders/*.sln
 graphify-out
+
+# Saída do dotnet test --collect do multiplayer
+TestResultsMultiplayer/
+
+# Config real e log de sessão do servidor multiplayer: a config tem a senha, o log tem IP dos jogadores.
+servidor.toml
+PBSLoaderCommonMultiplayer.Server/logs/

@@ -1,0 +1,407 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using PBSLoaderCommonMultiplayer.Protocol;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
+using PBSLoaderCommonMultiplayer.Protocol.Wire;
+using PBSLoaderCommonMultiplayer.Server.Config;
+using PBSLoaderCommonMultiplayer.Server.Logging;
+
+namespace PBSLoaderCommonMultiplayer.Server.Session
+{
+    internal readonly record struct ConnectionDecision(bool Accepted, string Name, RejectReason Reason)
+    {
+        public static ConnectionDecision Accept(string name) => new(true, name, 0);
+
+        public static ConnectionDecision Reject(RejectReason reason) => new(false, "", reason);
+    }
+
+    /// <summary>
+    /// Toda a lógica do relé numa thread só: quem está dentro, o que cada um pode mandar e o que cada um recebe.
+    /// </summary>
+    internal sealed class GameSession
+    {
+        internal const int SnapshotRateHz = 20;
+        internal const int JoinDeadlineMs = 5000;
+        const int PruneEveryMs = 60_000;
+        const int AddressTableLimit = 10_000;
+
+        readonly ServerConfig _config;
+        readonly ISessionTransport _transport;
+        readonly ISessionLog _log;
+        readonly Func<DateTime> _utcNow;
+        readonly byte[] _passwordKey;
+
+        readonly Dictionary<int, PlayerSlot> _slots = new();
+        readonly Dictionary<IPAddress, TokenBucket> _connectAttempts = new();
+        readonly Dictionary<IPAddress, TokenBucket> _infoRequests = new();
+        readonly TokenBucket _infoGlobal;
+        readonly TokenBucket _rejectionLog;
+        ushort _nextPlayerId = 1;
+        long _nextPruneMs;
+
+        public GameSession(ServerConfig config, ISessionTransport transport, ISessionLog log, Func<DateTime> utcNow, long nowMs)
+        {
+            _config = config;
+            _transport = transport;
+            _log = log;
+            _utcNow = utcNow;
+            _passwordKey = config.PasswordRequired ? PasswordProof.DeriveKey(config.Password) : Array.Empty<byte>();
+            _infoGlobal = new TokenBucket(200, 200, nowMs);
+            _rejectionLog = new TokenBucket(10, 10, nowMs);
+            _nextPruneMs = nowMs + PruneEveryMs;
+        }
+
+        public SessionStats Stats { get; } = new();
+
+        public int JoinedCount => _slots.Values.Count(s => s.State == SlotState.Joined);
+
+        public int SlotCount => _slots.Count;
+
+        public ConnectionDecision EvaluateConnection(IPAddress address, ReadOnlySpan<byte> data, long nowMs)
+        {
+            ConnectionDecision decision = Decide(AddressGrouping.KeyOf(address), data, nowMs);
+            if (!decision.Accepted)
+            {
+                Stats.ConnectionsRejected++;
+                if (_rejectionLog.TryTake(nowMs))
+                    Log("rejected", address: address, reason: decision.Reason.ToString());
+            }
+            return decision;
+        }
+
+        ConnectionDecision Decide(IPAddress addressKey, ReadOnlySpan<byte> data, long nowMs)
+        {
+            if (!Bucket(_connectAttempts, addressKey, Math.Max(5, _config.MaxPerAddress), 0.5, nowMs).TryTake(nowMs))
+                return ConnectionDecision.Reject(RejectReason.TooManyFromAddress);
+
+            Hello hello;
+            try
+            {
+                hello = Hello.Decode(data);
+            }
+            catch (MalformedPacketException)
+            {
+                return ConnectionDecision.Reject(RejectReason.MalformedHello);
+            }
+
+            if (hello.ProtocolVersion != ProtocolLimits.Version) return ConnectionDecision.Reject(RejectReason.ProtocolMismatch);
+            string? name = TextRules.NormalizePlayerName(hello.PlayerName);
+            if (name == null) return ConnectionDecision.Reject(RejectReason.InvalidName);
+            if (_slots.Values.Count(s => s.AddressKey.Equals(addressKey)) >= _config.MaxPerAddress)
+                return ConnectionDecision.Reject(RejectReason.TooManyFromAddress);
+            if (_slots.Count >= _config.MaxPlayers) return ConnectionDecision.Reject(RejectReason.ServerFull);
+            return ConnectionDecision.Accept(name);
+        }
+
+        public void OnConnected(int peerId, IPAddress address, string name, long nowMs)
+        {
+            var slot = new PlayerSlot(peerId, address, UniqueName(name), PasswordProof.CreateNonce(), nowMs);
+            _slots[peerId] = slot;
+            _transport.Send(peerId, new Challenge(slot.Nonce, _config.PasswordRequired).Encode(), Delivery.ReliableOrdered);
+        }
+
+        public void OnDisconnected(int peerId)
+        {
+            if (!_slots.TryGetValue(peerId, out PlayerSlot? slot)) return;
+            Remove(slot);
+            if (slot.State == SlotState.Joined) Log("left", slot);
+        }
+
+        /// <summary>Tira o jogador com um código de motivo; o evento de desconexão que vem depois não acha mais o slot.</summary>
+        public bool Kick(int peerId, RejectReason reason)
+        {
+            if (!_slots.TryGetValue(peerId, out PlayerSlot? slot)) return false;
+            Stats.Kicked++;
+            Log("kicked", slot, reason: reason.ToString());
+            _transport.Disconnect(peerId, new Rejected(reason).Encode());
+            Remove(slot);
+            return true;
+        }
+
+        public void Shutdown()
+        {
+            foreach (PlayerSlot slot in _slots.Values.ToList())
+            {
+                _transport.Disconnect(slot.PeerId, new Rejected(RejectReason.ServerShutdown).Encode());
+                if (slot.State == SlotState.Joined) Log("left", slot, reason: RejectReason.ServerShutdown.ToString());
+            }
+            _slots.Clear();
+        }
+
+        void Remove(PlayerSlot slot)
+        {
+            _slots.Remove(slot.PeerId);
+            if (slot.State != SlotState.Joined) return;
+            foreach (PlayerSlot other in _slots.Values) other.Relays.Remove(slot.PlayerId);
+            Broadcast(new PlayerLeft(slot.PlayerId).Encode(), except: slot);
+        }
+
+        /// <summary>Dois jogadores com o mesmo nome confundem quem vê; o segundo vira "Nome (2)".</summary>
+        string UniqueName(string name)
+        {
+            bool Taken(string candidate) => _slots.Values.Any(s => string.Equals(s.Name, candidate, StringComparison.OrdinalIgnoreCase));
+            if (!Taken(name)) return name;
+            for (int n = 2; ; n++)
+            {
+                string suffix = $" ({n})";
+                string candidate = name.Substring(0, Math.Min(name.Length, ProtocolLimits.MaxNameChars - suffix.Length)) + suffix;
+                if (!Taken(candidate)) return candidate;
+            }
+        }
+
+        /// <summary>Próximo id a tentar; os testes usam para chegar à volta do contador sem 65 mil entradas.</summary>
+        internal ushort NextPlayerId
+        {
+            set => _nextPlayerId = value == 0 ? (ushort)1 : value;
+        }
+
+        /// <summary>
+        /// Só quem entra recebe id, então conexões que nunca entram não
+        /// gastam ids, e o servidor não esgota os 65 535 numa sessão longa.
+        /// </summary>
+        ushort AllocatePlayerId()
+        {
+            while (true)
+            {
+                ushort candidate = _nextPlayerId;
+                _nextPlayerId = _nextPlayerId == ushort.MaxValue ? (ushort)1 : (ushort)(_nextPlayerId + 1);
+                if (!_slots.Values.Any(s => s.State == SlotState.Joined && s.PlayerId == candidate)) return candidate;
+            }
+        }
+
+        public void OnPacket(int peerId, ReadOnlySpan<byte> packet, long nowMs)
+        {
+            if (!_slots.TryGetValue(peerId, out PlayerSlot? slot)) return;
+            try
+            {
+                Dispatch(slot, packet, nowMs);
+            }
+            catch (MalformedPacketException)
+            {
+                Fault(slot, nowMs, invalid: true);
+            }
+        }
+
+        void Dispatch(PlayerSlot slot, ReadOnlySpan<byte> packet, long nowMs)
+        {
+            MessageType? type = MessageCodec.PeekType(packet);
+            if (slot.State == SlotState.Pending)
+            {
+                if (type == MessageType.Join) HandleJoin(slot, Join.Decode(packet));
+                else Fault(slot, nowMs, invalid: true);
+                return;
+            }
+
+            switch (type)
+            {
+                case MessageType.Snapshot:
+                    if (slot.SnapshotBucket.TryTake(nowMs)) HandleSnapshot(slot, VehicleSnapshot.Decode(packet), nowMs);
+                    else Fault(slot, nowMs, invalid: false);
+                    break;
+                case MessageType.ChangeVehicle:
+                    if (slot.ControlBucket.TryTake(nowMs)) HandleChangeVehicle(slot, ChangeVehicle.Decode(packet), nowMs);
+                    else Fault(slot, nowMs, invalid: false);
+                    break;
+                case MessageType.SetSign:
+                    if (slot.ControlBucket.TryTake(nowMs)) HandleSetSign(slot, SetSign.Decode(packet), nowMs);
+                    else Fault(slot, nowMs, invalid: false);
+                    break;
+                default:
+                    Fault(slot, nowMs, invalid: true);
+                    break;
+            }
+        }
+
+        void HandleJoin(PlayerSlot slot, Join join)
+        {
+            if (_config.PasswordRequired && !PasswordProof.Verify(_passwordKey, slot.Nonce, join.Proof))
+            {
+                Kick(slot.PeerId, RejectReason.WrongPassword);
+                return;
+            }
+            if (!IsValidVehicle(join.Vehicle))
+            {
+                Kick(slot.PeerId, RejectReason.InvalidVehicle);
+                return;
+            }
+
+            slot.PlayerId = AllocatePlayerId();
+            slot.Vehicle = join.Vehicle;
+            slot.State = SlotState.Joined;
+            List<PlayerDescriptor> others = Joined().Where(s => s != slot).Select(s => s.Describe()).ToList();
+            _transport.Send(slot.PeerId, new Welcome(slot.PlayerId, SnapshotRateHz, others).Encode(), Delivery.ReliableOrdered);
+            Broadcast(new PlayerJoined(slot.Describe()).Encode(), except: slot);
+            Log("joined", slot);
+        }
+
+        void HandleSnapshot(PlayerSlot slot, VehicleSnapshot snapshot, long nowMs)
+        {
+            Stats.SnapshotsReceived++;
+            // A troca de ônibus vai pelo canal confiável e o snapshot não: logo depois de trocar, chegam snapshots
+            // com o número de seções antigo ou novo. Descartar sem falta, senão quem troca de ônibus é expulso.
+            if (snapshot.Sections.Count != slot.Vehicle!.SectionCount) return;
+            VehicleSnapshot? clean = SnapshotRules.Sanitize(snapshot, slot.Vehicle.SectionCount);
+            if (clean == null)
+            {
+                Fault(slot, nowMs, invalid: true);
+                return;
+            }
+            if (slot.LastSnapshot != null && !SnapshotRules.IsNewer(clean.Sequence, slot.LastSnapshot.Sequence)) return;
+            slot.LastSnapshot = clean;
+        }
+
+        void HandleChangeVehicle(PlayerSlot slot, ChangeVehicle change, long nowMs)
+        {
+            if (!IsValidVehicle(change.Vehicle))
+            {
+                Fault(slot, nowMs, invalid: true);
+                return;
+            }
+            slot.Vehicle = change.Vehicle;
+            slot.LastSnapshot = null;
+            Broadcast(new VehicleChanged(slot.PlayerId, change.Vehicle).Encode(), except: slot);
+            Log("vehicle_changed", slot);
+        }
+
+        void HandleSetSign(PlayerSlot slot, SetSign sign, long nowMs)
+        {
+            if (!TextRules.IsValidSign(sign.Text))
+            {
+                Fault(slot, nowMs, invalid: true);
+                return;
+            }
+            slot.Sign = sign.Text;
+            Broadcast(new SignChanged(slot.PlayerId, sign.Text).Encode(), except: slot);
+        }
+
+        static bool IsValidVehicle(VehicleChoice vehicle) =>
+            TextRules.IsValidIdentifier(vehicle.VehicleId) &&
+            TextRules.IsValidIdentifier(vehicle.Skin) &&
+            vehicle.SectionCount >= 1 && vehicle.SectionCount <= ProtocolLimits.MaxSections;
+
+        void Fault(PlayerSlot slot, long nowMs, bool invalid)
+        {
+            if (invalid) Stats.InvalidPackets++;
+            else Stats.RateLimited++;
+            if (!slot.AbuseBucket.TryTake(nowMs)) Kick(slot.PeerId, RejectReason.Flooding);
+        }
+
+        /// <summary>Resposta para a lista de servidores, ou null se o pedido for malformado ou passar do limite.</summary>
+        public byte[]? AnswerInfoRequest(IPAddress address, ReadOnlySpan<byte> packet, long nowMs)
+        {
+            // O limite por endereço vem antes do global: um endereço barulhento não pode gastar as fichas de todos.
+            if (!Bucket(_infoRequests, AddressGrouping.KeyOf(address), 5, 1, nowMs).TryTake(nowMs) || !_infoGlobal.TryTake(nowMs)) return null;
+            InfoRequest request;
+            try
+            {
+                request = InfoRequest.Decode(packet);
+            }
+            catch (MalformedPacketException)
+            {
+                return null;
+            }
+            Stats.InfoRequestsAnswered++;
+            return new InfoResponse(request.Token, ProtocolLimits.Version, _config.ServerName, _config.MapName,
+                (byte)JoinedCount, (byte)_config.MaxPlayers, _config.PasswordRequired).Encode();
+        }
+
+        public void Tick(long nowMs)
+        {
+            ExpirePendingJoins(nowMs);
+            foreach (PlayerSlot receiver in Joined().ToList()) RelayTo(receiver, nowMs);
+            if (nowMs >= _nextPruneMs) PruneAddressTables(nowMs);
+        }
+
+        void ExpirePendingJoins(long nowMs)
+        {
+            List<PlayerSlot> late = _slots.Values
+                .Where(s => s.State == SlotState.Pending && nowMs - s.ConnectedAtMs > JoinDeadlineMs).ToList();
+            foreach (PlayerSlot slot in late) Kick(slot.PeerId, RejectReason.AuthTimeout);
+        }
+
+        void RelayTo(PlayerSlot receiver, long nowMs)
+        {
+            int limit = Math.Min(ProtocolLimits.MaxBatchBytes, _transport.MaxUnreliableBytes(receiver.PeerId));
+            var batch = new List<RelayedSnapshot>();
+            int batchBytes = SnapshotBatch.HeaderBytes;
+            foreach (PlayerSlot sender in Joined())
+            {
+                if (sender == receiver || sender.LastSnapshot is not VehicleSnapshot snapshot) continue;
+                receiver.Relays.TryGetValue(sender.PlayerId, out RelayMark mark);
+                if (mark.Sent && mark.Sequence == snapshot.Sequence) continue;
+                int interval = InterestPolicy.IntervalMs(receiver.CabPosition, snapshot.Sections[0].Position);
+                if (mark.Sent && nowMs - mark.SentAtMs < interval) continue;
+
+                var item = new RelayedSnapshot(sender.PlayerId, snapshot);
+                if (batchBytes + item.WireBytes > limit) FlushBatch(receiver, batch, ref batchBytes);
+                batch.Add(item);
+                batchBytes += item.WireBytes;
+                receiver.Relays[sender.PlayerId] = new RelayMark { Sequence = snapshot.Sequence, SentAtMs = nowMs, Sent = true };
+            }
+            FlushBatch(receiver, batch, ref batchBytes);
+        }
+
+        void FlushBatch(PlayerSlot receiver, List<RelayedSnapshot> batch, ref int batchBytes)
+        {
+            if (batch.Count == 0) return;
+            byte[] packet = SnapshotBatch.Encode(batch);
+            _transport.Send(receiver.PeerId, packet, Delivery.Unreliable);
+            Stats.BatchesSent++;
+            Stats.BatchBytesSent += packet.Length;
+            Stats.SnapshotsRelayed += batch.Count;
+            batch.Clear();
+            batchBytes = SnapshotBatch.HeaderBytes;
+        }
+
+        void PruneAddressTables(long nowMs)
+        {
+            _nextPruneMs = nowMs + PruneEveryMs;
+            PruneIdle(_connectAttempts, nowMs);
+            PruneIdle(_infoRequests, nowMs);
+        }
+
+        static void PruneIdle(Dictionary<IPAddress, TokenBucket> table, long nowMs)
+        {
+            foreach (IPAddress address in table.Where(p => p.Value.IsFull(nowMs)).Select(p => p.Key).ToList())
+                table.Remove(address);
+        }
+
+        IEnumerable<PlayerSlot> Joined() => _slots.Values.Where(s => s.State == SlotState.Joined);
+
+        void Broadcast(byte[] packet, PlayerSlot except)
+        {
+            foreach (PlayerSlot slot in Joined())
+                if (slot != except) _transport.Send(slot.PeerId, packet, Delivery.ReliableOrdered);
+        }
+
+        /// <summary>
+        /// Com a tabela cheia de endereços novos (inundação com origem forjada), os novos
+        /// dividem um balde só, em vez de a memória crescer sem fim.
+        /// </summary>
+        static TokenBucket Bucket(Dictionary<IPAddress, TokenBucket> table, IPAddress address, double capacity, double perSecond, long nowMs)
+        {
+            if (table.TryGetValue(address, out TokenBucket? bucket)) return bucket;
+            if (table.Count >= AddressTableLimit)
+            {
+                if (!table.TryGetValue(IPAddress.None, out TokenBucket? shared))
+                    table[IPAddress.None] = shared = new TokenBucket(capacity, perSecond, nowMs);
+                return shared;
+            }
+            return table[address] = new TokenBucket(capacity, perSecond, nowMs);
+        }
+
+        void Log(string operation, PlayerSlot? slot = null, IPAddress? address = null, string? reason = null)
+        {
+            IPAddress? where = slot?.Address ?? address;
+            int? playerId = slot != null && slot.State == SlotState.Joined ? slot.PlayerId : null;
+            _log.Write(new SessionEvent(
+                _utcNow(), operation, playerId, slot?.Name,
+                where == null ? null : AddressMasking.Mask(where),
+                slot?.Vehicle?.VehicleId, reason));
+        }
+    }
+}

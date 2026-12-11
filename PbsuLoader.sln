@@ -19,6 +19,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PBSLoaderCommonExtra", "PBS
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtraTool", "ExtraTool\ExtraTool.csproj", "{2617494D-719A-4ADA-9C34-CFA2C49625EC}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PBSLoaderCommonMultiplayer.Protocol", "PBSLoaderCommonMultiplayer.Protocol\PBSLoaderCommonMultiplayer.Protocol.csproj", "{32E20712-6058-47E0-9CB4-D8CED0151D1E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PBSLoaderCommonMultiplayer.Server", "PBSLoaderCommonMultiplayer.Server\PBSLoaderCommonMultiplayer.Server.csproj", "{3EB87D3E-91BE-4D36-BEDE-CB58AF6072C5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PBSLoaderCommonMultiplayer.Tests", "PBSLoaderCommonMultiplayer.Tests\PBSLoaderCommonMultiplayer.Tests.csproj", "{97A83209-BB91-47BA-A152-BCA1005734AB}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -60,5 +66,17 @@ Global
 		{2617494D-719A-4ADA-9C34-CFA2C49625EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2617494D-719A-4ADA-9C34-CFA2C49625EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2617494D-719A-4ADA-9C34-CFA2C49625EC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{32E20712-6058-47E0-9CB4-D8CED0151D1E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{32E20712-6058-47E0-9CB4-D8CED0151D1E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{32E20712-6058-47E0-9CB4-D8CED0151D1E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{32E20712-6058-47E0-9CB4-D8CED0151D1E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3EB87D3E-91BE-4D36-BEDE-CB58AF6072C5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3EB87D3E-91BE-4D36-BEDE-CB58AF6072C5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3EB87D3E-91BE-4D36-BEDE-CB58AF6072C5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3EB87D3E-91BE-4D36-BEDE-CB58AF6072C5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{97A83209-BB91-47BA-A152-BCA1005734AB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{97A83209-BB91-47BA-A152-BCA1005734AB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{97A83209-BB91-47BA-A152-BCA1005734AB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{97A83209-BB91-47BA-A152-BCA1005734AB}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

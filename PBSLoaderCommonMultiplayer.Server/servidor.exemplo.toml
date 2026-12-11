@@ -1,0 +1,19 @@
+# Configuração do servidor multiplayer. Copie para servidor.toml e ajuste.
+
+[servidor]
+nome = "Servidor PBSU"
+# Porta UDP. Libere no roteador e no firewall.
+porta = 7777
+max_jogadores = 32
+# Conexões vindas do mesmo endereço IP.
+max_por_ip = 4
+# Vazio = sem senha. A senha não trafega pela rede, mas uma senha fraca pode ser descoberta por quem
+# capturar o tráfego: use uma senha longa.
+senha = ""
+
+[mapa]
+nome = "GraficosLab"
+
+[log]
+# Pasta dos arquivos sessao-AAAAMMDD.jsonl, relativa a este arquivo.
+pasta = "logs"

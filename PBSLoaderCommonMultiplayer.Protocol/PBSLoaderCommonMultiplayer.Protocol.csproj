@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>PBSLoaderCommonMultiplayer.Protocol</AssemblyName>
+    <RootNamespace>PBSLoaderCommonMultiplayer.Protocol</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Biblioteca interna do multiplayer: documenta só o que o nome não diz (limites, recusas, regras do protocolo). -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RequiresGame>false</RequiresGame>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PBSLoaderCommonMultiplayer.Tests" />
+  </ItemGroup>
+
+</Project>
