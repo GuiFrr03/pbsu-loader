@@ -20,10 +20,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
     /// </summary>
     internal static class ContentPreparer
     {
-        public const string CatalogFileName = "catalogo.json";
+        public const string CatalogFileName = CatalogJson.FileName;
         public const string ManifestFolder = "manifestos";
         public const string ChunkFolder = "blocos";
-        public const string RawVisualFolder = "visual-bruto";
         public const string VisualFolder = "visual";
 
         sealed record BusGroup(string Folder, List<(string Ini, ClassicModIni Data)> Variants);
@@ -101,15 +100,14 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             return (result.Manifest, sha);
         }
 
-        // O jogo exporta o pacote bruto em visual-bruto/<sha do item completo>/<id sem .ini>: se o mod mudar, o hash muda e a
-        // exportação velha deixa de ser achada. Exportação quebrada conta como ausente, para não segurar os outros ônibus.
+        // Exportação quebrada conta como ausente, para não segurar os outros ônibus.
         static List<CatalogItem>? BuildVisual(ContentConfig content, string busSha, string ini, IChunkSink sink, TextWriter report)
         {
-            string stem = Path.GetFileNameWithoutExtension(ini);
-            string raw = Path.Combine(content.PreparedFolder, RawVisualFolder, busSha, stem);
-            if (!File.Exists(Path.Combine(raw, VisualPackageFiles.Description))) return null;
             try
             {
+                string raw = VisualPackageFiles.RawFolder(content.PreparedFolder, busSha, ini);
+                if (!File.Exists(Path.Combine(raw, VisualPackageFiles.Description))) return null;
+                string stem = Path.GetFileName(raw);
                 VisualPackage package = VisualLodBuilder.ReadRaw(raw);
                 report.WriteLine($"{ini}, pacote de visualização:");
                 var levels = new List<CatalogItem>();

@@ -110,7 +110,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             ContentCatalog first = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), TextWriter.Null, () => DateTime.UtcNow).Catalog!;
             Assert.All(first.Vehicles, v => Assert.Null(v.Visual));
             string busSha = first.Vehicles[0].ManifestSha256;
-            RawPackage.Write(Path.Combine(mods.Prepared, ContentPreparer.RawVisualFolder, busSha, "Onibus A"));
+            RawPackage.Write(Path.Combine(mods.Prepared, VisualPackageFiles.RawRoot, busSha, "Onibus A"));
 
             var report = new StringWriter();
             ContentCatalog catalog = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), report, () => DateTime.UtcNow).Catalog!;
@@ -137,7 +137,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         {
             using var mods = new FakeMods();
             string busSha = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), TextWriter.Null, () => DateTime.UtcNow).Catalog!.Vehicles[0].ManifestSha256;
-            string raw = RawPackage.Write(Path.Combine(mods.Prepared, ContentPreparer.RawVisualFolder, busSha, "Onibus A"));
+            string raw = RawPackage.Write(Path.Combine(mods.Prepared, VisualPackageFiles.RawRoot, busSha, "Onibus A"));
             if (problem == "malha corrompida") File.WriteAllBytes(Path.Combine(raw, VisualPackageFiles.Mesh(0)), new byte[3]);
             else File.Delete(Path.Combine(raw, VisualPackageFiles.Texture(1)));
 
@@ -154,7 +154,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         {
             using var mods = new FakeMods();
             string busSha = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), TextWriter.Null, () => DateTime.UtcNow).Catalog!.Vehicles[0].ManifestSha256;
-            string raw = RawPackage.Write(Path.Combine(mods.Prepared, ContentPreparer.RawVisualFolder, busSha, "Onibus A"));
+            string raw = RawPackage.Write(Path.Combine(mods.Prepared, VisualPackageFiles.RawRoot, busSha, "Onibus A"));
             File.WriteAllBytes(Path.Combine(raw, VisualPackageFiles.Mesh(57)), new byte[] { 1 });
 
             CatalogItem lod0 = ContentPreparer.Prepare(mods.Config(), new MemoryLog(), TextWriter.Null, () => DateTime.UtcNow).Catalog!.Vehicles[0].Visual![0];

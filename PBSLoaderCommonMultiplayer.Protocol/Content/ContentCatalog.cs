@@ -40,6 +40,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     /// <summary>Catálogo em JSON, com as mesmas regras na escrita (servidor) e na leitura (cliente, que o recebe da rede).</summary>
     public static class CatalogJson
     {
+        public const string FileName = "catalogo.json";
         public const int FormatVersion = 1;
         public const int MaxBytes = 1 << 20;
         public const int MaxVehicles = 256;

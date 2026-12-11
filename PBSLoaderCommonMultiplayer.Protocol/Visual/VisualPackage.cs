@@ -46,6 +46,34 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
     {
         public const string Description = "pacote.json";
 
+        /// <summary>Pasta, dentro da pasta preparada do servidor, onde o jogo grava os pacotes brutos (LOD0).</summary>
+        public const string RawRoot = "visual-bruto";
+
+        /// <summary>
+        /// <c>visual-bruto/&lt;sha do item completo&gt;/&lt;id sem .ini&gt;</c>: se o mod mudar, o hash muda e a exportação velha
+        /// deixa de ser achada. Recusa id sem <c>.ini</c> ou cujo nome sem a extensão não seja um nome de pasta seguro, para
+        /// duas variantes nunca caírem na mesma pasta, e caminho que passe por junção ou link abaixo da pasta preparada, porque
+        /// a exportação apaga e regrava essa pasta.
+        /// </summary>
+        public static string RawFolder(string preparedFolder, string busManifestSha256, string vehicleId)
+        {
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(preparedFolder));
+            string folder = Path.Combine(root, RawRoot, busManifestSha256, VehicleStem(busManifestSha256, vehicleId));
+            if (ContentPaths.PassesThroughLink(root, folder)) throw new ContentRejectedException("raw visual folder goes through a link");
+            return folder;
+        }
+
+        static string VehicleStem(string busManifestSha256, string vehicleId)
+        {
+            const string IniExtension = ".ini";
+            if (!ContentHash.IsWellFormed(busManifestSha256) || !TextRules.IsValidIdentifier(vehicleId)
+                || !vehicleId.EndsWith(IniExtension, StringComparison.OrdinalIgnoreCase))
+                throw new ContentRejectedException("bad raw visual folder");
+            string stem = vehicleId.Substring(0, vehicleId.Length - IniExtension.Length);
+            if (!TextRules.IsSafeFileName(stem)) throw new ContentRejectedException("bad raw visual folder");
+            return stem;
+        }
+
         public static string Mesh(int index) => "malha_" + index.ToString(CultureInfo.InvariantCulture) + MeshBinary.Extension;
 
         public static string Texture(int index) => "textura_" + index.ToString(CultureInfo.InvariantCulture) + TextureMips.Extension;
@@ -205,9 +233,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         public static bool IsLightMark(string value) =>
             value.Length is > 0 and <= 32 && value.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
 
+        /// <summary>Nome de seção, peça, shader ou propriedade: não vazio, até <see cref="MaxNameBytes"/>, sem caractere invisível.</summary>
+        public static bool IsValidName(string? value) => !string.IsNullOrEmpty(value) && TextRules.IsDisplayText(value, MaxNameBytes);
+
         static void RequireName(string? value)
         {
-            if (string.IsNullOrEmpty(value) || !TextRules.IsDisplayText(value, MaxNameBytes)) throw Reject("bad name");
+            if (!IsValidName(value)) throw Reject("bad name");
         }
 
         static void RequireFloats(float[]? values, int count)

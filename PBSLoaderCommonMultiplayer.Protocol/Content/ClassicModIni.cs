@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
-namespace PBSLoaderCommonMultiplayer.Server.Content
+namespace PBSLoaderCommonMultiplayer.Protocol.Content
 {
     /// <summary>
     /// Leitura mínima do <c>.ini</c> de mod clássico e do <c>.map.txt</c>: seções, <c>chave=valor</c> e comentários com
     /// <c>;</c>. Os mods vêm em Latin-1 (acentos dos comentários), e é assim que o arquivo é lido.
     /// </summary>
-    internal sealed class ClassicModIni
+    public sealed class ClassicModIni
     {
         const int MaxBytes = 1 << 20;
 
