@@ -18,6 +18,7 @@ namespace PBSLoaderCommonMultiplayer
         const string ExportFlag = "--pbsloadercommonmultiplayer-exportar=";
         const string ScreenTestFlag = "--pbsloadercommonmultiplayer-teste-telas=";
         const string EntryTestFlag = "--pbsloadercommonmultiplayer-teste-entrada=";
+        const string SyncTestFlag = "--pbsloadercommonmultiplayer-teste-sincronia=";
         const string ScreenTestNoCopyFlag = "--pbsloadercommonmultiplayer-teste-sem-copia";
         const string InterfaceName = "PBSLoaderCommonInterface";
         static readonly Version MinimumInterface = new(0, 9, 0);
@@ -42,8 +43,10 @@ namespace PBSLoaderCommonMultiplayer
             Sdk.Quadro += _flow.Tick;
             string? screenTest = ArgumentValue(ScreenTestFlag);
             string? entryTest = ArgumentValue(EntryTestFlag);
+            string? syncTest = ArgumentValue(SyncTestFlag);
             if (screenTest != null) _selfTest = new ScreenSelfTest(_flow, screenTest);
             else if (entryTest != null) _selfTest = new EntrySelfTest(_flow, entryTest);
+            else if (syncTest != null) _selfTest = new SyncSelfTest(_flow, syncTest);
             if (_selfTest == null) return;
             _flow.CopyFromPlayerMods = !Environment.GetCommandLineArgs().Contains(ScreenTestNoCopyFlag, StringComparer.OrdinalIgnoreCase);
             Sdk.Quadro += _selfTest.Tick;

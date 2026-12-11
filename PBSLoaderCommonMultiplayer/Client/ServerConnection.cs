@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using LiteNetLib;
 using PBSLoaderCommonMultiplayer.Protocol.Joining;
@@ -8,8 +9,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 {
     /// <summary>
     /// Conexão com o servidor da sessão. A entrada segue o <see cref="JoinHandshake"/>; depois dela, a conexão fica aberta
-    /// até <see cref="Dispose"/> ou queda. Os eventos chegam pela thread do LiteNetLib e só são tratados em
-    /// <see cref="Poll"/>, na thread principal.
+    /// até <see cref="Dispose"/> ou queda, e todo pacote vai para <see cref="SessionPacket"/>. Os eventos chegam pela thread
+    /// do LiteNetLib e só são tratados em <see cref="Poll"/>, na thread principal.
     /// </summary>
     internal sealed class ServerConnection : IDisposable
     {
@@ -17,9 +18,14 @@ namespace PBSLoaderCommonMultiplayer.Client
         // e o prazo de queda fica folgado para um soluço de rede durante a carga.
         const int DisconnectTimeoutMs = 30_000;
 
+        // Os pacotes que chegam no mesmo Poll do Welcome, antes de alguém assumir a sessão; acima disso, o mais velho sai.
+        const int MaxPendingSessionPackets = 256;
+
         readonly EventBasedNetListener _listener = new();
         readonly NetManager _net;
         readonly JoinHandshake _handshake;
+        readonly Queue<byte[]> _pendingSession = new();
+        SessionPacketHandler? _sessionPacket;
         NetPeer? _server;
 
         internal ServerConnection(IPEndPoint server, JoinHandshake handshake)
@@ -28,7 +34,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             _net = new NetManager(_listener) { IPv6Enabled = true, AutoRecycle = true, DisconnectTimeout = DisconnectTimeoutMs };
             _listener.NetworkReceiveEvent += (peer, reader, channel, method) =>
             {
-                if (method == DeliveryMethod.ReliableOrdered) OnReceive(reader.GetRemainingBytesSpan());
+                if (_handshake.State == JoinState.Joined) OnSessionPacket(reader.GetRemainingBytesSpan());
+                else if (method == DeliveryMethod.ReliableOrdered) OnReceive(reader.GetRemainingBytesSpan());
             };
             _listener.PeerDisconnectedEvent += (peer, info) => OnDisconnected(info);
             if (!_net.Start()) throw new InvalidOperationException("could not open a UDP socket");
@@ -41,6 +48,41 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal bool Lost { get; private set; }
 
         internal RejectReason? LostReason { get; private set; }
+
+        /// <summary>
+        /// Pacote do servidor depois da entrada, confiável ou não; o span só vale durante a chamada. Os que chegaram antes de
+        /// haver quem os trate são entregues, em ordem, ao atribuir.
+        /// </summary>
+        internal SessionPacketHandler? SessionPacket
+        {
+            get => _sessionPacket;
+            set
+            {
+                _sessionPacket = value;
+                if (value == null) return;
+                while (_pendingSession.Count > 0) value(_pendingSession.Dequeue());
+            }
+        }
+
+        void OnSessionPacket(ReadOnlySpan<byte> packet)
+        {
+            if (_sessionPacket != null)
+            {
+                _sessionPacket(packet);
+                return;
+            }
+            if (_pendingSession.Count == MaxPendingSessionPackets) _pendingSession.Dequeue();
+            _pendingSession.Enqueue(packet.ToArray());
+        }
+
+        internal delegate void SessionPacketHandler(ReadOnlySpan<byte> packet);
+
+        /// <summary>Manda um pacote da sessão; não faz nada antes da entrada ou depois da queda.</summary>
+        internal void Send(byte[] packet, bool reliable)
+        {
+            if (_handshake.State != JoinState.Joined || Lost) return;
+            _server?.Send(packet, reliable ? DeliveryMethod.ReliableOrdered : DeliveryMethod.Unreliable);
+        }
 
         internal void Poll(long nowMs)
         {

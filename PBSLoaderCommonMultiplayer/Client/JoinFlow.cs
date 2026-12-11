@@ -22,11 +22,15 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         static readonly Stopwatch Clock = Stopwatch.StartNew();
 
+        /// <summary>Relógio da sessão, em ms: o mesmo que marca a chegada dos snapshots.</summary>
+        internal static long NowMs => Clock.ElapsedMilliseconds;
+
         readonly Func<string> _playerName;
         readonly Func<string?> _password;
         readonly Action _reopenVehicles;
         ContentSession? _session;
         ServerConnection? _connection;
+        SessionClient? _game;
         Action<bool>? _respond;
         bool _reopenOnMenu;
         bool _recoveryChecked;
@@ -42,6 +46,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal bool Joined => _connection is { Lost: false } c && c.Handshake.State == JoinState.Joined;
 
         internal ServerConnection? Connection => _connection;
+
+        /// <summary>A partida, do "Entrar no servidor" aceito até a saída.</summary>
+        internal SessionClient? Game => _game;
 
         /// <summary>Último motivo de recusa ou queda, em português.</summary>
         internal string? LastMessage { get; private set; }
@@ -88,6 +95,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             try
             {
                 var handshake = new JoinHandshake(_playerName(), session.CatalogDigest.ToArray(), _password(), selection.Vehicle, Clock.ElapsedMilliseconds);
+                _game?.Dispose();
+                _game = null;
                 _connection?.Dispose();
                 _connection = null;
                 _connection = new ServerConnection(session.EndPoint, handshake);
@@ -117,6 +126,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             JoinHandshake handshake = connection.Handshake;
             if (_respond != null && handshake.Finished) Answer(connection, handshake);
             else if (connection.Lost) LoseConnection(connection);
+            else _game?.Tick(Clock.ElapsedMilliseconds);
         }
 
         // As MepPrefs só podem ser lidas e gravadas depois que o jogo as inicializa.
@@ -131,7 +141,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             Action<bool> respond = _respond!;
             _respond = null;
-            if (handshake.State == JoinState.Joined)
+            string? gameError = handshake.State == JoinState.Joined ? StartGame(connection, handshake) : null;
+            if (handshake.State == JoinState.Joined && gameError == null)
             {
                 LastMessage = null;
                 MelonLogger.Msg($"[Multiplayer] entrou em {_session?.Server.Address} como {handshake.Welcome!.PlayerId}, com {handshake.Welcome.Players.Count} outro(s)");
@@ -139,11 +150,28 @@ namespace PBSLoaderCommonMultiplayer.Client
                 respond(true);
                 return;
             }
-            string message = Describe(handshake);
+            string message = gameError ?? Describe(handshake);
             MelonLogger.Msg($"[Multiplayer] entrada recusada ({handshake.State}{(handshake.Reason is RejectReason r ? ", " + r : "")})");
             connection.Dispose();
             _connection = null;
             Refuse(respond, message);
+        }
+
+        /// <summary>Abre a partida; devolve o motivo, em português, quando não dá.</summary>
+        string? StartGame(ServerConnection connection, JoinHandshake handshake)
+        {
+            GameSelection? selection = GameRedirect.Selection;
+            if (selection == null) return "A sessão foi encerrada; volte e escolha o ônibus de novo.";
+            try
+            {
+                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds);
+                return null;
+            }
+            catch (InvalidOperationException e)
+            {
+                MelonLogger.Warning($"[Multiplayer] sessão recusada: {e.Message}");
+                return "O servidor mandou uma resposta de entrada inválida.";
+            }
         }
 
         void LoseConnection(ServerConnection connection)
@@ -175,6 +203,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void Leave(string? message)
         {
             if (_connection != null) MelonLogger.Msg("[Multiplayer] saindo do servidor");
+            _game?.Dispose();
+            _game = null;
             _connection?.Dispose();
             _connection = null;
             _respond?.Invoke(false);

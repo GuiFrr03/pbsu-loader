@@ -17,7 +17,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// multiplayer com a conexão viva e que, de volta ao menu, as escolhas e as pastas do jogador voltaram.
     /// Grava <c>teste_entrada.txt</c> e capturas <c>mp_entrada_*.png</c> e fecha o jogo.
     /// </summary>
-    internal sealed class EntrySelfTest : SelfTestBase
+    internal class EntrySelfTest : SelfTestBase
     {
         const double DrivingDeadlineSeconds = 400;
 
@@ -29,7 +29,15 @@ namespace PBSLoaderCommonMultiplayer.Client
         const string EntryPointKey = "entrypoint";
         const string EntryPointMark = "teste-entrada-mp";
 
-        internal EntrySelfTest(MultiplayerFlow flow, string address) : base(flow, address, "teste_entrada.txt", "mp_entrada_")
+        /// <summary>Primeiro passo depois das checagens com o ônibus na pista.</summary>
+        protected const int DrivingDoneStep = 8;
+
+        internal EntrySelfTest(MultiplayerFlow flow, string address) : this(flow, address, "teste_entrada.txt", "mp_entrada_")
+        {
+        }
+
+        protected EntrySelfTest(MultiplayerFlow flow, string address, string reportFile, string capturePrefix)
+            : base(flow, address, reportFile, capturePrefix)
         {
         }
 
@@ -45,7 +53,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 case 5: WaitFor(LineScreenReady, 60, "tela de linha do jogo aberta", Enter, "mp_entrada_linha"); break;
                 case 6: WaitFor(() => Flow.Join.Joined, 15, "entrou no servidor", StartTrip, null); break;
                 case 7: WaitFor(() => Sdk.Fase == Fase.Dirigindo && StepSeconds > 5, DrivingDeadlineSeconds, "mapa e ônibus carregados", CheckLoadedContent, "mp_entrada_dirigindo"); break;
-                case 8: WaitFor(() => Sdk.Fase == Fase.Menu && Settled(), 120, "de volta ao menu", CheckRestored, null); break;
+                case DrivingDoneStep: WaitForMenu(); break;
             }
         }
 
@@ -122,9 +130,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             Note("pastaBaseDasTexturas: " + textures);
             Check(IsUnder(textures, contentRoot), "mapa carregado da pasta do multiplayer");
             Check(Flow.Join.Joined, "conexão viva depois da carga");
+            LeaveDriving();
+        }
+
+        protected virtual void LeaveDriving()
+        {
             SceneManager.LoadScene(0);
             Next();
         }
+
+        protected void WaitForMenu() => WaitFor(() => Sdk.Fase == Fase.Menu && Settled(), 120, "de volta ao menu", CheckRestored, null);
 
         static bool IsUnder(string path, string root)
         {
