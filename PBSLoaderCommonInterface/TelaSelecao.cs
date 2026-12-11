@@ -1203,6 +1203,15 @@ namespace PBSLoaderCommonInterface
                 if (b.navega) Anim.Cobrir(VoltarNoJogo);
                 else VoltarNoJogo();
             }, 40, 12);
+            Sync(() =>
+            {
+                if (Selecao.Linha?.AoVoltar != null) return;
+                var o = original();
+                if (o == null) return;
+                bool vis = Orig.Ativo(o, RaizOriginal);
+                b.Visivel(vis);
+                if (vis) b.Interagivel(Orig.Clicavel(o));
+            });
             return b;
         }
 

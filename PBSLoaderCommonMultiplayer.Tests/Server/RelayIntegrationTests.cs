@@ -75,6 +75,36 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
         }
 
         [Fact]
+        public void InfoRequestSentByBroadcastIsAnswered()
+        {
+            using var host = new RelayHost(Config(), new MemoryLog());
+            host.Start();
+            var listener = new EventBasedNetListener();
+            var client = new NetManager(listener) { UnconnectedMessagesEnabled = true, BroadcastReceiveEnabled = true };
+            InfoResponse? response = null;
+            listener.NetworkReceiveUnconnectedEvent += (from, reader, type) => response = InfoResponse.Decode(reader.GetRemainingBytesSpan());
+            client.Start();
+            try
+            {
+                client.SendBroadcast(new InfoRequest(7).Encode(), host.Port);
+                var clock = Stopwatch.StartNew();
+                while (response == null && clock.Elapsed < TimeSpan.FromSeconds(3))
+                {
+                    host.RunOnce();
+                    client.PollEvents();
+                    Thread.Sleep(5);
+                }
+            }
+            finally
+            {
+                client.Stop();
+            }
+
+            Assert.NotNull(response);
+            Assert.Equal(7u, response!.Token);
+        }
+
+        [Fact]
         public void BusyPortFailsToStart()
         {
             using var first = new RelayHost(Config(), new MemoryLog());

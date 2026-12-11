@@ -170,6 +170,29 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
         }
 
         [Fact]
+        public void ServeExplainsWhenTheUdpPortIsTaken()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "mp-udp-" + Guid.NewGuid());
+            Directory.CreateDirectory(folder);
+            int port = FreeUdpPort();
+            string path = Path.Combine(folder, "servidor.toml");
+            File.WriteAllText(path, $"[servidor]\nporta = {port}\n[mapa]\nnome = \"GraficosLab\"");
+            using var busy = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Any, port));
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                (int code, string output) = Capture(() => ServerProgram.Serve(new Dictionary<string, string> { ["config"] = path }, deadline.Token, 100));
+                Assert.Equal(1, code);
+                Assert.Contains($"porta UDP {port} indisponível", output);
+                Assert.DoesNotContain("Ctrl+C encerra", output);
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        [Fact]
         public void PrepareListsProblemsAndFails()
         {
             using var mods = new FakeMods();

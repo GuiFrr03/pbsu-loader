@@ -95,6 +95,30 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
         }
 
         [Fact]
+        public async Task APlayerFolderInTheWayIsRefusedBeforeDownloading()
+        {
+            (ContentClient client, ScriptedHandler handler) = Client();
+            using (client)
+            {
+                ContentCatalog catalog = await client.GetCatalogAsync(_catalog!.Current!.Digest, CancellationToken.None);
+                CatalogVehicle bus = catalog.Vehicles.Single(v => v.Id == "Onibus A.ini");
+                string server = ContentRoots.ServerFolder("127.0.0.1", _host!.Port);
+                string root = ContentRoots.ItemRoot(_client.Path, server, ContentKind.Bus, bus.Folder);
+                var staging = new ChunkStaging(ContentRoots.Staging(_client.Path, server, bus.ManifestSha256));
+                var index = new LocalContentIndex(Array.Empty<string>(), _client.Sub("indice.json"));
+                ItemPlan plan = await ItemDownload.PlanAsync(client, bus.ManifestSha256, ContentKind.Bus, root, index, staging, CancellationToken.None);
+                Directory.CreateDirectory(root);
+                File.WriteAllBytes(Path.Combine(root, "do-jogador.txt"), new byte[] { 1 });
+                handler.Requests.Clear();
+
+                await Assert.ThrowsAsync<ContentRejectedException>(() => ItemDownload.RunAsync(client, plan, root, staging,
+                    new InstallOrigin("Teste", bus.ManifestSha256, DateTime.UtcNow), long.MaxValue, null, CancellationToken.None));
+                Assert.Empty(handler.Requests);
+                Assert.True(File.Exists(Path.Combine(root, "do-jogador.txt")));
+            }
+        }
+
+        [Fact]
         public async Task ACatalogThatDoesNotMatchTheAnnouncedDigestIsRefused()
         {
             (ContentClient client, _) = Client();

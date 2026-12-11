@@ -32,6 +32,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
             _net = new NetManager(_listener)
             {
                 UnconnectedMessagesEnabled = true,
+                BroadcastReceiveEnabled = true,
                 DisconnectTimeout = DisconnectTimeoutMs,
                 EnableStatistics = true,
                 AutoRecycle = true,
@@ -100,7 +101,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
 
         void OnReceiveUnconnected(IPEndPoint endPoint, NetPacketReader reader, UnconnectedMessageType type)
         {
-            if (type != UnconnectedMessageType.BasicMessage) return;
+            if (type is not (UnconnectedMessageType.BasicMessage or UnconnectedMessageType.Broadcast)) return;
             byte[]? answer = Session.AnswerInfoRequest(endPoint.Address, reader.GetRemainingBytesSpan(), NowMs);
             if (answer != null) _net.SendUnconnectedMessage(answer, endPoint);
         }

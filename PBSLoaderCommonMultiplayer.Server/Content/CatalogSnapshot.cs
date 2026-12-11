@@ -74,6 +74,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
                 byte[] bytes;
                 using (var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
+                    if (stream.Length > CatalogJson.MaxBytes) return;
                     bytes = new byte[stream.Length];
                     stream.ReadExactly(bytes);
                 }

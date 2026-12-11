@@ -101,6 +101,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             long freeBytes, IProgress<long>? progress, CancellationToken token)
         {
             if (freeBytes < plan.BytesNeeded) throw new ContentRejectedException("not enough free disk space");
+            if (Directory.Exists(root) && !ContentInstaller.IsOwnedRoot(root) && Directory.EnumerateFileSystemEntries(root).Any())
+                throw new ContentRejectedException("destination folder exists and was not created by multiplayer");
             await client.DownloadChunksAsync(plan.Fetch.ChunksToDownload, staging, progress, token).ConfigureAwait(false);
             ContentInstaller.PrepareOwnedRoot(root, plan.Manifest, origin);
             InstallReport report = ContentInstaller.Install(root, plan.Fetch, staging);

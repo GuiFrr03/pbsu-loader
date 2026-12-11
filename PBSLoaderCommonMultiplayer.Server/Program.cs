@@ -92,7 +92,15 @@ namespace PBSLoaderCommonMultiplayer.Server
                 using var host = new RelayHost(config, log);
                 using var catalogRefresh = new Timer(_ => _ = catalog.Current, null, 0, CatalogSnapshot.RecheckMs);
                 if (http != null) host.Session.CatalogDigest = () => catalog.Latest?.Digest;
-                host.Start();
+                try
+                {
+                    host.Start();
+                }
+                catch (InvalidOperationException e)
+                {
+                    Console.Error.WriteLine($"Não deu para abrir o servidor: {e.Message} (outro servidor na mesma porta?).");
+                    return 1;
+                }
                 Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Ctrl+C encerra.");
                 var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
                 host.Run(stop, report.MaybePrint);
