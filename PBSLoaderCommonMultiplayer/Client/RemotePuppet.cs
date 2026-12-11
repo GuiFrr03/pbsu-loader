@@ -11,40 +11,42 @@ namespace PBSLoaderCommonMultiplayer.Client
 
     /// <summary>
     /// O ônibus de outro jogador na cena do mapa: um objeto-raiz por seção, posto a cada quadro pela pose interpolada. Mostra
-    /// o <see cref="Hologram"/> até o LOD2 montar e então as peças do pacote, com as luzes pelo estado recebido.
+    /// o <see cref="Hologram"/> até o primeiro nível montar e troca sem piscar entre LOD2, LOD1, LOD0 (com passageiros
+    /// genéricos) e oculto além do horizonte conforme a <see cref="LodPolicy"/>.
     /// </summary>
     internal sealed class RemotePuppet : IDisposable
     {
-        const int PartsPerStep = 24;
+        const int PartsPerStep = 8;
         // Pacote em cache monta em poucos quadros; o holograma só aparece se a espera passar disto, para não piscar.
         const float PlaceholderDelaySeconds = 0.25f;
         const float ClearCheckSeconds = 0.5f;
 
         readonly RemotePlayer _player;
-        readonly VisualEntry _visual;
+        readonly VisualEntry[] _entries;
         readonly MapAnchor _anchor;
         readonly FrameBudgetQueue _work;
         readonly List<GameObject> _sections = new();
         readonly List<BoxCollider> _colliders = new();
-        readonly List<(Renderer Renderer, int Slot, LightFlags Flag, Texture2D Lit)> _lights = new();
-        readonly List<Renderer> _modelRenderers = new();
+        readonly GenericPassengers _passengers;
         readonly Color _color;
+
         Hologram? _hologram;
         bool _hologramHasRealBounds;
-        Func<bool>? _modelJob;
+        ModelSlot? _activeModel;
+        ModelSlot? _pendingModel;
+        InterpolatedState? _lastState;
         float _firstSeen = -1f;
         float _nextClearCheck;
         bool _collidersOn;
-        LightFlags _appliedLights;
-        bool _lightsApplied;
 
-        internal RemotePuppet(RemotePlayer player, VisualEntry visual, MapAnchor anchor, FrameBudgetQueue work)
+        internal RemotePuppet(RemotePlayer player, VisualEntry[] entries, MapAnchor anchor, FrameBudgetQueue work)
         {
             _player = player;
-            _visual = visual;
+            _entries = entries;
             _anchor = anchor;
             _work = work;
             _color = ColorOf(player.Id);
+            _passengers = new GenericPassengers(player.Id);
             int count = Math.Max(1, (int)player.Vehicle.SectionCount);
             for (int s = 0; s < count; s++)
             {
@@ -56,9 +58,28 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal RemotePlayer Player => _player;
 
-        internal VisualEntry Visual => _visual;
+        internal VisualEntry Visual => _entries[2];
 
-        internal PuppetStage Stage { get; private set; }
+        internal VisualEntry Entry(int lod) => _entries[lod];
+
+        internal bool HasReady(int lod) => _entries[lod].State == VisualState.Ready && _entries[lod].Assets != null;
+
+        internal DisplayLod ActiveDisplay { get; private set; } = DisplayLod.Hidden;
+
+        internal DisplayLod DesiredDisplay { get; private set; } = DisplayLod.Hidden;
+
+        internal PuppetStage Stage
+        {
+            get
+            {
+                if (_activeModel != null && ActiveDisplay is DisplayLod.Lod0 or DisplayLod.Lod1 or DisplayLod.Lod2) return PuppetStage.Model;
+                if (_pendingModel != null) return PuppetStage.Building;
+                if (_hologram != null) return PuppetStage.Placeholder;
+                return PuppetStage.Waiting;
+            }
+        }
+
+        internal int VisiblePassengers => _passengers.VisibleCount;
 
         /// <summary>Primeira seção, ou null depois do <see cref="Dispose"/> ou da troca de cena.</summary>
         internal Transform? Root => _sections.Count > 0 && _sections[0] != null && !_sections[0].WasCollected ? _sections[0].transform : null;
@@ -76,25 +97,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             return Color.HSVToRGB(hue, 0.6f, 1f);
         }
 
-        internal void Update(long nowMs, float timeSeconds, float deltaSeconds, bool animate, bool holdPlaceholder)
+        internal void UpdatePose(long nowMs, float timeSeconds)
         {
             InterpolatedState? state = _player.Motion.Sample(nowMs);
             if (state == null) return;
+            _lastState = state;
             if (_firstSeen < 0f)
             {
                 _firstSeen = timeSeconds;
                 foreach (GameObject section in _sections) section.SetActive(true);
             }
-            Pose(state);
-            Advance(timeSeconds, holdPlaceholder);
-            _hologram?.Update(HologramProgress(), _visual.State == VisualState.Failed, animate, timeSeconds, deltaSeconds);
-            if (_hologram is { Gone: true }) _hologram = null;
-            if (Stage == PuppetStage.Model) ApplyLights(state.Lights);
-            if (!_collidersOn && timeSeconds >= _nextClearCheck) TryEnableColliders(timeSeconds);
-        }
-
-        void Pose(InterpolatedState state)
-        {
             for (int s = 0; s < _sections.Count && s < state.Sections.Count; s++)
             {
                 SectionPose pose = state.Sections[s];
@@ -105,69 +117,138 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (camera != null) DistanceToCamera = Vector3.Distance(camera.transform.position, _sections[0].transform.position);
         }
 
-        void Advance(float timeSeconds, bool holdPlaceholder)
+        internal void ApplyLod(LodDecision decision, float timeSeconds, float deltaSeconds, bool animate, bool holdPlaceholder)
         {
-            if (Stage == PuppetStage.Waiting && (_visual.State != VisualState.Ready || holdPlaceholder) && timeSeconds - _firstSeen >= PlaceholderDelaySeconds)
-                ShowPlaceholder();
-            if (Stage == PuppetStage.Waiting && _visual.State == VisualState.Ready && !holdPlaceholder) StartModel();
-            if (Stage == PuppetStage.Placeholder)
+            if (_lastState == null) return;
+            DesiredDisplay = decision.DesiredDisplay;
+            DisplayLod target = holdPlaceholder ? DisplayLod.Placeholder : decision.EffectiveDisplay;
+
+            if (target == DisplayLod.Hidden)
             {
-                if (_visual.Bounds != null && !_hologramHasRealBounds)
-                {
-                    _hologramHasRealBounds = true;
-                    _hologram!.Rebuild(Transforms(), _visual.Bounds);
-                    SizeColliders(_visual.Bounds);
-                }
-                if (_visual.State == VisualState.Ready && !holdPlaceholder) StartModel();
+                CancelPending();
+                _activeModel?.SetVisible(false);
+                _hologram?.Destroy();
+                _hologram = null;
+                ActiveDisplay = DisplayLod.Hidden;
             }
+            else if (target == DisplayLod.Placeholder)
+            {
+                CancelPending();
+                _activeModel?.SetVisible(false);
+                EnsurePlaceholder(timeSeconds);
+                if (_hologram != null) ActiveDisplay = DisplayLod.Placeholder;
+            }
+            else
+            {
+                int lod = (int)target;
+                if (_activeModel != null && _activeModel.Lod == lod)
+                {
+                    CancelPending();
+                    _activeModel.SetVisible(true);
+                    ActiveDisplay = target;
+                }
+                else
+                {
+                    if (_activeModel == null) EnsurePlaceholder(timeSeconds);
+                    if (_pendingModel == null || _pendingModel.Lod != lod) StartModel(lod);
+                }
+            }
+
+            IReadOnlyList<SectionBox>? bounds = BestBounds();
+            if (_hologram != null && bounds != null && !_hologramHasRealBounds)
+            {
+                _hologramHasRealBounds = true;
+                _hologram.Rebuild(Transforms(), bounds);
+                SizeColliders(bounds);
+            }
+            _hologram?.Update(HologramProgress(), Visual.State == VisualState.Failed, animate, timeSeconds, deltaSeconds);
+            if (_hologram is { Gone: true }) _hologram = null;
+
+            if (_activeModel != null && _activeModel.Visible) _activeModel.ApplyLights(_lastState.Lights);
+            _passengers.Update(_lastState.Passengers, ActiveDisplay == DisplayLod.Lod0, Transforms(), bounds);
+            if (!_collidersOn && timeSeconds >= _nextClearCheck) TryEnableColliders(timeSeconds);
         }
 
-        float? HologramProgress() => _visual.State switch
+        IReadOnlyList<SectionBox>? BestBounds() => _entries[2].Bounds ?? _entries[1].Bounds ?? _entries[0].Bounds;
+
+        float? HologramProgress() => Visual.State switch
         {
-            VisualState.Fetching => _visual.Progress,
+            VisualState.Fetching => Visual.Progress,
             VisualState.Building or VisualState.Ready => 1f,
             VisualState.Failed or VisualState.Unavailable => 1f,
             _ => null,
         };
 
-        void ShowPlaceholder()
+        void EnsurePlaceholder(float timeSeconds)
         {
-            Stage = PuppetStage.Placeholder;
-            IReadOnlyList<SectionBox> boxes = _visual.Bounds ?? new[] { PuppetBounds.Default };
-            _hologramHasRealBounds = _visual.Bounds != null;
+            if (_hologram != null || timeSeconds - _firstSeen < PlaceholderDelaySeconds) return;
+            IReadOnlyList<SectionBox>? bounds = BestBounds();
+            IReadOnlyList<SectionBox> boxes = bounds ?? new[] { PuppetBounds.Default };
+            _hologramHasRealBounds = bounds != null;
             _hologram = new Hologram(_color, Transforms(), boxes);
             SizeColliders(boxes);
         }
 
         List<Transform> Transforms() => _sections.ConvertAll(s => s.transform);
 
-        void StartModel()
+        void StartModel(int lod)
         {
-            Stage = PuppetStage.Building;
-            if (_colliders.Count == 0 || !_hologramHasRealBounds) SizeColliders(_visual.Bounds!);
-            PuppetAssets assets = _visual.Assets!;
+            CancelPending();
+            VisualEntry entry = _entries[lod];
+            if (entry.Assets == null) return;
+            IReadOnlyList<SectionBox>? bounds = entry.Bounds ?? BestBounds();
+            if (bounds != null && (_colliders.Count == 0 || !_hologramHasRealBounds)) SizeColliders(bounds);
+
+            var slot = new ModelSlot(entry, _sections);
+            _pendingModel = slot;
+            PuppetAssets assets = entry.Assets;
             IReadOnlyList<VisualPart> parts = assets.Package.Parts;
             int next = 0;
-            _modelJob = () =>
+            slot.Job = () =>
             {
-                if (Lost)
+                if (Lost || slot.Disposed)
                 {
-                    _modelJob = null;
+                    slot.Job = null;
                     return false;
                 }
-                for (int end = Math.Min(parts.Count, next + PartsPerStep); next < end; next++) AddPart(assets, parts[next]);
+                for (int end = Math.Min(parts.Count, next + PartsPerStep); next < end; next++) AddPart(slot, assets, parts[next]);
                 if (next < parts.Count) return true;
-                Reveal();
+                CompletePending(slot);
                 return false;
             };
-            _work.Add(_modelJob);
+            _work.Add(slot.Job);
         }
 
-        void AddPart(PuppetAssets assets, VisualPart part)
+        void CompletePending(ModelSlot slot)
         {
-            if (part.Section >= _sections.Count) return;
+            slot.Job = null;
+            if (_pendingModel != slot)
+            {
+                slot.Dispose(_work);
+                return;
+            }
+            _pendingModel = null;
+            ModelSlot? previous = _activeModel;
+            _activeModel = slot;
+            slot.SetVisible(true);
+            if (_lastState != null) slot.ApplyLights(_lastState.Lights);
+            ActiveDisplay = (DisplayLod)slot.Lod;
+            previous?.Dispose(_work);
+            _hologram?.FadeOut(Time.unscaledTime);
+        }
+
+        void CancelPending()
+        {
+            if (_pendingModel == null) return;
+            _pendingModel.Dispose(_work);
+            _pendingModel = null;
+        }
+
+        void AddPart(ModelSlot slot, PuppetAssets assets, VisualPart part)
+        {
+            if (part.Section >= slot.Containers.Count) return;
             var go = new GameObject(part.Name);
-            go.transform.SetParent(_sections[part.Section].transform, false);
+            go.transform.SetParent(slot.Containers[part.Section].transform, false);
             if (!ApplyMatrix(go.transform, part.Matrix))
             {
                 UnityEngine.Object.Destroy(go);
@@ -178,15 +259,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             var materials = new Material[part.Materials.Length];
             for (int i = 0; i < materials.Length; i++) materials[i] = assets.Materials[part.Materials[i]];
             renderer.sharedMaterials = materials;
-            renderer.enabled = false;
-            _modelRenderers.Add(renderer);
             if (part.Light == null) return;
             LightFlags flag = ClassicBusLights.FlagOf(part.Light);
             if (flag == LightFlags.None) return;
             for (int i = 0; i < part.Materials.Length; i++)
             {
                 Texture2D? lit = assets.LitTexture(part.Materials[i]);
-                if (lit != null) _lights.Add((renderer, i, flag, lit));
+                if (lit != null) slot.Lights.Add((renderer, i, flag, lit));
             }
         }
 
@@ -209,32 +288,6 @@ namespace PBSLoaderCommonMultiplayer.Client
             t.localRotation = Quaternion.LookRotation(forward, up);
             t.localScale = new Vector3(sx, sy, sz);
             return true;
-        }
-
-        void Reveal()
-        {
-            _modelJob = null;
-            Stage = PuppetStage.Model;
-            foreach (Renderer renderer in _modelRenderers)
-                if (renderer != null && !renderer.WasCollected) renderer.enabled = true;
-            _hologram?.FadeOut(Time.unscaledTime);
-        }
-
-        void ApplyLights(LightFlags lights)
-        {
-            if (_lightsApplied && lights == _appliedLights) return;
-            foreach ((Renderer renderer, int slot, LightFlags flag, Texture2D lit) in _lights)
-            {
-                if (renderer == null || renderer.WasCollected) continue;
-                bool on = (lights & flag) != 0;
-                bool was = _lightsApplied && (_appliedLights & flag) != 0;
-                if (on == was) continue;
-                var block = new MaterialPropertyBlock();
-                if (on) block.SetTexture("_MainTex", lit);
-                renderer.SetPropertyBlock(block, slot);
-            }
-            _appliedLights = lights;
-            _lightsApplied = true;
         }
 
         void SizeColliders(IReadOnlyList<SectionBox> boxes)
@@ -263,6 +316,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_colliders.Count == 0) return;
             foreach (BoxCollider collider in _colliders)
             {
+                if (collider == null || collider.WasCollected) return;
                 Transform t = collider.transform;
                 Vector3 half = Vector3.Scale(collider.size, t.lossyScale) * 0.5f;
                 foreach (Collider other in Physics.OverlapBox(t.TransformPoint(collider.center), half, t.rotation))
@@ -277,16 +331,83 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         public void Dispose()
         {
-            if (_modelJob != null) _work.Remove(_modelJob);
-            _modelJob = null;
+            CancelPending();
+            _activeModel?.Dispose(_work);
+            _activeModel = null;
+            _passengers.Dispose();
             _hologram?.Destroy();
             _hologram = null;
             foreach (GameObject section in _sections)
                 if (section != null && !section.WasCollected) UnityEngine.Object.Destroy(section);
             _sections.Clear();
             _colliders.Clear();
-            _lights.Clear();
-            _modelRenderers.Clear();
+            ActiveDisplay = DisplayLod.Hidden;
+        }
+
+        /// <summary>Peças de um único nível (LOD0, LOD1 ou LOD2) agrupadas sob um container por seção, para trocar e destruir sem travar.</summary>
+        sealed class ModelSlot
+        {
+            readonly VisualEntry _entry;
+            LightFlags _appliedLights;
+            bool _lightsApplied;
+
+            internal ModelSlot(VisualEntry entry, IReadOnlyList<GameObject> sections)
+            {
+                _entry = entry;
+                _entry.ActiveUsers++;
+                for (int s = 0; s < sections.Count; s++)
+                {
+                    var container = new GameObject($"LOD{entry.Lod}_{s}");
+                    container.SetActive(false);
+                    container.transform.SetParent(sections[s].transform, false);
+                    Containers.Add(container);
+                }
+            }
+
+            internal int Lod => _entry.Lod;
+            internal bool Visible { get; private set; }
+            internal bool Disposed { get; private set; }
+            internal Func<bool>? Job { get; set; }
+            internal List<GameObject> Containers { get; } = new();
+            internal List<(Renderer Renderer, int Slot, LightFlags Flag, Texture2D Lit)> Lights { get; } = new();
+
+            internal void SetVisible(bool visible)
+            {
+                if (Visible == visible) return;
+                Visible = visible;
+                foreach (GameObject container in Containers)
+                    if (container != null && !container.WasCollected) container.SetActive(visible);
+            }
+
+            internal void ApplyLights(LightFlags lights)
+            {
+                if (_lightsApplied && lights == _appliedLights) return;
+                foreach ((Renderer renderer, int slot, LightFlags flag, Texture2D lit) in Lights)
+                {
+                    if (renderer == null || renderer.WasCollected) continue;
+                    bool on = (lights & flag) != 0;
+                    bool was = _lightsApplied && (_appliedLights & flag) != 0;
+                    if (on == was) continue;
+                    var block = new MaterialPropertyBlock();
+                    if (on) block.SetTexture("_MainTex", lit);
+                    renderer.SetPropertyBlock(block, slot);
+                }
+                _appliedLights = lights;
+                _lightsApplied = true;
+            }
+
+            internal void Dispose(FrameBudgetQueue work)
+            {
+                if (Disposed) return;
+                Disposed = true;
+                if (Job != null) work.Remove(Job);
+                Job = null;
+                foreach (GameObject container in Containers)
+                    if (container != null && !container.WasCollected) UnityEngine.Object.Destroy(container);
+                Containers.Clear();
+                Lights.Clear();
+                _entry.ActiveUsers = Math.Max(0, _entry.ActiveUsers - 1);
+            }
         }
     }
 }

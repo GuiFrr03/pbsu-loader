@@ -58,7 +58,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         static string Status(RemotePuppet? puppet)
         {
             if (puppet == null) return "aguardando";
-            if (puppet.Stage == PuppetStage.Model) return "visível";
+            if (puppet.ActiveDisplay == Protocol.Visual.DisplayLod.Lod0) return "visível (LOD0)";
+            if (puppet.ActiveDisplay == Protocol.Visual.DisplayLod.Lod1) return "visível (LOD1)";
+            if (puppet.ActiveDisplay == Protocol.Visual.DisplayLod.Lod2) return "visível (LOD2)";
+            if (puppet.DesiredDisplay == Protocol.Visual.DisplayLod.Hidden && puppet.DistanceToCamera != null) return "fora de alcance";
             return puppet.Visual.State switch
             {
                 VisualState.Fetching when puppet.Visual.Progress is float done => $"baixando {done * 100:0}%",

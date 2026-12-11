@@ -14,7 +14,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class GhostClient : IDisposable
     {
         internal const string PlayerName = "fantasma";
-        internal const float OffsetMetres = 15f;
+        internal const float DefaultOffsetMetres = 15f;
 
         readonly ServerConnection _connection;
         SnapshotPacer? _pacer;
@@ -23,6 +23,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             _connection = new ServerConnection(server, new JoinHandshake(PlayerName, catalogSha256, null, vehicle, nowMs));
 
         internal RemoteRoster Roster { get; } = new();
+
+        internal float OffsetMetres { get; set; } = DefaultOffsetMetres;
+
+        internal byte Passengers { get; set; }
 
         internal bool Joined => _pacer != null && !_connection.Lost;
 
@@ -36,7 +40,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             if (!Joined || mirror == null || !_pacer!.IsDue(nowMs)) return;
             var offset = new System.Numerics.Vector3(OffsetMetres, 0, 0);
-            LocalVehicleState shifted = mirror with { Sections = mirror.Sections.Select(p => p with { Position = p.Position + offset }).ToArray() };
+            LocalVehicleState shifted = mirror with
+            {
+                Sections = mirror.Sections.Select(p => p with { Position = p.Position + offset }).ToArray(),
+                Passengers = Passengers,
+            };
             _connection.Send(_pacer.Build(shifted, nowMs).Encode(), reliable: false);
         }
 

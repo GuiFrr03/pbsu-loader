@@ -5,6 +5,7 @@ using MelonLoader;
 using MelonLoader.Utils;
 using PBSLoaderCommonInterface;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using PBSLoaderCommonUtils.Partida;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -13,6 +14,8 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         ContentSession? _session;
         readonly MelonPreferences_Entry<bool> _animateLoading;
+        readonly MelonPreferences_Entry<int> _cacheQuotaMb;
+        readonly MelonPreferences_Entry<int> _maxLod0;
 
         internal MultiplayerFlow()
         {
@@ -23,6 +26,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             MelonPreferences_Category preferences = MelonPreferences.CreateCategory(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer");
             _animateLoading = preferences.CreateEntry("AnimarCarregamento", true, "Animar o carregamento dos ônibus",
                 "O anel do contorno sobe e desce enquanto o ônibus de outro jogador carrega. Desligado, ele fica parado.");
+            _cacheQuotaMb = preferences.CreateEntry("CacheVisualMB", 5120, "Cota do cache visual (MB)",
+                "Espaço máximo em disco para os pacotes de visualização dos ônibus remotos (padrão 5120 MB = 5 GB).");
+            _maxLod0 = preferences.CreateEntry("MaximoLod0", 6, "Máximo de ônibus em detalhe total (LOD0)",
+                "Quantos ônibus próximos sobem para o modelo completo ao mesmo tempo (padrão 6).");
             Players = new PlayersPanel(() => Join.Game, _animateLoading);
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
         }
@@ -46,7 +53,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             Servers.Tick();
             Join.Tick();
-            if (Join.Game != null) Join.Game.Puppets.Animate = _animateLoading.Value;
+            if (Join.Game == null) return;
+            PuppetDirector puppets = Join.Game.Puppets;
+            puppets.Animate = _animateLoading.Value;
+            puppets.CacheQuotaBytes = (long)Math.Clamp(_cacheQuotaMb.Value, 256, 65536) << 20;
+            int maxLod0 = Math.Clamp(_maxLod0.Value, 0, 32);
+            if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };
         }
 
         string? EnterLine(ContentRow vehicle)

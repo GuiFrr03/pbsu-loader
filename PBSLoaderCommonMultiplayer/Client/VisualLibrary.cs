@@ -9,28 +9,32 @@ using PBSLoaderCommonMultiplayer.Protocol.Visual;
 
 namespace PBSLoaderCommonMultiplayer.Client
 {
-    internal enum VisualState { Queued, Fetching, Building, Ready, Unavailable, Failed }
+    internal enum VisualState { Idle, Queued, Fetching, Building, Ready, Unavailable, Failed }
 
-    /// <summary>O LOD2 de um ônibus do catálogo, compartilhado por todos os jogadores que estão com ele.</summary>
+    /// <summary>Um nível (LOD0, LOD1 ou LOD2) de um ônibus do catálogo, compartilhado por todos os jogadores com ele.</summary>
     internal sealed class VisualEntry
     {
-        internal VisualEntry(string key, CatalogItem? level)
+        internal VisualEntry(string key, int lod, CatalogItem? level)
         {
             Key = key;
+            Lod = lod;
             Level = level;
-            State = level == null ? VisualState.Unavailable : VisualState.Queued;
+            State = level == null ? VisualState.Unavailable : VisualState.Idle;
         }
 
         internal string Key { get; }
+        internal int Lod { get; }
         internal CatalogItem? Level { get; }
         internal VisualState State { get; set; }
         internal int Attempts { get; set; }
         internal long NextAttemptMs { get; set; }
+        internal long LastWantedMs { get; set; }
+        internal int ActiveUsers { get; set; }
         internal long Done;
         internal long Total = -1;
         internal IReadOnlyList<SectionBox>? Bounds { get; set; }
         internal PuppetAssets? Assets { get; set; }
-        internal Task<LoadedVisualPackage>? Fetch { get; set; }
+        internal Task<(LoadedVisualPackage Loaded, IReadOnlyList<SectionBox> Bounds)>? Fetch { get; set; }
 
         /// <summary>De 0 a 1 enquanto baixa, ou null antes de saber quanto falta.</summary>
         internal float? Progress
@@ -45,40 +49,53 @@ namespace PBSLoaderCommonMultiplayer.Client
     }
 
     /// <summary>
-    /// Pacotes de visualização da partida, um por LOD2 do catálogo. Download e leitura rodam numa thread de trabalho; a
-    /// montagem no Unity entra na fila de quadros. O que foi montado fica até o fim da partida: o catálogo é finito e o
-    /// mesmo ônibus volta quando um jogador sai e entra.
+    /// Pacotes de visualização da partida por nível de detalhe (LOD2, LOD1 e LOD0). Download e leitura rodam numa thread de
+    /// trabalho; a montagem no Unity entra na fila de quadros. O cache em disco respeita a cota LRU, e pacotes LOD0/LOD1 sem
+    /// uso são descarregados da memória após o tempo de folga para manter a RAM estável ao aproximar e afastar.
     /// </summary>
     internal sealed class VisualLibrary : IDisposable
     {
         const int MaxParallelFetches = 2;
         const int MaxAttempts = 3;
         const long RetryDelayMs = 30_000;
-        const int Lod = 2;
+        const long IdleUnloadMs = 30_000;
 
         readonly ContentSession _content;
         readonly string _cacheRoot;
         readonly FrameBudgetQueue _work;
+        readonly VisualCache _cache;
         readonly CancellationTokenSource _closed = new();
         readonly Dictionary<string, VisualEntry> _entries = new(StringComparer.Ordinal);
+        Task? _trimTask;
+        bool _trimPending;
 
         internal VisualLibrary(ContentSession content, string cacheRoot, FrameBudgetQueue work)
         {
             _content = content;
             _cacheRoot = cacheRoot;
             _work = work;
+            _cache = new VisualCache(cacheRoot);
         }
+
+        internal long QuotaBytes { get; set; } = VisualCache.DefaultQuotaBytes;
 
         internal IReadOnlyCollection<VisualEntry> Entries => _entries.Values;
 
-        /// <summary>O pacote do veículo do catálogo; sem LOD2 no catálogo, uma entrada que fica <see cref="VisualState.Unavailable"/>.</summary>
-        internal VisualEntry For(string vehicleId)
+        /// <summary>Entrada para o nível <paramref name="lod"/> (0, 1 ou 2) do veículo; não inicia o download até <see cref="Request"/>.</summary>
+        internal VisualEntry For(string vehicleId, int lod)
         {
             CatalogVehicle? vehicle = _content.Catalog?.Vehicles.FirstOrDefault(v => v.Id == vehicleId);
-            CatalogItem? level = vehicle?.Visual is { Count: > Lod } levels ? levels[Lod] : null;
-            string key = level?.ManifestSha256 ?? "sem-visual:" + vehicleId;
-            if (!_entries.TryGetValue(key, out VisualEntry? entry)) _entries[key] = entry = new VisualEntry(key, level);
+            CatalogItem? level = vehicle?.Visual is { Count: > 0 } levels && lod >= 0 && lod < levels.Count ? levels[lod] : null;
+            string key = level != null ? $"{lod}:{level.ManifestSha256}" : $"sem-visual:{lod}:{vehicleId}";
+            if (!_entries.TryGetValue(key, out VisualEntry? entry)) _entries[key] = entry = new VisualEntry(key, lod, level);
             return entry;
+        }
+
+        /// <summary>Marca que um fantoche precisa deste nível (para exibir ou pré-buscar) e coloca na fila se ainda estiver ocioso.</summary>
+        internal void Request(VisualEntry entry, long nowMs)
+        {
+            entry.LastWantedMs = nowMs;
+            if (entry.State == VisualState.Idle) entry.State = VisualState.Queued;
         }
 
         internal void Tick(long nowMs)
@@ -87,19 +104,30 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 if (entry.State == VisualState.Fetching && entry.Fetch is { IsCompleted: true }) Finish(entry, nowMs);
             }
+            UnloadIdle(nowMs);
+
             int running = _entries.Values.Count(e => e.State == VisualState.Fetching);
-            foreach (VisualEntry entry in _entries.Values)
+            if (running < MaxParallelFetches)
             {
-                if (running >= MaxParallelFetches) break;
-                if (entry.State != VisualState.Queued || nowMs < entry.NextAttemptMs) continue;
-                Start(entry);
-                running++;
+                // Prioriza LOD2 -> LOD1 -> LOD0 para o ônibus aparecer rápido antes de baixar os níveis pesados.
+                foreach (VisualEntry entry in _entries.Values
+                    .Where(e => e.State == VisualState.Queued && nowMs >= e.NextAttemptMs)
+                    .OrderByDescending(e => e.Lod))
+                {
+                    if (running >= MaxParallelFetches) break;
+                    Start(entry);
+                    running++;
+                }
             }
+
+            if (_trimPending && (_trimTask == null || _trimTask.IsCompleted)) StartTrim();
         }
 
         void Start(VisualEntry entry)
         {
             CatalogItem level = entry.Level!;
+            int lod = entry.Lod;
+            long maxBytes = VisualDownload.MaxBytesForLod(lod);
             entry.State = VisualState.Fetching;
             entry.Attempts++;
             Interlocked.Exchange(ref entry.Done, 0);
@@ -110,28 +138,37 @@ namespace PBSLoaderCommonMultiplayer.Client
             var progress = new ContentSession.Progress(bytes => Interlocked.Add(ref entry.Done, bytes));
             entry.Fetch = Task.Run(async () =>
             {
-                await VisualDownload.EnsureAsync(client, level, _cacheRoot, origin, VisualDownload.MaxLod2Bytes,
+                await VisualDownload.EnsureAsync(client, level, _cacheRoot, origin, maxBytes,
                     total => Interlocked.Exchange(ref entry.Total, total), progress, token).ConfigureAwait(false);
-                return VisualPackageReader.Read(_cacheRoot, level.ManifestSha256, Lod, VisualDownload.MaxLod2Bytes);
+                LoadedVisualPackage loaded = VisualPackageReader.Read(_cacheRoot, level.ManifestSha256, lod, maxBytes);
+                IReadOnlyList<SectionBox> bounds = PuppetBounds.OfSections(loaded);
+                _cache.Touch(level.ManifestSha256);
+                return (loaded, bounds);
             }, token);
         }
 
         void Finish(VisualEntry entry, long nowMs)
         {
-            Task<LoadedVisualPackage> fetch = entry.Fetch!;
+            Task<(LoadedVisualPackage Loaded, IReadOnlyList<SectionBox> Bounds)> fetch = entry.Fetch!;
             entry.Fetch = null;
             if (fetch.Status == TaskStatus.RanToCompletion)
             {
-                LoadedVisualPackage loaded = fetch.Result;
-                entry.Bounds = PuppetBounds.OfSections(loaded);
+                entry.Attempts = 0;
+                _trimPending = true;
+                (LoadedVisualPackage loaded, IReadOnlyList<SectionBox> bounds) = fetch.Result;
+                entry.Bounds = bounds;
                 entry.State = VisualState.Building;
                 var assets = new PuppetAssets(loaded);
                 entry.Assets = assets;
                 _work.Add(assets.BuildStep(() =>
                 {
                     entry.State = VisualState.Ready;
-                    MelonLogger.Msg($"[Multiplayer] LOD2 {Short(entry)} pronto: {loaded.Package.Parts.Count} peças, {loaded.Bytes / 1024} KB");
-                }, () => entry.State = VisualState.Failed));
+                    MelonLogger.Msg($"[Multiplayer] LOD{entry.Lod} {Short(entry)} pronto: {loaded.Package.Parts.Count} peças, {loaded.Bytes / 1024} KB");
+                }, () =>
+                {
+                    entry.Assets = null;
+                    entry.State = VisualState.Failed;
+                }));
                 return;
             }
             Exception? error = fetch.Exception?.GetBaseException();
@@ -139,15 +176,57 @@ namespace PBSLoaderCommonMultiplayer.Client
             bool retry = entry.Attempts < MaxAttempts && error is not ContentRejectedException;
             entry.State = retry ? VisualState.Queued : VisualState.Failed;
             entry.NextAttemptMs = nowMs + RetryDelayMs;
-            MelonLogger.Warning($"[Multiplayer] LOD2 {Short(entry)}: {error?.GetType().Name}: {error?.Message}{(retry ? "; nova tentativa em 30 s" : "")}");
+            MelonLogger.Warning($"[Multiplayer] LOD{entry.Lod} {Short(entry)}: {error?.GetType().Name}: {error?.Message}{(retry ? "; nova tentativa em 30 s" : "")}");
         }
 
-        static string Short(VisualEntry entry) => entry.Key.Length > 12 ? entry.Key.Substring(0, 12) : entry.Key;
+        void UnloadIdle(long nowMs)
+        {
+            foreach (VisualEntry entry in _entries.Values)
+            {
+                if (entry.Lod >= 2 || entry.State != VisualState.Ready || entry.ActiveUsers > 0) continue;
+                if (nowMs - entry.LastWantedMs < IdleUnloadMs) continue;
+                entry.Assets?.Destroy();
+                entry.Assets = null;
+                entry.State = VisualState.Idle;
+                MelonLogger.Msg($"[Multiplayer] LOD{entry.Lod} {Short(entry)} descarregado da memória (sem uso)");
+            }
+        }
+
+        void StartTrim()
+        {
+            _trimPending = false;
+            long quota = QuotaBytes;
+            string[] pinned = _entries.Values
+                .Where(e => e.Level != null && e.State is VisualState.Queued or VisualState.Fetching or VisualState.Building or VisualState.Ready)
+                .Select(e => e.Level!.ManifestSha256)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            _trimTask = Task.Run(() =>
+            {
+                try
+                {
+                    CacheTrimReport report = _cache.EnforceQuota(quota, pinned);
+                    if (report.EvictedCount > 0)
+                        MelonLogger.Msg($"[Multiplayer] cache visual: removidos {report.EvictedCount} pacote(s) ({report.FreedBytes / (1024 * 1024)} MB livres)");
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    MelonLogger.Warning($"[Multiplayer] limpeza do cache visual: {e.GetType().Name}: {e.Message}");
+                }
+            });
+        }
+
+        static string Short(VisualEntry entry) => entry.Level is { } level && level.ManifestSha256.Length > 12
+            ? level.ManifestSha256.Substring(0, 12) : entry.Key;
 
         public void Dispose()
         {
             _closed.Cancel();
-            foreach (VisualEntry entry in _entries.Values) entry.Assets?.Destroy();
+            foreach (VisualEntry entry in _entries.Values)
+            {
+                entry.Assets?.Destroy();
+                entry.Assets = null;
+            }
             _entries.Clear();
         }
     }

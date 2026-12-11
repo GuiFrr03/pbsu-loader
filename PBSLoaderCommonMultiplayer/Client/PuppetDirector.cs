@@ -10,8 +10,9 @@ using UnityEngine;
 namespace PBSLoaderCommonMultiplayer.Client
 {
     /// <summary>
-    /// Um fantoche por jogador do <see cref="RemoteRoster"/>, criados na cena do mapa. Toda criação de objeto do Unity passa
-    /// pela mesma fila, com <see cref="BudgetMs"/> por quadro.
+    /// Um fantoche por jogador do <see cref="RemoteRoster"/>, criados na cena do mapa. A cada quadro aplica a
+    /// <see cref="LodPolicy"/> (exibição com histerese, pré-busca por distância e teto de LOD0), e toda criação de objeto do
+    /// Unity passa pela mesma fila com <see cref="BudgetMs"/> por quadro.
     /// </summary>
     internal sealed class PuppetDirector : IDisposable
     {
@@ -22,7 +23,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly VisualLibrary _library;
         readonly FrameBudgetQueue _work;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
+        readonly List<RemotePuppet> _ordered = new();
+        readonly List<LodPlayerInput> _inputs = new();
         readonly Stopwatch _frame = new();
+        bool _skippedWork;
 
         internal PuppetDirector(RemoteRoster roster, MapAnchor anchor, ContentSession content)
         {
@@ -37,6 +41,14 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal IReadOnlyCollection<RemotePuppet> Puppets => _puppets.Values;
 
+        internal LodSettings LodSettings { get; set; } = LodSettings.Default;
+
+        internal long CacheQuotaBytes
+        {
+            get => _library.QuotaBytes;
+            set => _library.QuotaBytes = value;
+        }
+
         /// <summary>Só o autoteste: segura o holograma na tela mesmo com o pacote pronto.</summary>
         internal bool HoldPlaceholders { get; set; }
 
@@ -46,6 +58,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Maior tempo gasto pelo multiplayer num quadro com fantoches, em ms.</summary>
         internal double WorstFrameMs { get; private set; }
 
+        internal string WorstFrameDetail { get; private set; } = "";
+
         internal double WorstQueueRunMs => _work.WorstRunMs;
 
         internal bool TryGet(ushort id, out RemotePuppet puppet) => _puppets.TryGetValue(id, out puppet!);
@@ -54,14 +68,55 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             _frame.Restart();
             _library.Tick(nowMs);
+            double tLib = _frame.Elapsed.TotalMilliseconds;
+            double tApply = tLib;
             if (Sdk.Fase == Fase.Dirigindo && _anchor.SceneName.Length > 0)
             {
                 foreach (RemotePlayer player in _roster.Players) Ensure(player);
                 float time = Time.unscaledTime, delta = Time.unscaledDeltaTime;
-                foreach (RemotePuppet puppet in _puppets.Values) puppet.Update(nowMs, time, delta, Animate, HoldPlaceholders);
+                _ordered.Clear();
+                _inputs.Clear();
+                foreach (RemotePuppet puppet in _puppets.Values)
+                {
+                    puppet.UpdatePose(nowMs, time);
+                    _ordered.Add(puppet);
+                    _inputs.Add(new LodPlayerInput(
+                        puppet.Player.Id,
+                        puppet.DistanceToCamera,
+                        puppet.ActiveDisplay,
+                        puppet.HasReady(0),
+                        puppet.HasReady(1),
+                        puppet.HasReady(2)));
+                }
+                IReadOnlyList<LodDecision> decisions = LodPolicy.Evaluate(_inputs, LodSettings);
+                for (int i = 0; i < decisions.Count; i++)
+                {
+                    RemotePuppet puppet = _ordered[i];
+                    LodDecision decision = decisions[i];
+                    for (int lod = 0; lod <= 2; lod++)
+                    {
+                        if (decision.WantsLod(lod)) _library.Request(puppet.Entry(lod), nowMs);
+                    }
+                    puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders);
+                }
+                tApply = _frame.Elapsed.TotalMilliseconds;
             }
-            _work.Run(BudgetMs);
-            if (_puppets.Count > 0) WorstFrameMs = Math.Max(WorstFrameMs, _frame.Elapsed.TotalMilliseconds);
+            double remaining = BudgetMs - _frame.Elapsed.TotalMilliseconds;
+            if (remaining > 0 || _skippedWork)
+            {
+                _skippedWork = false;
+                _work.Run(Math.Max(0, remaining));
+            }
+            else if (_work.Count > 0)
+            {
+                _skippedWork = true;
+            }
+            double total = _frame.Elapsed.TotalMilliseconds;
+            if (_puppets.Count > 0 && total > WorstFrameMs)
+            {
+                WorstFrameMs = total;
+                WorstFrameDetail = $"lib={tLib:0.0} apply={tApply - tLib:0.0} fila={total - tApply:0.0}";
+            }
         }
 
         void Ensure(RemotePlayer player)
@@ -71,7 +126,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (!puppet.Lost) return;
                 puppet.Dispose();
             }
-            _puppets[player.Id] = new RemotePuppet(player, _library.For(player.Vehicle.VehicleId), _anchor, _work);
+            string vehicleId = player.Vehicle.VehicleId;
+            VisualEntry[] entries = { _library.For(vehicleId, 0), _library.For(vehicleId, 1), _library.For(vehicleId, 2) };
+            _puppets[player.Id] = new RemotePuppet(player, entries, _anchor, _work);
         }
 
         void Remove(RemotePlayer player)

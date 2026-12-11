@@ -1,23 +1,25 @@
 using System.Linq;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace PBSLoaderCommonMultiplayer.Client
 {
     /// <summary>
-    /// Autoteste da sincronia (<c>--pbsloadercommonmultiplayer-teste-sincronia=host:porta</c>): faz a entrada do
-    /// <see cref="EntrySelfTest"/> e, com o ônibus na pista, põe um <see cref="GhostClient"/> no servidor. Confere o anúncio
-    /// das seções, os snapshots nos dois sentidos e a posição de mapa durante um deslocamento forçado da origem.
-    /// Grava <c>teste_sincronia.txt</c>.
+    /// Autoteste da sincronia e do LOD progressivo (<c>--pbsloadercommonmultiplayer-teste-sincronia=host:porta</c>): faz a
+    /// entrada do <see cref="EntrySelfTest"/>, põe um <see cref="GhostClient"/> no servidor, confere snapshots nos dois
+    /// sentidos, percorre holograma → LOD2 (250 m) → LOD1 (100 m) → LOD0 com passageiros (15 m) → oculto (460 m) → 15 m, e
+    /// testa um deslocamento forçado da origem flutuante. Grava <c>teste_sincronia.txt</c>.
     /// </summary>
     internal sealed class SyncSelfTest : EntrySelfTest
     {
         const float SameSpotMetres = 2f;
         const float StillMetresPerSecond = 0.5f;
         const double MaxFrameMs = 33;
-        const int MenuSubstep = 7;
+        const byte TestPassengers = 12;
+        const int MenuSubstep = 10;
         static readonly Vector3 ForcedShift = new(-300f, 0f, -300f);
 
         GhostClient? _ghost;
@@ -54,15 +56,32 @@ namespace PBSLoaderCommonMultiplayer.Client
                 case 2: WaitFor(() => BothSidesSeeEachOther() && HostIsStill(), 20, "snapshots circulam nos dois sentidos", CheckGhostPosition, "mp_sinc_fantasma"); break;
                 case 3:
                     Observe();
-                    WaitFor(() => GhostPuppet() is { Stage: PuppetStage.Placeholder } p && p.Visual.State != VisualState.Queued
-                        && p.Visual.State != VisualState.Fetching && StepSeconds > 2, 40, "holograma do fantasma na tela", ReleasePlaceholder, "mp_sinc_holograma");
+                    WaitFor(() => GhostPuppet() is { Stage: PuppetStage.Placeholder } p && p.Visual.State != VisualState.Idle
+                        && p.Visual.State != VisualState.Queued && p.Visual.State != VisualState.Fetching && StepSeconds > 2,
+                        40, "holograma do fantasma na tela", ReleaseToLod2, "mp_sinc_holograma");
                     break;
                 case 4:
                     Observe();
-                    WaitFor(() => ModelShownOrUnavailable() && StepSeconds > 1, 40, "fantasma montado a partir do LOD2", CheckModel, "mp_sinc_fantoche");
+                    WaitFor(() => GhostPuppet() is { DistanceToCamera: > 180f } && LodShownOrUnavailable(DisplayLod.Lod2) && StepSeconds > 1.5,
+                        45, "fantasma em LOD2 a 250 m", CheckLod2AndApproachLod1, "mp_sinc_lod2");
                     break;
-                case 5: ForceOriginShift(); break;
-                case 6: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
+                case 5:
+                    Observe();
+                    WaitFor(() => GhostPuppet() is { DistanceToCamera: > 55f and < 150f } && LodShownOrUnavailable(DisplayLod.Lod1) && StepSeconds > 1.5,
+                        60, "fantasma sobe para LOD1 a 100 m", CheckLod1AndApproachLod0, null);
+                    break;
+                case 6:
+                    Observe();
+                    WaitFor(() => GhostPuppet() is { DistanceToCamera: < 40f } && LodShownOrUnavailable(DisplayLod.Lod0) && StepSeconds > 1.5,
+                        90, "fantasma sobe para LOD0 a 15 m", CheckLod0AndMoveFar, "mp_sinc_fantoche");
+                    break;
+                case 7:
+                    WaitFor(() => GhostPuppet() is { ActiveDisplay: DisplayLod.Hidden } && StepSeconds > 1, 20, "fantasma oculto além de 440 m", ReturnNear, null);
+                    break;
+                case 8:
+                    WaitFor(() => GhostNearHost() && StepSeconds > 1, 20, "fantasma volta a 15 m antes do deslocamento", ForceOriginShift, null);
+                    break;
+                case 9: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
                 case MenuSubstep: WaitForMenu(); break;
             }
         }
@@ -81,7 +100,21 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         RemotePuppet? GhostPuppet() => GhostSeenHere() is { } ghost && Game!.Puppets.TryGet(ghost.Id, out RemotePuppet puppet) ? puppet : null;
 
-        bool ModelShownOrUnavailable() => GhostPuppet() is { } p && (p.Stage == PuppetStage.Model || p.Visual.State is VisualState.Unavailable or VisualState.Failed);
+        bool LodShownOrUnavailable(DisplayLod wanted)
+        {
+            if (GhostPuppet() is not { } p) return false;
+            if (p.ActiveDisplay == wanted) return true;
+            VisualState state = p.Entry((int)wanted).State;
+            return state is VisualState.Unavailable or VisualState.Failed;
+        }
+
+        bool GhostNearHost()
+        {
+            Transform? ghost = GhostPuppet()?.Root;
+            if (ghost == null) return false;
+            Vector3 apart = ghost.position - PBSLoaderCommonUtils.Veiculos.Veiculo.Raiz.position;
+            return (apart - new Vector3(GhostClient.DefaultOffsetMetres, 0, 0)).magnitude < SameSpotMetres;
+        }
 
         // A câmera do jogo pode estar na cabine: uma câmera por cima de todas, na diagonal de trás do fantasma, para a captura.
         void Observe()
@@ -101,23 +134,50 @@ namespace PBSLoaderCommonMultiplayer.Client
             _observer.transform.LookAt(focus);
         }
 
-        void ReleasePlaceholder()
+        void ReleaseToLod2()
         {
             RemotePuppet puppet = GhostPuppet()!;
             Note($"LOD2 do fantasma: {puppet.Visual.State}, caixas {string.Join(" | ", puppet.Visual.Bounds?.Select(b => $"{b.Min} a {b.Max}") ?? new[] { "padrão" })}");
+            _ghost!.OffsetMetres = 250f;
             Game!.Puppets.HoldPlaceholders = false;
             Next();
         }
 
-        void CheckModel()
+        void CheckLod2AndApproachLod1()
         {
             RemotePuppet puppet = GhostPuppet()!;
-            if (puppet.Visual.State != VisualState.Ready)
-                Note($"o servidor não tem LOD2 deste ônibus ({puppet.Visual.State}); o fantasma ficou no holograma");
-            else Check(puppet.Stage == PuppetStage.Model, "peças do fantasma visíveis");
+            Check(puppet.ActiveDisplay == DisplayLod.Lod2, $"fantasma exibido em LOD2 (atual: {puppet.ActiveDisplay})");
+            _ghost!.OffsetMetres = 100f;
+            Next();
+        }
+
+        void CheckLod1AndApproachLod0()
+        {
+            RemotePuppet puppet = GhostPuppet()!;
+            Check(puppet.ActiveDisplay == DisplayLod.Lod1, $"fantasma exibido em LOD1 (atual: {puppet.ActiveDisplay})");
+            _ghost!.OffsetMetres = GhostClient.DefaultOffsetMetres;
+            _ghost.Passengers = TestPassengers;
+            Next();
+        }
+
+        void CheckLod0AndMoveFar()
+        {
+            RemotePuppet puppet = GhostPuppet()!;
+            Check(puppet.ActiveDisplay == DisplayLod.Lod0, $"fantasma exibido em LOD0 (atual: {puppet.ActiveDisplay})");
+            Check(puppet.VisiblePassengers == TestPassengers, $"passageiros genéricos no LOD0 ({puppet.VisiblePassengers}/{TestPassengers})");
             double worst = Game!.Puppets.WorstFrameMs;
-            Check(worst < MaxFrameMs, $"pior quadro do multiplayer com fantoches: {worst:0.0} ms (fila: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
+            Check(worst < MaxFrameMs, $"pior quadro do multiplayer com troca de LOD: {worst:0.0} ms ({Game.Puppets.WorstFrameDetail}; fila máx: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
             DropObserver();
+            _ghost!.OffsetMetres = 460f;
+            Next();
+        }
+
+        void ReturnNear()
+        {
+            RemotePuppet puppet = GhostPuppet()!;
+            Check(puppet.ActiveDisplay == DisplayLod.Hidden && puppet.VisiblePassengers == 0,
+                $"fantasma oculto longe (nível {puppet.ActiveDisplay}, passageiros {puppet.VisiblePassengers})");
+            _ghost!.OffsetMetres = GhostClient.DefaultOffsetMetres;
             Next();
         }
 
@@ -145,8 +205,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             Note($"fantasma visto aqui: {ghost?.Sections[0].Position}; ônibus local: {host?.Sections[0].Position}; " +
                  $"recebidos pelo fantasma: {_ghost!.Roster.SnapshotsApplied}, descartes aqui: {string.Join(", ", Game.Roster.Drops.Select(d => d.Key + "=" + d.Value))}");
             float distance = ghost == null || host == null ? float.MaxValue
-                : System.Numerics.Vector3.Distance(ghost.Sections[0].Position, host.Sections[0].Position + new System.Numerics.Vector3(GhostClient.OffsetMetres, 0, 0));
-            Check(distance < SameSpotMetres, $"fantasma aparece a {GhostClient.OffsetMetres} m do ônibus em coordenadas de mapa (erro {distance:0.00} m)");
+                : System.Numerics.Vector3.Distance(ghost.Sections[0].Position, host.Sections[0].Position + new System.Numerics.Vector3(GhostClient.DefaultOffsetMetres, 0, 0));
+            Check(distance < SameSpotMetres, $"fantasma aparece a {GhostClient.DefaultOffsetMetres} m do ônibus em coordenadas de mapa (erro {distance:0.00} m)");
             Next();
         }
 
@@ -180,8 +240,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (ghost != null)
             {
                 Vector3 apart = ghost.position - PBSLoaderCommonUtils.Veiculos.Veiculo.Raiz.position;
-                float error = (apart - new Vector3(GhostClient.OffsetMetres, 0, 0)).magnitude;
-                Check(error < SameSpotMetres, $"fantoche continua a {GhostClient.OffsetMetres} m do ônibus no mundo depois do deslocamento (erro {error:0.00} m)");
+                float error = (apart - new Vector3(GhostClient.DefaultOffsetMetres, 0, 0)).magnitude;
+                Check(error < SameSpotMetres, $"fantoche continua a {GhostClient.DefaultOffsetMetres} m do ônibus no mundo depois do deslocamento (erro {error:0.00} m)");
             }
             _ghost?.Dispose();
             _ghost = null;
