@@ -1,0 +1,83 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
+
+namespace PBSLoaderCommonMultiplayer.Protocol.Content
+{
+    /// <summary>
+    /// Toda regra que separa um caminho vindo da rede de um caminho no disco. Nenhum caminho do manifesto chega ao
+    /// sistema de arquivos sem passar por aqui.
+    /// </summary>
+    public static class ContentPaths
+    {
+        public const int MaxDepth = 16;
+
+        // Folga abaixo do MAX_PATH de 260 para a raiz [MP] e o sufixo do temporário.
+        public const int MaxPathChars = 240;
+
+        /// <summary>Marcador da raiz criada pelo multiplayer; reservado, nunca vem num manifesto.</summary>
+        public const string OwnerMarkerFileName = "pbsmp-instalado.json";
+
+        public const string TemporarySuffix = ".mp-tmp";
+
+        // O jogo abre os arquivos do mod pela API Win32 sem prefixo de caminho longo.
+        const int MaxAbsolutePathChars = 259;
+
+        // Só o que um mod clássico usa (levantamento de L:\mods no ADR-MP2). Nada que execute: .dll, .exe, .lua,
+        // .zip e .rar ficam de fora, e o carregador de scripts nunca é acionado pela rede.
+        static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".ini", ".txt", ".json", ".3ds", ".obj", ".mtl", ".glb",
+            ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".pbscompressed", ".ogg", ".wav",
+        };
+
+        static StringComparison PathComparison =>
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        /// <summary>
+        /// Caminho relativo com <c>/</c>, quando cada segmento é um nome seguro, a extensão é permitida e o nome não é o
+        /// marcador. Caso contrário, null.
+        /// </summary>
+        public static string? NormalizeFilePath(string? relativePath)
+        {
+            if (string.IsNullOrEmpty(relativePath) || relativePath.Length > MaxPathChars) return null;
+            string[] segments = relativePath.Split('/', '\\');
+            if (segments.Length > MaxDepth) return null;
+            foreach (string segment in segments)
+                if (!TextRules.IsSafeFileName(segment)) return null;
+            string last = segments[segments.Length - 1];
+            if (string.Equals(last, OwnerMarkerFileName, StringComparison.OrdinalIgnoreCase)) return null;
+            if (last.EndsWith(TemporarySuffix, StringComparison.OrdinalIgnoreCase)) return null;
+            if (!AllowedExtensions.Contains(Path.GetExtension(last))) return null;
+            return string.Join("/", segments);
+        }
+
+        /// <summary>
+        /// Caminho absoluto de <paramref name="normalizedPath"/> dentro de <paramref name="root"/>. Lança
+        /// <see cref="ContentRejectedException"/> se ele sair da raiz ou passar por uma pasta que seja junção ou link.
+        /// </summary>
+        public static string ResolveInside(string root, string normalizedPath)
+        {
+            if (NormalizeFilePath(normalizedPath) != normalizedPath) throw new ContentRejectedException("path is not normalized");
+            string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            string full = Path.GetFullPath(Path.Combine(fullRoot, normalizedPath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!full.StartsWith(fullRoot + Path.DirectorySeparatorChar, PathComparison))
+                throw new ContentRejectedException("path leaves the root");
+            if (full.Length + TemporarySuffix.Length > MaxAbsolutePathChars)
+                throw new ContentRejectedException("path too long for the game: " + normalizedPath);
+            // Uma junção já existente dentro da raiz levaria a gravação para fora dela sem mudar o texto do caminho.
+            for (string? dir = full; dir != null && dir.Length >= fullRoot.Length; dir = Path.GetDirectoryName(dir))
+            {
+                if (IsLink(dir)) throw new ContentRejectedException("path goes through a link");
+            }
+            return full;
+        }
+
+        static bool IsLink(string path)
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+    }
+}

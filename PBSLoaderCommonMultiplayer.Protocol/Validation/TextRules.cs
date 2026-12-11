@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -14,6 +15,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Validation
             "CON", "PRN", "AUX", "NUL",
             "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
             "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+            "COM0", "LPT0", "COM\u00B9", "COM\u00B2", "COM\u00B3", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
+            "CONIN$", "CONOUT$",
         };
 
         /// <summary>
@@ -32,14 +35,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Validation
         }
 
         /// <summary>
-        /// Id de veículo (nome do .ini do mod) ou arquivo de pintura. Nas próximas etapas ele vira parte de um
-        /// caminho local, então tudo o que sairia da pasta ou não é nome de arquivo válido no Windows é recusado já aqui.
+        /// Id de veículo (nome do .ini do mod) ou arquivo de pintura. Ele vira nome de arquivo local, então segue
+        /// <see cref="IsSafeFileName"/>.
         /// </summary>
-        public static bool IsValidIdentifier(string? value)
+        public static bool IsValidIdentifier(string? value) =>
+            value != null && Encoding.UTF8.GetByteCount(value) <= ProtocolLimits.MaxIdentifierBytes && IsSafeFileName(value);
+
+        /// <summary>
+        /// Um nome de arquivo ou pasta que o Windows aceita sem surpresa: sem separador, sem <c>.</c> nem <c>..</c>,
+        /// sem caractere proibido, nome reservado (<c>CON</c>, <c>NUL</c>...), espaço nas pontas, ponto no fim ou
+        /// caractere invisível.
+        /// </summary>
+        public static bool IsSafeFileName(string? value)
         {
-            if (string.IsNullOrWhiteSpace(value)) return false;
-            if (Encoding.UTF8.GetByteCount(value) > ProtocolLimits.MaxIdentifierBytes) return false;
-            if (value.Contains("..") || value.IndexOfAny(ForbiddenInFileNames) >= 0) return false;
+            if (string.IsNullOrWhiteSpace(value) || value == "." || value == "..") return false;
+            if (value.IndexOfAny(ForbiddenInFileNames) >= 0) return false;
             if (value != value.Trim() || value.EndsWith(".", StringComparison.Ordinal)) return false;
             if (IsReservedDeviceName(value)) return false;
             return !HasHiddenCharacters(value);
@@ -58,9 +68,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Validation
 
         static bool HasHiddenCharacters(string value)
         {
-            foreach (char c in value)
+            ReadOnlySpan<char> rest = value;
+            while (!rest.IsEmpty)
             {
-                switch (char.GetUnicodeCategory(c))
+                // Surrogate solto não vira UTF-8 e nomeia arquivos diferentes no Windows e no Linux.
+                if (Rune.DecodeFromUtf16(rest, out Rune rune, out int used) != OperationStatus.Done) return true;
+                rest = rest.Slice(used);
+                switch (Rune.GetUnicodeCategory(rune))
                 {
                     case UnicodeCategory.Control:
                     case UnicodeCategory.Format:
@@ -70,12 +84,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Validation
                     case UnicodeCategory.OtherNotAssigned:
                         return true;
                 }
-                if (IsBlankLetter(c)) return true;
+                if (IsBlankLetter(rune.Value)) return true;
             }
             return false;
         }
 
         // Letras do Hangul que aparecem em branco: servem para fingir um nome vazio.
-        static bool IsBlankLetter(char c) => c == 'ㅤ' || c == 'ᅟ' || c == 'ᅠ' || c == 'ﾠ';
+        static bool IsBlankLetter(int c) => c == 0x3164 || c == 0x115F || c == 0x1160 || c == 0xFFA0;
     }
 }
