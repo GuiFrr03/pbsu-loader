@@ -33,9 +33,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
     /// Seção [conteudo]: de onde o preparar lê os mods e para onde grava; <see cref="BaseUrl"/> é outra hospedagem dos
     /// manifestos e blocos, anunciada no catálogo.
     /// </summary>
-    internal sealed record ContentConfig(string BusFolder, string MapFolder, IReadOnlyList<string> Buses, string PreparedFolder, string? BaseUrl)
+    internal sealed record ContentConfig(string BusFolder, string MapFolder, IReadOnlyList<string> Buses, string PreparedFolder, string? BaseUrl,
+        bool AutoPrepare = false)
     {
-        public static readonly ContentConfig Empty = new("", "", Array.Empty<string>(), "conteudo", null);
+        public static readonly ContentConfig Empty = new("", "", Array.Empty<string>(), "conteudo", null, false);
     }
 
     /// <summary>Lê o servidor.toml e lista todos os problemas de uma vez, para quem administra corrigir tudo numa passada só.</summary>
@@ -77,13 +78,15 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             string mapName = Text(map, "mapa.nome", "nome", "", errors);
             string logFolder = Text(log, "log.pasta", "pasta", "logs", errors);
 
+            ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
+
             CheckServerText(name, "servidor.nome", errors);
             CheckServerText(mapName, "mapa.nome", errors);
-            if (mapName.Length == 0) errors.Add("mapa.nome é obrigatório");
+            if (mapName.Length == 0 && !(contentConfig.AutoPrepare && contentConfig.MapFolder.Length > 0))
+                errors.Add("mapa.nome é obrigatório");
             if (password.Length > 128) errors.Add("servidor.senha passa de 128 caracteres");
             if (identityFile.Length == 0) errors.Add("servidor.identidade não pode ficar vazio");
 
-            ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
             string resolvedIdentity = identityFile.Length == 0 ? "" : Rooted(identityFile, baseFolder);
             if (resolvedIdentity.Length > 0 && IsInside(resolvedIdentity, contentConfig.PreparedFolder))
                 errors.Add("servidor.identidade não pode ficar dentro de conteudo.pasta_preparada");
@@ -109,6 +112,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             string mapFolder = Text(content, "conteudo.pasta_mapas", "pasta_mapas", "", errors);
             string prepared = Text(content, "conteudo.pasta_preparada", "pasta_preparada", "conteudo", errors);
             string baseUrl = Text(content, "conteudo.url_base", "url_base", "", errors);
+            bool autoPrepare = Flag(content, "conteudo.auto_preparar", "auto_preparar", false, errors);
             var buses = new List<string>();
             if (content.TryGetValue("onibus", out object? list))
             {
@@ -124,7 +128,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
                 mapFolder.Length == 0 ? "" : Rooted(mapFolder, baseFolder),
                 buses,
                 Rooted(prepared, baseFolder),
-                baseUrl.Length == 0 ? null : baseUrl.TrimEnd('/'));
+                baseUrl.Length == 0 ? null : baseUrl.TrimEnd('/'),
+                autoPrepare);
         }
 
         static string Rooted(string path, string baseFolder) => Path.IsPathRooted(path) ? path : Path.Combine(baseFolder, path);
@@ -142,6 +147,14 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             if (!table.TryGetValue(key, out object? value)) return fallback;
             if (value is string text) return trim ? text.Trim() : text;
             errors.Add($"{label} deveria ser texto");
+            return fallback;
+        }
+
+        static bool Flag(TomlTable table, string label, string key, bool fallback, List<string> errors)
+        {
+            if (!table.TryGetValue(key, out object? value)) return fallback;
+            if (value is bool flag) return flag;
+            errors.Add($"{label} deveria ser verdadeiro ou falso (true/false)");
             return fallback;
         }
 

@@ -14,23 +14,26 @@ senha = ""
 identidade = "identidade.key"
 
 [mapa]
-# Nome exato da pasta do mapa dentro de conteudo.pasta_mapas.
-nome = "GraficosLab"
+# Deixe vazio para detectar automaticamente o mapa (.map.txt) colocado em pasta_mapas (inclusive em .zip).
+# Se houver mais de um mapa na pasta, informe aqui o nome exato do .map.txt (sem a extensão).
+nome = ""
 
 [log]
 # Pasta dos logs de sessão em JSONL (sessao-AAAAMMDD.jsonl).
 pasta = "logs"
 
 [conteudo]
-# Pastas de onde "mp-servidor preparar" lê os mods originais (somente leitura).
-pasta_onibus = "C:/ModsPBSU/buses"
-pasta_mapas = "C:/ModsPBSU/maps"
+# Basta soltar os mods em .zip (ou já extraídos) dentro destas pastas:
+pasta_onibus = "mods/onibus"
+pasta_mapas = "mods/mapas"
 # Pasta de saída com catalogo.json, manifestos/ e blocos/ (servida por HTTP).
 pasta_preparada = "conteudo"
-# Lista de arquivos .ini de ônibus clássicos permitidos no servidor.
-onibus = [
-    "MeuOnibus.ini",
-]
+# Vazio [] ou ["*"] = inclui automaticamente todos os ônibus válidos encontrados em pasta_onibus.
+# Para escolher manualmente, liste os nomes dos .ini (ex.: ["MeuOnibus.ini"]).
+onibus = []
+# true = ao iniciar o servidor (e a cada 10 s), extrai novos .zip, gera os pacotes visuais (.3ds -> DXT/LOD)
+# sem precisar abrir o jogo e atualiza o catálogo automaticamente.
+auto_preparar = true
 # Opcional: hospede o conteúdo de pasta_preparada em uma CDN / servidor estático (R2, GitHub Releases, Nginx)
 # e coloque aqui o endereço base (http:// ou https://) para tirar a banda de download da máquina do servidor.
 # url_base = "https://cdn.exemplo.com/pbsu/conteudo"

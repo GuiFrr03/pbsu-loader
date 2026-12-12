@@ -34,12 +34,21 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             var errors = new List<string>();
             if (content.MapFolder.Length == 0) errors.Add("conteudo.pasta_mapas é obrigatório");
             if (content.BusFolder.Length == 0) errors.Add("conteudo.pasta_onibus é obrigatório");
-            if (content.Buses.Count == 0) errors.Add("conteudo.onibus precisa de pelo menos um .ini");
+            bool autoDiscoverBuses = content.AutoPrepare && content.Buses.Count == 0
+                || content.Buses.Any(b => b == "*");
+            if (content.Buses.Count == 0 && !autoDiscoverBuses) errors.Add("conteudo.onibus precisa de pelo menos um .ini");
             if (errors.Count > 0) return new PrepareResult(null, errors);
 
             try
             {
-                return PrepareItems(config, log, report, utcNow, errors);
+                if (content.AutoPrepare)
+                {
+                    Directory.CreateDirectory(content.MapFolder);
+                    Directory.CreateDirectory(content.BusFolder);
+                }
+                ModArchiveImporter.SyncFolder(content.MapFolder, isBusFolder: false, report);
+                ModArchiveImporter.SyncFolder(content.BusFolder, isBusFolder: true, report);
+                return PrepareItems(config, autoDiscoverBuses, log, report, utcNow, errors);
             }
             catch (Exception e) when (e is ContentRejectedException or IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -48,17 +57,22 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             }
         }
 
-        static PrepareResult PrepareItems(ServerConfig config, ISessionLog log, TextWriter report, Func<DateTime> utcNow, List<string> errors)
+        static PrepareResult PrepareItems(ServerConfig config, bool autoDiscoverBuses, ISessionLog log, TextWriter report, Func<DateTime> utcNow, List<string> errors)
         {
             ContentConfig content = config.Content;
-            string mapFile = config.MapName + ".map.txt";
+            string? resolvedMapName = ResolveMapName(config.MapName, content.MapFolder, errors);
+            IReadOnlyList<string> busInis = autoDiscoverBuses ? DiscoverBuses(content.BusFolder, errors) : content.Buses;
+            if (errors.Count > 0) return new PrepareResult(null, errors);
+
+            string mapName = resolvedMapName!;
+            string mapFile = mapName + ".map.txt";
             string? mapFolder = ReadMapFolder(content.MapFolder, mapFile, errors);
-            List<BusGroup> groups = ReadBusGroups(content.BusFolder, content.Buses, errors);
+            List<BusGroup> groups = ReadBusGroups(content.BusFolder, busInis, errors);
             if (errors.Count > 0) return new PrepareResult(null, errors);
 
             var sink = new DirectoryChunkSink(Path.Combine(content.PreparedFolder, ChunkFolder));
             (ContentManifest mapManifest, string mapSha) = BuildItem(content, content.MapFolder, new[] { mapFile, mapFolder! }, ContentKind.Map,
-                config.MapName, sink, report);
+                mapName, sink, report);
             var vehicles = new List<CatalogVehicle>();
             var withoutVisual = new List<string>();
             foreach (BusGroup group in groups)
@@ -67,7 +81,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
                 (ContentManifest manifest, string sha) = BuildItem(content, content.BusFolder, entries, ContentKind.Bus, group.Folder, sink, report);
                 foreach ((string ini, ClassicModIni data) in group.Variants)
                 {
-                    List<CatalogItem>? visual = BuildVisual(content, sha, ini, sink, report);
+                    List<CatalogItem>? visual = BuildVisual(content, sha, ini, data, group.Folder, sink, report);
                     if (visual == null) withoutVisual.Add(ini);
                     vehicles.Add(Describe(content.BusFolder, ini, data, group.Folder, manifest, sha) with { Visual = visual });
                 }
@@ -79,11 +93,57 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
             }
 
             var catalog = new ContentCatalog(config.ServerName, content.BaseUrl, utcNow(),
-                new CatalogMap(mapFile, config.MapName, mapSha, mapManifest.TotalBytes), vehicles);
+                new CatalogMap(mapFile, mapName, mapSha, mapManifest.TotalBytes), vehicles);
             WriteAtomically(Path.Combine(content.PreparedFolder, CatalogFileName), CatalogJson.Write(catalog));
             log.Write(new SessionEvent(utcNow(), "content_prepared",
-                Reason: $"map {config.MapName} {mapSha}; " + string.Join("; ", vehicles.Select(v => $"{v.Id} {v.ManifestSha256}"))));
+                Reason: $"map {mapName} {mapSha}; " + string.Join("; ", vehicles.Select(v => $"{v.Id} {v.ManifestSha256}"))));
             return new PrepareResult(catalog, errors);
+        }
+
+        static string? ResolveMapName(string configuredName, string mapsFolder, List<string> errors)
+        {
+            if (configuredName.Length > 0) return configuredName;
+            string[] maps = Directory.GetFiles(mapsFolder, "*.map.txt", SearchOption.TopDirectoryOnly)
+                .Select(p => Path.GetFileName(p))
+                .Where(n => n.Length > ".map.txt".Length)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (maps.Length == 0)
+            {
+                errors.Add($"nenhum arquivo .map.txt encontrado em {mapsFolder}; coloque o .zip do mapa lá ou configure mapa.nome");
+                return null;
+            }
+            if (maps.Length > 1)
+            {
+                string list = string.Join(", ", maps.Select(m => m.Substring(0, m.Length - ".map.txt".Length)));
+                errors.Add($"vários mapas encontrados em {mapsFolder} ({list}); defina mapa.nome no servidor.toml");
+                return null;
+            }
+            return maps[0].Substring(0, maps[0].Length - ".map.txt".Length);
+        }
+
+        static List<string> DiscoverBuses(string busesFolder, List<string> errors)
+        {
+            var found = new List<string>();
+            foreach (string path in Directory.GetFiles(busesFolder, "*.ini", SearchOption.TopDirectoryOnly)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                string ini = Path.GetFileName(path);
+                if (ini.EndsWith(".extra.ini", StringComparison.OrdinalIgnoreCase) || !TextRules.IsValidIdentifier(ini)) continue;
+                try
+                {
+                    ClassicModIni data = ClassicModIni.Load(path);
+                    string? folder = ContentPaths.NormalizeFolderPath(data.Get("config", "baseDir"));
+                    if (folder == null || folder.Contains('/') || !Directory.Exists(Path.Combine(busesFolder, folder))) continue;
+                    found.Add(ini);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                }
+            }
+            if (found.Count == 0)
+                errors.Add($"nenhum ônibus (.ini) válido encontrado em {busesFolder}; coloque os .zip dos ônibus lá");
+            return found;
         }
 
         static (ContentManifest Manifest, string Sha256) BuildItem(ContentConfig content, string root, IEnumerable<string> entries, ContentKind kind,
@@ -102,12 +162,25 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
         }
 
         // Exportação quebrada conta como ausente, para não segurar os outros ônibus.
-        static List<CatalogItem>? BuildVisual(ContentConfig content, string busSha, string ini, IChunkSink sink, TextWriter report)
+        static List<CatalogItem>? BuildVisual(ContentConfig content, string busSha, string ini, ClassicModIni data, string baseFolder,
+            IChunkSink sink, TextWriter report)
         {
             try
             {
                 string raw = VisualPackageFiles.RawFolder(content.PreparedFolder, busSha, ini);
-                if (!File.Exists(Path.Combine(raw, VisualPackageFiles.Description))) return null;
+                if (!File.Exists(Path.Combine(raw, VisualPackageFiles.Description)))
+                {
+                    if (HeadlessBusExporter.TryExport(content.BusFolder, ini, data, baseFolder, raw, out string reason))
+                    {
+                        report.WriteLine($"{ini}: pacote visual gerado automaticamente sem o jogo (.3ds -> DXT)");
+                    }
+                    else
+                    {
+                        if (reason.Contains("protegido", StringComparison.OrdinalIgnoreCase))
+                            report.WriteLine($"{ini}: {reason}");
+                        return null;
+                    }
+                }
                 string stem = Path.GetFileName(raw);
                 VisualPackage package = VisualLodBuilder.ReadRaw(raw);
                 report.WriteLine($"{ini}, pacote de visualização:");

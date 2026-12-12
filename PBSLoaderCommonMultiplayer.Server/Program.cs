@@ -85,6 +85,20 @@ namespace PBSLoaderCommonMultiplayer.Server
         {
             if (LoadConfig(options) is not ServerConfig config) return 1;
 
+            var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
+            if (config.Content.AutoPrepare && config.Content.MapFolder.Length > 0 && config.Content.BusFolder.Length > 0)
+            {
+                PrepareResult prepared = ContentPreparer.Prepare(config, log, Console.Out, () => DateTime.UtcNow);
+                if (prepared.Catalog == null)
+                {
+                    Console.Error.WriteLine("Auto-preparação não concluída:");
+                    foreach (string error in prepared.Errors) Console.Error.WriteLine("  - " + error);
+                    return 1;
+                }
+                if (config.MapName.Length == 0) config = config with { MapName = prepared.Catalog.Map.Name };
+                Console.WriteLine($"Conteúdo pronto automaticamente: mapa {prepared.Catalog.Map.Name}, {prepared.Catalog.Vehicles.Count} ônibus.");
+            }
+
             ServerIdentity identity;
             try
             {
@@ -101,9 +115,9 @@ namespace PBSLoaderCommonMultiplayer.Server
                 if (!TryStartContent(config, catalog, out ContentHttpHost? http)) return 1;
                 try
                 {
-                    var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
                     using var host = new RelayHost(config, log, identity);
                     using var catalogRefresh = new Timer(_ => _ = catalog.Current, null, 0, CatalogSnapshot.RecheckMs);
+                    using Timer? zipWatcher = CreateZipWatcher(config, log, catalog);
                     if (http != null) host.Session.CatalogDigest = () => catalog.Latest?.Digest;
                     try
                     {
@@ -125,6 +139,38 @@ namespace PBSLoaderCommonMultiplayer.Server
             }
             Console.WriteLine("Encerrando.");
             return 0;
+        }
+
+        // Quando auto_preparar está ativo, vigia novos .zip soltos em pasta_onibus/pasta_mapas e re-prepara em segundo plano.
+        static Timer? CreateZipWatcher(ServerConfig config, ISessionLog log, CatalogSnapshot catalog)
+        {
+            if (!config.Content.AutoPrepare || config.Content.MapFolder.Length == 0 || config.Content.BusFolder.Length == 0)
+                return null;
+            int busy = 0;
+            return new Timer(_ =>
+            {
+                if (Interlocked.Exchange(ref busy, 1) != 0) return;
+                try
+                {
+                    int changed = ModArchiveImporter.SyncFolder(config.Content.MapFolder, isBusFolder: false, Console.Out)
+                        + ModArchiveImporter.SyncFolder(config.Content.BusFolder, isBusFolder: true, Console.Out);
+                    if (changed <= 0) return;
+                    PrepareResult result = ContentPreparer.Prepare(config, log, Console.Out, () => DateTime.UtcNow);
+                    if (result.Catalog != null)
+                    {
+                        _ = catalog.Current;
+                        Console.WriteLine($"Novos mods preparados em tempo real: mapa {result.Catalog.Map.Name}, {result.Catalog.Vehicles.Count} ônibus.");
+                    }
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    Console.Error.WriteLine($"Erro ao atualizar mods automaticamente: {e.Message}");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref busy, 0);
+                }
+            }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
         }
 
         // O HTTP sobe antes do relé: com a porta TCP ocupada, o servidor sai com a explicação em vez de cair já anunciado.

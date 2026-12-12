@@ -67,6 +67,11 @@
         "resolved": "13.0.1",
         "contentHash": "ppPFpBcvxdsfUonNcvITKqLl3bqxWbDCZIzDWHzjpdAHRFfZe0Dw9HmA0+za13IdyrgJwpkDTDA9fHaxOrt20A=="
       },
+      "StbImageSharp": {
+        "type": "Transitive",
+        "resolved": "2.30.16",
+        "contentHash": "qg1i+NHihXVKLKYacGKrauhSQIGL31eBWcTC4Vc7jnGmBFj87LkRuCdXB5aDZisWMRnB6x2mcfwYXQxMWEG/lw=="
+      },
       "System.Reflection.Metadata": {
         "type": "Transitive",
         "resolved": "1.6.0",
@@ -122,6 +127,7 @@
         "dependencies": {
           "LiteNetLib": "[2.1.5, 2.1.5]",
           "PBSLoaderCommonMultiplayer.Protocol": "[0.1.0, )",
+          "StbImageSharp": "[2.30.16, 2.30.16]",
           "Tomlyn": "[0.20.0, 0.20.0]"
         }
       },

@@ -2,6 +2,14 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## mp-servidor 0.4.0 (2026-12-12)
+
+Fluxo automático de mods por `.zip` e exportação visual sem precisar do jogo:
+
+- **Importação automática de `.zip` (`ModArchiveImporter`):** basta soltar os arquivos `.zip` dos mods de mapa em `pasta_mapas` e de ônibus em `pasta_onibus`. Remove automaticamente pasta embrulho ao redor do `.ini`/`.map.txt`, pula arquivos já extraídos via `.zips-importados.json`, reextrai se o `.zip` mudar e aplica proteções contra Zip Slip, extensões bloqueadas e bombas de descompressão.
+- **Exportação visual direta do `.3ds` sem Unity/GPU (`ThreeDsReader` / `DxtEncoder` / `HeadlessBusExporter`):** gera automaticamente o pacote visual (`pacote.json`, `.pbsmesh`, `.pbstex` DXT1/DXT5 com mips completos) e os três níveis **LOD0 / LOD1 / LOD2** direto dos arquivos `.3ds` e texturas dos ônibus clássicos — sem precisar abrir o Proton Bus Simulator. Filtra peças auxiliares ocultas (colisores, pontos de passageiros, camadas de chuva, quadros extras de limpador e estados `_on_` desligados), preserva seções articuladas/biarticuladas e texturas de luzes (`[specialTextures]`), e pula com aviso claro modelos protegidos (`.c1`/`.c2`).
+- **Configuração zero e atualização em tempo real (`ServerConfig` / `ContentPreparer` / `Program`):** nova opção `conteudo.auto_preparar = true` (padrão no `servidor.exemplo.toml`) permite deixar `mapa.nome = ""` e `conteudo.onibus = []` (ou `["*"]`), prepara automaticamente ao subir o servidor e monitora novos `.zip` a cada 10 segundos para preparar e atualizar o `catalogo.json` sem derrubar a sala.
+
 ## PBSLoaderCommonMultiplayer 0.3.0 (2026-12-12)
 
 Seis recursos de realismo e sincronia nos ônibus remotos e no mapa (compatíveis com servidores já publicados, sem precisar reexportar):

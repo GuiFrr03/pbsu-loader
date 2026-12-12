@@ -2,7 +2,7 @@
 
 [servidor]
 nome = "Servidor PBSU"
-# Porta UDP. Libere no roteador e no firewall.
+# Porta UDP e TCP (conteúdo HTTP). Libere no roteador e no firewall.
 porta = 7777
 max_jogadores = 32
 # Conexões vindas do mesmo endereço IP.
@@ -12,19 +12,24 @@ max_por_ip = 4
 senha = ""
 
 [mapa]
-nome = "GraficosLab"
+# Vazio = detecta automaticamente o mapa (.map.txt) colocado em pasta_mapas (inclusive em .zip).
+nome = ""
 
 [log]
 # Pasta dos arquivos sessao-AAAAMMDD.jsonl, relativa a este arquivo.
 pasta = "logs"
 
 [conteudo]
-# Pastas de mods de onde o "mp-servidor preparar" lê o mapa e os ônibus (as mesmas do jogo).
-pasta_onibus = "../mods/buses"
-pasta_mapas = "../mods/maps"
-# Ônibus oferecidos, pelo nome do .ini. Variantes que dividem a pasta viram um item só.
-onibus = ["GRT3D Torino Plus OF 1519.ini", "GRT3D Torino Plus OF 1519 Sul.ini"]
-# Saída do preparar, servida por HTTP na porta TCP de mesmo número da UDP.
+# Basta soltar os mods em .zip (ou já extraídos) dentro destas pastas:
+pasta_onibus = "mods/onibus"
+pasta_mapas = "mods/mapas"
+# Vazio [] ou ["*"] = inclui automaticamente todos os ônibus válidos encontrados em pasta_onibus.
+# Para limitar a alguns específicos, liste os nomes dos .ini (ex.: ["Meu Onibus.ini"]).
+onibus = []
+# true = ao abrir o servidor (e a cada 10 s), extrai novos .zip, gera os pacotes visuais (.3ds) sem precisar
+# abrir o jogo e atualiza o catálogo automaticamente.
+auto_preparar = true
+# Saída preparada, servida por HTTP na porta TCP de mesmo número da UDP.
 pasta_preparada = "conteudo"
 # Opcional: outra hospedagem (CDN) com o conteúdo de "pasta_preparada"; os jogadores baixam os blocos dali.
 url_base = ""

@@ -6,51 +6,60 @@ Servidor dedicado (cliente → servidor → cliente) para o **PBSLoaderCommonMul
 
 ## 1. Pré-requisitos
 
-- **ASP.NET Core Runtime 8.0** (ou .NET 8 SDK) instalado na máquina do servidor (Windows x64 ou Linux x64).
-- Mods originais do mapa e dos ônibus clássicos que o servidor vai oferecer (v1 suporta apenas ônibus de mod clássico; ônibus Extra ficam de fora).
-- O jogo com o **PBSLoader** + `PBSLoaderCommonMultiplayer` instalado em alguma máquina para rodar a exportação em lote dos pacotes de visualização (passo único quando você adiciona/atualiza ônibus).
+- **ASP.NET Core Runtime 8.0** (ou .NET 8 SDK) instalado na máquina do servidor (Windows x64, Linux x64 ou Linux ARM64).
+- Mods de mapa e de ônibus clássicos (pode soltar diretamente em **`.zip`** — **não precisa instalar o jogo nem GPU no servidor** para ônibus `.3ds` padrão).
+
+> **Observação sobre mods protegidos (`.c1`/`.c2`):** ônibus cujos modelos são criptografados pelo Proton Bus (`.3ds.protonbus.c1`) não podem ser convertidos sem o jogo; para esses casos específicos, você ainda pode rodar a exportação opcional pelo jogo (veja a seção 4).
 
 ---
 
-## 2. Como configurar e subir pela primeira vez
+## 2. Como configurar e subir em 3 passos (modo automático)
 
-1. Copie `servidor.exemplo.toml` para `servidor.toml` e preencha:
-   - `[servidor]`: `nome`, `porta` (padrão `7777`), `max_jogadores` (até 64; v1 mira 32), `senha` (vazio = aberto).
-   - `[mapa]`: `nome` da pasta do mapa.
-   - `[conteudo]`: caminhos de `pasta_onibus`, `pasta_mapas` e a lista `onibus` com os nomes dos arquivos `.ini`.
-2. Prepare o conteúdo inicial (manifestos, blocos Brotli e `catalogo.json`):
-   ```powershell
-   .\mp-servidor.exe preparar
-   ```
-3. Exporte os pacotes de visualização (malhas e texturas DXT) a partir do jogo. Na pasta do jogo:
-   ```powershell
-   & "Proton Bus Simulator.exe" --pbsloadercommonmultiplayer-exportar="C:\caminho\para\conteudo" --pbsloadercommoninterface-partida --pbsloadercommoninterface-mapa=GraficosLab
-   ```
-   O jogo carrega cada ônibus da lista, grava `visual-bruto/` dentro da pasta preparada, registra o resumo em `UserData/PBSLoaderCommonMultiplayer/exportacao.txt` e fecha sozinho ao terminar.
-4. Rode `preparar` novamente para gerar os níveis **LOD0 / LOD1 / LOD2** e incluí-los no `catalogo.json`:
-   ```powershell
-   .\mp-servidor.exe preparar
-   ```
-5. Suba o servidor:
+1. Copie `servidor.exemplo.toml` para **`servidor.toml`** e ajuste o nome do servidor (e senha, se quiser) em `[servidor]`.
+2. Crie (ou deixe o servidor criar) as pastas `mods/mapas` e `mods/onibus` e **solte os arquivos `.zip` dos mods lá dentro**:
+   - **1 mapa `.zip`** em `mods/mapas/` (funciona tanto com `.map.txt` na raiz quanto dentro de uma pasta embrulho).
+   - **Quantos ônibus `.zip` quiser** em `mods/onibus/` (ônibus clássicos `.ini`).
+3. Suba o servidor:
    ```powershell
    .\mp-servidor.exe servir
    ```
-   *(Você também pode passar `--config outro.toml` em `preparar` e `servir`.)*
+   No Linux:
+   ```bash
+   dotnet mp-servidor.dll servir
+   ```
+
+Com `auto_preparar = true` (padrão do `servidor.exemplo.toml`):
+- Na subida, o `mp-servidor` extrai automaticamente os `.zip` novos/atualizados, descobre o mapa e todos os ônibus válidos, gera os pacotes visuais (**LOD0 / LOD1 / LOD2** em DXT1/DXT5 direto dos `.3ds` e texturas, sem precisar do jogo), grava `catalogo.json` e já abre o servidor!
+- **Enquanto o servidor está rodando**, ele verifica `mods/mapas` e `mods/onibus` a cada 10 segundos: soltou um novo `.zip` de ônibus lá? Ele extrai, prepara os LODs e atualiza o catálogo automaticamente em tempo real!
+
+*(Se preferir preparar manualmente antes de subir, você continua podendo rodar `.\mp-servidor.exe preparar`, ou passar `--config outro.toml` em qualquer comando.)*
 
 ---
 
 ## 3. Portas e firewall
 
-O servidor usa **o mesmo número de porta** (padrão `7777`) nos dois protocolos:
+O servidor usa **o mesmo número de porta** (padrão **`7777`**) nos dois protocolos:
 
 - **UDP `7777`**: consultas da Lista de Servidores (`InfoRequest`/`InfoResponse`), descoberta na rede local (broadcast), entrada (`Hello`/`Challenge`/`Join`/`Welcome`) e relé de posições/luzes/passageiros.
 - **TCP `7777`**: servidor HTTP embutido (Kestrel, somente leitura) que entrega `catalogo.json`, `manifestos/` e `blocos/`.
 
-Se o servidor for acessível pela internet, libere **UDP e TCP** nessa porta no firewall da máquina e faça o redirecionamento (port forwarding) no roteador.
+Se o servidor for acessível pela internet, libere **UDP e TCP** nessa porta no firewall da máquina e faça o redirecionamento (port forwarding) no roteador (ou nas regras de entrada da VPS).
 
 ---
 
-## 4. Tirando a banda pesada com CDN (`url_base`)
+## 4. Modo avançado: seleção manual e ônibus protegidos (`.c1`)
+
+- Se você tiver mais de um mapa em `mods/mapas`, defina `nome = "NomeDoMapa"` em `[mapa]` no `servidor.toml`.
+- Se quiser limitar a apenas alguns ônibus, preencha `onibus = ["OnibusA.ini", "OnibusB.ini"]` em `[conteudo]` (deixar `[]` ou `["*"]` inclui todos).
+- Se algum ônibus usar modelo protegido (`.3ds.protonbus.c1`), o console avisa que ele ficou sem pacote visual automático. Nesse caso opcional, você pode exportá-lo no seu PC com o jogo:
+  ```powershell
+  & "Proton Bus Simulator.exe" --pbsloadercommonmultiplayer-exportar="C:\caminho\para\conteudo" --pbsloadercommoninterface-partida --pbsloadercommoninterface-mapa=GraficosLab
+  ```
+  Depois rode `.\mp-servidor.exe preparar` novamente para incluir os LODs dele.
+
+---
+
+## 5. Tirando a banda pesada com CDN (`url_base`)
 
 Todos os blocos e manifestos gerados pelo `preparar` são endereçados por SHA-256 (imutáveis). Para não consumir o upload da máquina do servidor com downloads de mapas e ônibus:
 
@@ -64,7 +73,7 @@ Todos os blocos e manifestos gerados pelo `preparar` são endereçados por SHA-2
 
 ---
 
-## 5. Identidade do servidor (`identidade.key`)
+## 6. Identidade do servidor (`identidade.key`)
 
 Na primeira execução, o servidor gera uma chave criptográfica própria (**ECDSA P-256**) em `identidade.key` e exibe a impressão digital curta no console (`Identidade: xxxx-xxxx-xxxx-xxxx`).
 
@@ -75,7 +84,7 @@ Na primeira execução, o servidor gera uma chave criptográfica própria (**ECD
 
 ---
 
-## 6. Logs e operação
+## 7. Logs e operação
 
 - Logs de sessão ficam em `logs/sessao-AAAAMMDD.jsonl` (JSON Lines, apenas acréscimo, com IP mascarado).
 - A cada minuto o console imprime jogadores conectados, banda UDP de entrada/saída e estatísticas do HTTP.
@@ -84,6 +93,6 @@ Na primeira execução, o servidor gera uma chave criptográfica própria (**ECD
 
 ---
 
-## 7. Licença e responsabilidade pelo conteúdo
+## 8. Licença e responsabilidade pelo conteúdo
 
 O `mp-servidor` apenas hospeda e distribui os mods de mapas e ônibus que **quem administra o servidor** escolheu preparar. Os créditos e links originais informados nos mods aparecem ao jogador na tela de Conteúdo do Servidor, mas **a responsabilidade por respeitar as licenças e autorizações dos criadores ao redistribuir mods é inteiramente de quem monta e opera o servidor**.
