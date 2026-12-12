@@ -2,6 +2,13 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.3.1 / mp-servidor 0.4.1 (2026-12-12)
+
+Correção para mapas e ônibus com nomes longos ou texturas acima do limite `MAX_PATH` do Windows:
+
+- **Pasta de download compacta (`ContentRoots.ItemRoot`):** nomes de mapas/ônibus acima de 20 caracteres são compactados com hash curto na pasta `conteudo/` do cliente, liberando espaço extra para suportar pastas de mapa + texturas de 64+ caracteres sem estourar o limite de 259 caracteres do Windows.
+- **Ignora arquivos internos longos sem abortar (`ContentPaths` / `FetchPlanner` / `ContentInstaller` / `ManifestBuilder` / `ModArchiveImporter`):** no cliente, qualquer arquivo interno cujo caminho absoluto ainda passe de 259 caracteres é ignorado com aviso no log em vez de falhar o download do mapa inteiro; no servidor, `ManifestBuilder` e `ModArchiveImporter` pulam arquivos aninhados acima do limite portátil (`140` chars relativos) avisando no console.
+
 ## mp-servidor 0.4.0 (2026-12-12)
 
 Fluxo automático de mods por `.zip` e exportação visual sem precisar do jogo:

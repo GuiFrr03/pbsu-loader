@@ -10,7 +10,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     /// <summary>De onde veio um item instalado pelo multiplayer; vai no marcador da raiz.</summary>
     public sealed record InstallOrigin(string Server, string ManifestSha256, DateTime InstalledUtc);
 
-    public sealed record InstallReport(int Written, int Copied, int AlreadyPresent, int Removed, long BytesWritten);
+    public sealed record InstallReport(int Written, int Copied, int AlreadyPresent, int Removed, long BytesWritten, int SkippedTooLong = 0);
 
     /// <summary>
     /// Grava um item numa raiz do multiplayer. Todo arquivo é escrito num temporário ao lado, conferido pelo hash do
@@ -52,10 +52,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         public static InstallReport Install(string root, FetchPlan plan, ChunkStaging staging)
         {
             if (!IsOwnedRoot(root)) throw new ContentRejectedException("root was not created by multiplayer");
-            int written = 0, copied = 0, present = 0;
+            int written = 0, copied = 0, present = 0, skippedTooLong = 0;
             long bytes = 0;
             foreach (FilePlan file in plan.Files)
             {
+                if (file.Action == FileAction.SkipTooLong)
+                {
+                    skippedTooLong++;
+                    continue;
+                }
                 string destination = ContentPaths.ResolveInside(root, file.File.Path);
                 switch (file.Action)
                 {
@@ -74,13 +79,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                 bytes += file.File.Size;
             }
             int removed = RemoveFilesNotIn(root, plan);
-            return new InstallReport(written, copied, present, removed, bytes);
+            return new InstallReport(written, copied, present, removed, bytes, skippedTooLong);
         }
 
         // Numa atualização, arquivo que saiu do manifesto ainda seria lido pelo jogo (um .ini a mais é um ônibus a mais).
         static int RemoveFilesNotIn(string root, FetchPlan plan)
         {
-            var keep = new HashSet<string>(plan.Files.Select(f => ContentPaths.ResolveInside(root, f.File.Path)), StringComparer.OrdinalIgnoreCase)
+            var keep = new HashSet<string>(
+                plan.Files.Where(f => f.Action != FileAction.SkipTooLong).Select(f => ContentPaths.ResolveInside(root, f.File.Path)),
+                StringComparer.OrdinalIgnoreCase)
             {
                 Path.GetFullPath(Path.Combine(root, ContentPaths.OwnerMarkerFileName)),
             };

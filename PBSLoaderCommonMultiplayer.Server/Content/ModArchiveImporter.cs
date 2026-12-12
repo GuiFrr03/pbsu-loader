@@ -111,8 +111,12 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
                 if (entry.Length > MaxSingleEntryBytes)
                     throw new ContentRejectedException($"arquivo grande demais no zip: {normalized}");
 
-                string target = ContentPaths.ResolveInside(destinationRoot, normalized);
-                string? targetDir = Path.GetDirectoryName(target);
+                if (!ContentPaths.TryResolveInside(destinationRoot, normalized, out string? target))
+                {
+                    skipped++;
+                    continue;
+                }
+                string? targetDir = Path.GetDirectoryName(target!);
                 if (targetDir != null) Directory.CreateDirectory(targetDir);
 
                 string temp = target + ContentPaths.TemporarySuffix;

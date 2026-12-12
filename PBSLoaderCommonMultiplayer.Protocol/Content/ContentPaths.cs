@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 
@@ -15,6 +16,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
 
         // Folga abaixo do MAX_PATH de 260 para a raiz [MP] e o sufixo do temporário.
         public const int MaxPathChars = 240;
+
+        // Limite portátil para caminhos relativos dentro de um mod: garante suporte a pastas + texturas de até 64+ chars
+        // na maioria das instalações Windows sem estourar MAX_PATH (259) no cliente.
+        public const int MaxSafeRelativePathChars = 140;
 
         /// <summary>Marcador da raiz criada pelo multiplayer; reservado, nunca vem num manifesto.</summary>
         public const string OwnerMarkerFileName = "pbsmp-instalado.json";
@@ -71,20 +76,37 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
 
         /// <summary>
         /// Caminho absoluto de <paramref name="normalizedPath"/> dentro de <paramref name="root"/>. Lança
-        /// <see cref="ContentRejectedException"/> se ele sair da raiz ou passar por uma pasta que seja junção ou link.
+        /// <see cref="ContentRejectedException"/> se ele sair da raiz, passar por junção/link ou ultrapassar o limite
+        /// do Windows.
         /// </summary>
         public static string ResolveInside(string root, string normalizedPath)
+        {
+            if (!TryResolveInside(root, normalizedPath, out string? full))
+                throw new ContentRejectedException("path too long for the game: " + normalizedPath);
+            return full!;
+        }
+
+        /// <summary>
+        /// Versão que devolve <c>false</c> apenas quando o caminho absoluto ultrapassa o limite do Windows
+        /// (<see cref="MaxAbsolutePathChars"/>). Violações de segurança (travessia, link/junção, nome inválido)
+        /// continuam lançando <see cref="ContentRejectedException"/>.
+        /// </summary>
+        public static bool TryResolveInside(string root, string normalizedPath, [NotNullWhen(true)] out string? fullPath)
         {
             if (NormalizeFilePath(normalizedPath) != normalizedPath) throw new ContentRejectedException("path is not normalized");
             string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
             string full = Path.GetFullPath(Path.Combine(fullRoot, normalizedPath.Replace('/', Path.DirectorySeparatorChar)));
             if (!full.StartsWith(fullRoot + Path.DirectorySeparatorChar, PathComparison))
                 throw new ContentRejectedException("path leaves the root");
-            if (full.Length + TemporarySuffix.Length > MaxAbsolutePathChars)
-                throw new ContentRejectedException("path too long for the game: " + normalizedPath);
             // Uma junção já existente dentro da raiz levaria a gravação para fora dela sem mudar o texto do caminho.
             if (IsLink(fullRoot) || PassesThroughLink(fullRoot, full)) throw new ContentRejectedException("path goes through a link");
-            return full;
+            if (full.Length + TemporarySuffix.Length > MaxAbsolutePathChars)
+            {
+                fullPath = null;
+                return false;
+            }
+            fullPath = full;
+            return true;
         }
 
         /// <summary>

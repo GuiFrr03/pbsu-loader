@@ -27,7 +27,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             return name.ToString().Trim('.');
         }
 
-        /// <summary>Raiz do item. O nome vem do catálogo e precisa ser um nome de pasta seguro.</summary>
+        /// <summary>Raiz do item. Nomes longos são compactados com hash curto para economizar espaço no MAX_PATH do Windows.</summary>
         public static string ItemRoot(string contentRoot, string serverFolder, ContentKind kind, string itemName)
         {
             if (!TextRules.IsSafeFileName(itemName)) throw new ContentRejectedException("bad item name");
@@ -37,7 +37,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                 ContentKind.Map => "mapas",
                 _ => throw new ContentRejectedException("only buses and maps are installed"),
             };
-            return Path.Combine(contentRoot, serverFolder, kindFolder, itemName);
+            return Path.Combine(contentRoot, serverFolder, kindFolder, CompactFolderName(itemName));
+        }
+
+        const int MaxItemFolderChars = 20;
+
+        static string CompactFolderName(string itemName)
+        {
+            if (itemName.Length <= MaxItemFolderChars) return itemName;
+            string hash = ContentHash.Of(Encoding.UTF8.GetBytes(itemName.ToLowerInvariant())).Substring(0, 8);
+            string prefix = itemName.Substring(0, MaxItemFolderChars - 9).TrimEnd(' ', '.');
+            string compact = prefix.Length > 0 ? prefix + "_" + hash : "m_" + hash;
+            return TextRules.IsSafeFileName(compact) ? compact : "m_" + hash;
         }
 
         /// <summary>Pasta, dentro do cache, dos pacotes de visualização.</summary>
@@ -65,7 +76,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     public sealed record ItemPlan(ContentManifest Manifest, string ManifestSha256, FetchPlan Fetch, long BytesToWrite)
     {
         /// <summary>Nada a baixar nem a copiar.</summary>
-        public bool UpToDate => Fetch.Files.All(f => f.Action == FileAction.Present);
+        public bool UpToDate => Fetch.Files.All(f => f.Action is FileAction.Present or FileAction.SkipTooLong);
 
         /// <summary>
         /// Espaço que o disco precisa ter livre: os blocos no preparo e os arquivos gravados no destino, com folga de 5%
@@ -86,7 +97,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             ContentManifest manifest = await client.GetManifestAsync(manifestSha256, token).ConfigureAwait(false);
             if (manifest.Kind != expectedKind) throw new ContentRejectedException("manifest is not of the expected kind");
             FetchPlan fetch = FetchPlanner.Plan(manifest, root, index, staging);
-            long write = fetch.Files.Where(f => f.Action != FileAction.Present).Sum(f => f.File.Size);
+            long write = fetch.Files.Where(f => f.Action is FileAction.CopyLocal or FileAction.Download).Sum(f => f.File.Size);
             return new ItemPlan(manifest, manifestSha256, fetch, write);
         }
 

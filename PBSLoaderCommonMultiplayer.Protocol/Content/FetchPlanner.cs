@@ -15,6 +15,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
 
         /// <summary>Precisa dos blocos do servidor (os que ainda não estão no preparo).</summary>
         Download,
+
+        /// <summary>Arquivo interno com caminho absoluto acima do limite do Windows; ignorado sem abortar o item.</summary>
+        SkipTooLong,
     }
 
     public sealed record FilePlan(ManifestFile File, FileAction Action, string? LocalSource, IReadOnlyList<ManifestChunk> MissingChunks);
@@ -39,8 +42,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             var plans = new List<FilePlan>(manifest.Files.Count);
             foreach (ManifestFile file in manifest.Files)
             {
-                string destination = ContentPaths.ResolveInside(destinationRoot, file.Path);
-                if (File.Exists(destination) && new FileInfo(destination).Length == file.Size && index.HashOf(destination) == file.Sha256)
+                if (!ContentPaths.TryResolveInside(destinationRoot, file.Path, out string? destination))
+                {
+                    // Descritores na raiz (.ini / .map.txt) são essenciais; arquivos internos longos demais são pulados.
+                    if (!file.Path.Contains('/'))
+                        throw new ContentRejectedException("path too long for the game: " + file.Path);
+                    plans.Add(new FilePlan(file, FileAction.SkipTooLong, null, Array.Empty<ManifestChunk>()));
+                    continue;
+                }
+                if (File.Exists(destination!) && new FileInfo(destination!).Length == file.Size && index.HashOf(destination!) == file.Sha256)
                 {
                     plans.Add(new FilePlan(file, FileAction.Present, null, Array.Empty<ManifestChunk>()));
                     continue;

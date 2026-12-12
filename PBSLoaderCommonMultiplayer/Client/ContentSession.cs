@@ -255,6 +255,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 InstallReport report = await ItemDownload.RunAsync(_client, plan, root, Staging(manifestSha256),
                     new InstallOrigin(origin, manifestSha256, DateTime.UtcNow), ItemDownload.FreeBytes(root), progress, token).ConfigureAwait(false);
+                if (report.SkippedTooLong > 0)
+                    MelonLogger.Warning($"[Multiplayer] {itemName}: {report.SkippedTooLong} arquivo(s) ignorado(s) por caminho longo demais para o Windows.");
                 Log(new InstallRecord(DateTime.UtcNow, origin, kind, itemName, manifestSha256, Interlocked.Read(ref state.Done),
                     report.Written, report.Copied, "ok", null));
             }

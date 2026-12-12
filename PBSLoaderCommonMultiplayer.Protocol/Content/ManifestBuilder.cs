@@ -124,6 +124,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                     skipped.Add(relative);
                     continue;
                 }
+                // Evita embutir no manifesto arquivos internos com caminho longo demais para o MAX_PATH do Windows.
+                if (normalized.Contains('/') && normalized.Length > ContentPaths.MaxSafeRelativePathChars)
+                {
+                    skipped.Add(relative + " (caminho longo demais para o Windows)");
+                    continue;
+                }
                 files.Add(Chunk(full, normalized, buffer, sink));
             }
             var manifest = new ContentManifest(kind, name, ContentManifest.DefaultChunkSize, files);

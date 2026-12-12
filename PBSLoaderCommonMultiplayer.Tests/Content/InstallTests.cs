@@ -259,5 +259,75 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
             if (!TryCreateJunction(root.Sub("link"), outside.Path)) return;
             Assert.Throws<ContentRejectedException>(() => ContentPaths.ResolveInside(root.Path, "link/x.png"));
         }
+
+        [Fact]
+        public void NestedFilesTooLongForWindowsAreSkippedGracefullyWhile64CharTexturesInstall()
+        {
+            using var server = new TempFolder();
+            // Simula uma pasta real do jogo no Windows (~35 chars de base) em vez de bin/Release/net8.0/tmp-content/<guid>.
+            string playerBase = Path.Combine(Path.GetTempPath(), "pbsmp-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            Directory.CreateDirectory(playerBase);
+            try
+            {
+                string mapDir = "2026 LITE Mapa Conexao Guarulhos Remake";
+                string tex64 = new string('g', 60) + ".png"; // 64 caracteres no nome da textura
+                string texGiant = new string('k', 135) + ".png";
+
+                server.Write(mapDir + ".map.txt", Repeated(128));
+                server.Write(mapDir + "/textures/" + tex64, Random(512, 11));
+
+                string giantRel = mapDir + "/textures/" + texGiant;
+                var blocks = new MemorySink();
+                BuildResult built = ManifestBuilder.Build(server.Path, ContentKind.Map, mapDir, blocks);
+                Assert.Contains(built.Manifest.Files, f => f.Path == mapDir + "/textures/" + tex64);
+
+                // Mesmo se um servidor antigo enviar um arquivo aninhado longo demais para o MAX_PATH do jogador,
+                // o cliente pula só aquele arquivo em vez de abortar o download do mapa inteiro.
+                ManifestFile oversized = new(giantRel, 16, Hash('f'), new[] { new ManifestChunk(Hash('e'), 16, 16) });
+                var legacyManifest = built.Manifest with { Files = built.Manifest.Files.Append(oversized).ToList() };
+
+                string contentBase = Path.Combine(playerBase, "UserData", "PBSLoaderCommonMultiplayer", "conteudo");
+                string deepRoot = ContentRoots.ItemRoot(contentBase, "189.11.176.98_7777", ContentKind.Map, mapDir);
+                Assert.True(Path.GetFileName(deepRoot).Length <= 20);
+                Assert.Equal(deepRoot, ContentRoots.ItemRoot(contentBase, "189.11.176.98_7777", ContentKind.Map, mapDir));
+
+                var index = new LocalContentIndex(Array.Empty<string>(), Path.Combine(playerBase, "hashes.json"));
+                var staging = new ChunkStaging(Path.Combine(playerBase, "preparo"));
+                FetchPlan plan = FetchPlanner.Plan(legacyManifest, deepRoot, index, staging);
+
+                Assert.Equal(1, plan.Count(FileAction.SkipTooLong));
+                Assert.Equal(2, plan.Count(FileAction.Download));
+                Assert.DoesNotContain(plan.ChunksToDownload, c => c.Sha256 == Hash('e'));
+
+                foreach (ManifestChunk chunk in plan.ChunksToDownload) staging.Store(chunk, blocks.Chunks[chunk.Sha256]);
+                ContentInstaller.PrepareOwnedRoot(deepRoot, legacyManifest, Origin);
+                InstallReport report = ContentInstaller.Install(deepRoot, plan, staging);
+
+                Assert.Equal(2, report.Written);
+                Assert.Equal(1, report.SkippedTooLong);
+                Assert.True(File.Exists(Path.Combine(deepRoot, mapDir, "textures", tex64)));
+
+                // Depois da instalação, o item consta como atualizado mesmo tendo pulado o arquivo longo.
+                FetchPlan after = FetchPlanner.Plan(legacyManifest, deepRoot, index, staging);
+                Assert.True(new ItemPlan(legacyManifest, Hash('a'), after, 0).UpToDate);
+            }
+            finally
+            {
+                if (Directory.Exists(playerBase)) Directory.Delete(playerBase, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ManifestBuilderSkipsFilesAbovePortableRelativeLimit()
+        {
+            using var folder = new TempFolder();
+            folder.Write("mapa.map.txt", Repeated(64));
+            string longRel = "pasta_longa/subpasta/" + new string('x', 130) + ".png";
+            folder.Write(longRel, new byte[] { 1, 2, 3 });
+
+            BuildResult built = ManifestBuilder.Build(folder.Path, ContentKind.Map, "mapa", new MemorySink());
+            Assert.Single(built.Manifest.Files);
+            Assert.Contains(built.Skipped, s => s.Contains(longRel));
+        }
     }
 }
