@@ -132,7 +132,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Veiculo.Motor.Ligado,
                 doors,
                 Veiculo.Cabine.PassageirosABordo,
-                Veiculo.Pedais.Direcao);
+                Veiculo.Pedais.Direcao,
+                Veiculo.Cabine.Buzinando);
         }
 
         internal static System.Numerics.Vector3 ToNumerics(Vector3 v) => new(v.x, v.y, v.z);

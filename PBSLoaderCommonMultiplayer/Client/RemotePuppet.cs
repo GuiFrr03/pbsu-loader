@@ -63,7 +63,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _sections.Add(section);
             }
             _mapMarker = new PuppetMapMarker(_sections[0].transform, _color);
-            _audio = new PuppetAudio(audioLibrary, _sections[_sections.Count - 1].transform, _sections[0].transform);
+            _audio = new PuppetAudio(audioLibrary, player.Vehicle.VehicleId, _sections[_sections.Count - 1].transform, _sections[0].transform);
         }
 
         internal RemotePlayer Player => _player;

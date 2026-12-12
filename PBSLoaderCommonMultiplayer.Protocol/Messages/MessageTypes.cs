@@ -90,5 +90,6 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         ParkingBrake = 1 << 0,
         Wipers = 1 << 1,
         EngineOn = 1 << 2,
+        Horn = 1 << 3,
     }
 }

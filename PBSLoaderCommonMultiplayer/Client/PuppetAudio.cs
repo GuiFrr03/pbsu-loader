@@ -1,58 +1,146 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
+using PBSLoaderCommonUtils.Midia;
 using PBSLoaderCommonUtils.Partida;
+using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
+using UnityEngine.Audio;
 
 namespace PBSLoaderCommonMultiplayer.Client
 {
+    internal sealed class VehicleSoundSet
+    {
+        internal AudioClip? EngineIdle;
+        internal AudioClip? EngineRev;
+        internal AudioClip? Horn;
+        internal AudioClip? Door;
+        internal AudioClip? Brake;
+        internal bool UsesRealEngine;
+    }
+
     /// <summary>
-    /// Clipes de áudio procedurais compartilhados por todos os fantoches (motor diesel de ônibus em loop contínuo,
-    /// chiado pneumático de porta, descarga de freio de estacionamento e bip de ré), destruídos no fim da sessão.
+    /// Carrega e compartilha os sons de cada modelo de ônibus usado pelos outros jogadores (lendo os arquivos reais de
+    /// <c>sounds1</c> quando o mod está disponível no disco, ou caindo para clipes procedurais de motor diesel, buzina
+    /// pneumática dupla, chiado de porta/freio e bip de ré). Destruído no fim da sessão.
     /// </summary>
     internal sealed class PuppetAudioLibrary : IDisposable
     {
         const int SampleRate = 22050;
 
-        AudioClip? _engine;
-        AudioClip? _doorAir;
-        AudioClip? _brakeAir;
+        readonly ContentSession? _content;
+        readonly Dictionary<string, VehicleSoundSet> _byVehicle = new(StringComparer.OrdinalIgnoreCase);
+        readonly List<AudioClip> _ownedLoaded = new();
+        AudioClip? _fallbackEngine;
+        AudioClip? _fallbackHorn;
+        AudioClip? _fallbackDoorAir;
+        AudioClip? _fallbackBrakeAir;
         AudioClip? _reverseBeep;
         bool _disposed;
 
-        internal float VolumeScale { get; set; } = 0.75f;
+        internal PuppetAudioLibrary(ContentSession? content = null)
+        {
+            _content = content;
+        }
 
-        internal AudioClip? Engine => _disposed ? null : _engine ??= BuildEngineLoop();
-        internal AudioClip? DoorAir => _disposed ? null : _doorAir ??= BuildAirHiss("MP_PortaAr", 0.72f, 0.08f, 0.22f, 0.35f);
-        internal AudioClip? BrakeAir => _disposed ? null : _brakeAir ??= BuildAirHiss("MP_FreioAr", 0.52f, 0.02f, 0.14f, 0.55f);
+        internal float VolumeScale { get; set; } = 0.85f;
+
         internal AudioClip? ReverseBeep => _disposed ? null : _reverseBeep ??= BuildReverseBeep();
+
+        internal VehicleSoundSet For(string vehicleId)
+        {
+            if (_disposed) return new VehicleSoundSet();
+            if (_byVehicle.TryGetValue(vehicleId, out VehicleSoundSet? existing)) return existing;
+
+            var set = new VehicleSoundSet();
+            BusSoundFiles? local = FindBusSounds(vehicleId);
+            if (local != null)
+            {
+                set.EngineIdle = LoadOwned(local.EngineIdle);
+                set.EngineRev = LoadOwned(local.EngineRev);
+                set.Horn = LoadOwned(local.Horn);
+                set.Door = LoadOwned(local.Door);
+                set.Brake = LoadOwned(local.Brake);
+                set.UsesRealEngine = set.EngineIdle != null;
+            }
+
+            set.EngineIdle ??= _fallbackEngine ??= BuildEngineLoop();
+            set.Horn ??= _fallbackHorn ??= BuildBusHornLoop();
+            set.Door ??= _fallbackDoorAir ??= BuildAirHiss("MP_PortaAr", 0.72f, 0.08f, 0.22f, 0.35f);
+            set.Brake ??= _fallbackBrakeAir ??= BuildAirHiss("MP_FreioAr", 0.52f, 0.02f, 0.14f, 0.55f);
+
+            _byVehicle[vehicleId] = set;
+            return set;
+        }
+
+        BusSoundFiles? FindBusSounds(string vehicleId)
+        {
+            if (string.IsNullOrWhiteSpace(vehicleId)) return null;
+            CatalogVehicle? vehicle = _content?.Catalog?.Vehicles.FirstOrDefault(v => v.Id == vehicleId);
+            if (_content != null && vehicle != null)
+            {
+                string installedRoot = _content.ItemRoot(ContentKind.Bus, vehicle.Folder);
+                if (ClassicBusSounds.FindLocal(installedRoot, vehicleId) is { } fromInstalled) return fromInstalled;
+            }
+            return ClassicBusSounds.FindLocal(Caminhos.ModsDeOnibus, vehicleId);
+        }
+
+        AudioClip? LoadOwned(string? path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            AudioClip? clip = Carregar.Som(path);
+            if (clip != null) _ownedLoaded.Add(clip);
+            return clip;
+        }
 
         static AudioClip BuildEngineLoop()
         {
-            // 2,0 s exatos de um ciclo diesel de 6 cilindros (frequência base de marcha lenta ~32 Hz, múltiplo inteiro em 2 s).
+            // 2,0 s de ciclo diesel audível em qualquer caixa/fone (fundamental 85 Hz + harmônicos ricos + combustão).
             int samples = SampleRate * 2;
             var data = new float[samples];
             var rng = new System.Random(4201);
             float lp = 0f;
-            const float f0 = 32f;
+            const float f0 = 85f;
             for (int i = 0; i < samples; i++)
             {
                 float t = i / (float)SampleRate;
                 float twoPi = MathF.PI * 2f * t;
-                // Pulsação diesel (fundamental + harmônicos quentes + leve modulação de combustão).
-                float pulse = 0.85f + 0.15f * MathF.Sin(twoPi * 16f);
-                float tone = 0.42f * MathF.Sin(twoPi * f0)
-                    + 0.28f * MathF.Sin(twoPi * f0 * 2f + 0.4f)
-                    + 0.16f * MathF.Sin(twoPi * f0 * 3f + 1.1f)
-                    + 0.09f * MathF.Sin(twoPi * f0 * 4f)
-                    + 0.05f * MathF.Sin(twoPi * f0 * 6f);
+                float pulse = 0.80f + 0.20f * MathF.Sin(twoPi * 22f);
+                float tone = 0.38f * MathF.Sin(twoPi * f0)
+                    + 0.30f * MathF.Sin(twoPi * f0 * 2f + 0.35f)
+                    + 0.20f * MathF.Sin(twoPi * f0 * 3f + 1.0f)
+                    + 0.14f * MathF.Sin(twoPi * f0 * 4f + 0.2f)
+                    + 0.09f * MathF.Sin(twoPi * f0 * 5f)
+                    + 0.06f * MathF.Sin(twoPi * f0 * 7f);
                 float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                lp += (white - lp) * 0.06f;
-                data[i] = Math.Clamp((tone * pulse + lp * 0.35f) * 0.55f, -0.95f, 0.95f);
+                lp += (white - lp) * 0.12f;
+                data[i] = Math.Clamp((tone * pulse + lp * 0.30f) * 0.78f, -0.95f, 0.95f);
             }
             return CreateClip("MP_MotorDiesel", data);
+        }
+
+        static AudioClip BuildBusHornLoop()
+        {
+            // 1,0 s em laço contínuo de buzina pneumática dupla de ônibus (F4 349 Hz + A4 440 Hz com harmônicos metálicos).
+            int samples = SampleRate;
+            var data = new float[samples];
+            const float f1 = 349f;
+            const float f2 = 440f;
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)SampleRate;
+                float w1 = MathF.PI * 2f * f1 * t;
+                float w2 = MathF.PI * 2f * f2 * t;
+                float horn1 = 0.45f * MathF.Sin(w1) + 0.26f * MathF.Sin(w1 * 2f) + 0.16f * MathF.Sin(w1 * 3f) + 0.09f * MathF.Sin(w1 * 4f);
+                float horn2 = 0.42f * MathF.Sin(w2) + 0.24f * MathF.Sin(w2 * 2f) + 0.14f * MathF.Sin(w2 * 3f) + 0.08f * MathF.Sin(w2 * 4f);
+                data[i] = Math.Clamp((horn1 + horn2) * 0.48f, -0.95f, 0.95f);
+            }
+            return CreateClip("MP_Buzina", data);
         }
 
         static AudioClip BuildAirHiss(string name, float durationSeconds, float attack, float decayStart, float cutoff)
@@ -74,7 +162,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 lp += (white - lp) * cutoff;
                 float band = lp - prev * 0.65f;
                 prev = lp;
-                data[i] = Math.Clamp(band * env * 0.65f, -0.95f, 0.95f);
+                data[i] = Math.Clamp(band * env * 0.85f, -0.95f, 0.95f);
             }
             return CreateClip(name, data);
         }
@@ -91,7 +179,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 float env = Math.Max(0f, Math.Min(fadeIn, fadeOut));
                 float wave = 0.75f * MathF.Sin(2f * MathF.PI * 1080f * t)
                     + 0.25f * MathF.Sin(2f * MathF.PI * 2160f * t);
-                data[i] = wave * env * 0.35f;
+                data[i] = wave * env * 0.55f;
             }
             return CreateClip("MP_BipRe", data);
         }
@@ -99,17 +187,25 @@ namespace PBSLoaderCommonMultiplayer.Client
         static AudioClip CreateClip(string name, float[] samples)
         {
             AudioClip clip = AudioClip.Create(name, samples.Length, 1, SampleRate, false);
+            clip.SetData(new Il2CppStructArray<float>(samples), 0);
             clip.hideFlags = HideFlags.DontUnloadUnusedAsset;
-            clip.SetData((Il2CppStructArray<float>)samples, 0);
+            UnityEngine.Object.DontDestroyOnLoad(clip);
             return clip;
         }
 
         public void Dispose()
         {
             _disposed = true;
-            Destroy(ref _engine);
-            Destroy(ref _doorAir);
-            Destroy(ref _brakeAir);
+            foreach (AudioClip clip in _ownedLoaded)
+            {
+                if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
+            }
+            _ownedLoaded.Clear();
+            _byVehicle.Clear();
+            Destroy(ref _fallbackEngine);
+            Destroy(ref _fallbackHorn);
+            Destroy(ref _fallbackDoorAir);
+            Destroy(ref _fallbackBrakeAir);
             Destroy(ref _reverseBeep);
         }
 
@@ -121,29 +217,35 @@ namespace PBSLoaderCommonMultiplayer.Client
     }
 
     /// <summary>
-    /// Fontes de som 3D espacializadas de um fantoche remoto: motor proporcional à velocidade/marcha virtual, chiado
-    /// pneumático ao abrir/fechar portas ou mexer no freio de estacionamento, e bip de ré.
+    /// Fontes de som 3D espacializadas de um fantoche remoto: motor (real do mod quando disponível, com camada de
+    /// marcha lenta + aceleração), buzina contínua, chiado de portas/freio de estacionamento e bip de ré.
     /// </summary>
     internal sealed class PuppetAudio : IDisposable
     {
-        const float MaxAudibleMetres = 68f;
+        const float MaxAudibleMetres = 115f;
         const float ReverseBeepIntervalSeconds = 0.8f;
 
         readonly PuppetAudioLibrary _library;
+        readonly string _vehicleId;
         readonly Transform _engineHost;
         readonly Transform _effectsHost;
+        VehicleSoundSet? _sounds;
         AudioSource? _engineSource;
+        AudioSource? _engineRevSource;
+        AudioSource? _hornSource;
         AudioSource? _fxSource;
         bool _hasPrevState;
         byte _prevDoorsMask;
         bool _prevParkingBrake;
-        float _smoothedPitch = 0.82f;
+        float _smoothedPitch = 0.90f;
         float _smoothedVolume;
+        float _smoothedRevVolume;
         float _nextReverseBeep;
 
-        internal PuppetAudio(PuppetAudioLibrary library, Transform engineHost, Transform effectsHost)
+        internal PuppetAudio(PuppetAudioLibrary library, string vehicleId, Transform engineHost, Transform effectsHost)
         {
             _library = library;
+            _vehicleId = vehicleId;
             _engineHost = engineHost;
             _effectsHost = effectsHost;
         }
@@ -158,7 +260,9 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             if (!audible)
             {
-                if (_engineSource != null && !_engineSource.WasCollected && _engineSource.isPlaying) _engineSource.Pause();
+                PauseIfPlaying(_engineSource);
+                PauseIfPlaying(_engineRevSource);
+                StopIfPlaying(_hornSource);
                 _hasPrevState = true;
                 _prevDoorsMask = state.DoorsOpenMask;
                 _prevParkingBrake = (state.Extras & VehicleExtras.ParkingBrake) != 0;
@@ -166,32 +270,68 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
 
             EnsureSources();
-            float cabinFactor = Vista.Interna ? 0.55f : 1f;
+            float cabinFactor = Vista.Interna ? 0.65f : 1f;
             float volScale = master * cabinFactor;
+            float dt = Math.Max(0.01f, deltaSeconds);
 
-            // Motor diesel: simula trocas de marcha automática conforme a velocidade para o ronco subir e cair de giro.
-            bool engineOn = (state.Extras & VehicleExtras.EngineOn) != 0;
+            float speedMs = state.Sections.Count > 0 ? state.Sections[0].Velocity.Length() : 0f;
+            float speedKmh = speedMs * 3.6f;
+            bool engineOn = (state.Extras & VehicleExtras.EngineOn) != 0 || speedKmh > 2f;
+            float rpmRatio = VirtualRpmRatio(speedKmh);
+
             if (_engineSource != null && !_engineSource.WasCollected)
             {
                 if (engineOn)
                 {
-                    float speedMs = state.Sections.Count > 0 ? state.Sections[0].Velocity.Length() : 0f;
-                    float speedKmh = speedMs * 3.6f;
-                    float rpmRatio = VirtualRpmRatio(speedKmh);
-                    float targetPitch = 0.78f + rpmRatio * 0.92f;
-                    float targetVol = (0.28f + rpmRatio * 0.36f) * volScale;
-                    float lerp = Math.Min(1f, Math.Max(0.01f, deltaSeconds) * 8f);
+                    bool hasRev = _engineRevSource != null && !_engineRevSource.WasCollected;
+                    float targetPitch = hasRev
+                        ? 0.92f + rpmRatio * 0.45f
+                        : 0.85f + rpmRatio * 0.85f;
+                    float targetIdleVol = (hasRev ? (0.58f - rpmRatio * 0.25f) : (0.52f + rpmRatio * 0.38f)) * volScale;
+                    float lerp = Math.Min(1f, dt * 8f);
                     _smoothedPitch = Mathf.Lerp(_smoothedPitch, targetPitch, lerp);
-                    _smoothedVolume = Mathf.Lerp(_smoothedVolume, targetVol, lerp);
+                    _smoothedVolume = Mathf.Lerp(_smoothedVolume, targetIdleVol, lerp);
                     _engineSource.pitch = _smoothedPitch;
                     _engineSource.volume = _smoothedVolume;
                     if (!_engineSource.isPlaying) _engineSource.Play();
+
+                    if (hasRev)
+                    {
+                        float targetRevVol = (0.12f + rpmRatio * 0.72f) * volScale;
+                        _smoothedRevVolume = Mathf.Lerp(_smoothedRevVolume, targetRevVol, lerp);
+                        _engineRevSource!.pitch = 0.75f + rpmRatio * 0.75f;
+                        _engineRevSource.volume = _smoothedRevVolume;
+                        if (!_engineRevSource.isPlaying) _engineRevSource.Play();
+                    }
                 }
                 else
                 {
-                    _smoothedVolume = Mathf.Lerp(_smoothedVolume, 0f, Math.Min(1f, Math.Max(0.01f, deltaSeconds) * 10f));
+                    float fade = Math.Min(1f, dt * 10f);
+                    _smoothedVolume = Mathf.Lerp(_smoothedVolume, 0f, fade);
                     _engineSource.volume = _smoothedVolume;
                     if (_smoothedVolume < 0.01f && _engineSource.isPlaying) _engineSource.Stop();
+
+                    if (_engineRevSource != null && !_engineRevSource.WasCollected)
+                    {
+                        _smoothedRevVolume = Mathf.Lerp(_smoothedRevVolume, 0f, fade);
+                        _engineRevSource.volume = _smoothedRevVolume;
+                        if (_smoothedRevVolume < 0.01f && _engineRevSource.isPlaying) _engineRevSource.Stop();
+                    }
+                }
+            }
+
+            // Buzina contínua: toca enquanto o jogador remoto segurar a buzina.
+            bool horn = (state.Extras & VehicleExtras.Horn) != 0;
+            if (_hornSource != null && !_hornSource.WasCollected)
+            {
+                if (horn)
+                {
+                    _hornSource.volume = 0.88f * volScale;
+                    if (!_hornSource.isPlaying) _hornSource.Play();
+                }
+                else if (_hornSource.isPlaying)
+                {
+                    _hornSource.Stop();
                 }
             }
 
@@ -200,10 +340,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 bool parking = (state.Extras & VehicleExtras.ParkingBrake) != 0;
                 if (_hasPrevState)
                 {
-                    if (state.DoorsOpenMask != _prevDoorsMask && _library.DoorAir is { } doorClip)
-                        _fxSource.PlayOneShot(doorClip, 0.55f * volScale);
-                    if (parking != _prevParkingBrake && _library.BrakeAir is { } brakeClip)
-                        _fxSource.PlayOneShot(brakeClip, 0.50f * volScale);
+                    if (state.DoorsOpenMask != _prevDoorsMask && _sounds?.Door is { } doorClip)
+                        _fxSource.PlayOneShot(doorClip, 0.75f * volScale);
+                    if (parking != _prevParkingBrake && _sounds?.Brake is { } brakeClip)
+                        _fxSource.PlayOneShot(brakeClip, 0.70f * volScale);
                 }
                 _prevDoorsMask = state.DoorsOpenMask;
                 _prevParkingBrake = parking;
@@ -211,7 +351,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
                 if ((state.Lights & LightFlags.Reverse) != 0 && timeSeconds >= _nextReverseBeep && _library.ReverseBeep is { } beep)
                 {
-                    _fxSource.PlayOneShot(beep, 0.40f * volScale);
+                    _fxSource.PlayOneShot(beep, 0.55f * volScale);
                     _nextReverseBeep = timeSeconds + ReverseBeepIntervalSeconds;
                 }
             }
@@ -230,46 +370,91 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void EnsureSources()
         {
-            if (_engineSource == null && _engineHost != null && !_engineHost.WasCollected && _library.Engine is { } clip)
+            _sounds ??= _library.For(_vehicleId);
+            AudioMixerGroup? mixer = FindGameMixerGroup();
+
+            if (_engineSource == null && _engineHost != null && !_engineHost.WasCollected && _sounds.EngineIdle is { } idleClip)
             {
-                _engineSource = Configure3D(_engineHost.gameObject.AddComponent<AudioSource>());
-                _engineSource.clip = clip;
+                _engineSource = Configure3D(_engineHost.gameObject.AddComponent<AudioSource>(), mixer, priority: 32, minDist: 8f, maxDist: 115f);
+                _engineSource.clip = idleClip;
                 _engineSource.loop = true;
                 _engineSource.playOnAwake = false;
                 _engineSource.volume = 0f;
             }
+            if (_engineRevSource == null && _engineHost != null && !_engineHost.WasCollected && _sounds.EngineRev is { } revClip)
+            {
+                _engineRevSource = Configure3D(_engineHost.gameObject.AddComponent<AudioSource>(), mixer, priority: 34, minDist: 8f, maxDist: 115f);
+                _engineRevSource.clip = revClip;
+                _engineRevSource.loop = true;
+                _engineRevSource.playOnAwake = false;
+                _engineRevSource.volume = 0f;
+            }
+            if (_hornSource == null && _effectsHost != null && !_effectsHost.WasCollected && _sounds.Horn is { } hornClip)
+            {
+                _hornSource = Configure3D(_effectsHost.gameObject.AddComponent<AudioSource>(), mixer, priority: 20, minDist: 12f, maxDist: 140f);
+                _hornSource.clip = hornClip;
+                _hornSource.loop = true;
+                _hornSource.playOnAwake = false;
+                _hornSource.volume = 0f;
+            }
             if (_fxSource == null && _effectsHost != null && !_effectsHost.WasCollected)
             {
-                _fxSource = Configure3D(_effectsHost.gameObject.AddComponent<AudioSource>());
+                _fxSource = Configure3D(_effectsHost.gameObject.AddComponent<AudioSource>(), mixer, priority: 40, minDist: 7f, maxDist: 90f);
                 _fxSource.loop = false;
                 _fxSource.playOnAwake = false;
             }
         }
 
-        static AudioSource Configure3D(AudioSource source)
+        static AudioMixerGroup? FindGameMixerGroup()
+        {
+            Transform? root = Veiculo.Raiz;
+            if (root == null || root.WasCollected) return null;
+            foreach (AudioSource src in root.GetComponentsInChildren<AudioSource>(true))
+            {
+                if (src != null && src.outputAudioMixerGroup != null) return src.outputAudioMixerGroup;
+            }
+            return null;
+        }
+
+        // Prioridade baixa numérica (20..40) evita que as ~40 camadas de som do ônibus local silenciem o fantoche no limite de vozes do Unity.
+        static AudioSource Configure3D(AudioSource source, AudioMixerGroup? mixer, int priority, float minDist, float maxDist)
         {
             source.spatialBlend = 1f;
             source.rolloffMode = AudioRolloffMode.Logarithmic;
-            source.minDistance = 4.5f;
-            source.maxDistance = 65f;
-            source.dopplerLevel = 0.35f;
+            source.minDistance = minDist;
+            source.maxDistance = maxDist;
+            source.dopplerLevel = 0.2f;
+            source.priority = priority;
+            if (mixer != null) source.outputAudioMixerGroup = mixer;
             return source;
+        }
+
+        static void PauseIfPlaying(AudioSource? source)
+        {
+            if (source != null && !source.WasCollected && source.isPlaying) source.Pause();
+        }
+
+        static void StopIfPlaying(AudioSource? source)
+        {
+            if (source != null && !source.WasCollected && source.isPlaying) source.Stop();
         }
 
         public void Dispose()
         {
-            if (_engineSource != null && !_engineSource.WasCollected)
+            DestroySource(ref _engineSource);
+            DestroySource(ref _engineRevSource);
+            DestroySource(ref _hornSource);
+            DestroySource(ref _fxSource);
+        }
+
+        static void DestroySource(ref AudioSource? source)
+        {
+            if (source != null && !source.WasCollected)
             {
-                _engineSource.Stop();
-                UnityEngine.Object.Destroy(_engineSource);
+                source.Stop();
+                UnityEngine.Object.Destroy(source);
             }
-            if (_fxSource != null && !_fxSource.WasCollected)
-            {
-                _fxSource.Stop();
-                UnityEngine.Object.Destroy(_fxSource);
-            }
-            _engineSource = null;
-            _fxSource = null;
+            source = null;
         }
     }
 }

@@ -50,12 +50,13 @@ namespace PBSLoaderCommonMultiplayer.Tests.Sync
                 ParkingBrake = true,
                 Wipers = true,
                 EngineOn = true,
+                Horn = true,
                 Passengers = 300,
                 Steering = -0.5f,
             };
             LocalVehicleState state = VehicleSignals.Compose(signals, new SectionPose[0]);
             Assert.Equal(0b101, state.DoorsOpenMask);
-            Assert.Equal(VehicleExtras.ParkingBrake | VehicleExtras.Wipers | VehicleExtras.EngineOn, state.Extras);
+            Assert.Equal(VehicleExtras.ParkingBrake | VehicleExtras.Wipers | VehicleExtras.EngineOn | VehicleExtras.Horn, state.Extras);
             Assert.Equal(255, state.Passengers);
             Assert.Equal(-64, state.Steering);
             Assert.Equal(0, VehicleSignals.Compose(signals with { Passengers = -3 }, new SectionPose[0]).Passengers);

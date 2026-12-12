@@ -11,7 +11,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// </summary>
     internal sealed class PuppetDoors
     {
-        const float OpenAngleDegrees = 82f;
+        const float OpenAngleDegrees = 85f;
         const float OpenSpeedPerSecond = 0.85f;
 
         sealed class DoorLeaf
@@ -101,10 +101,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                     float hingeY = leaf.CenterInSection.y;
                     float hingeZ = isFrontLeaf ? leaf.MaxInSection.z : leaf.MinInSection.z;
 
-                    // Sistema mão-esquerda do Unity: +Y gira -Z em direção a -X (para dentro nas portas direitas).
+                    // Sistema mão-esquerda do Unity: nas portas direitas, -Y na folha dianteira (maxZ) e +Y na traseira (minZ)
+                    // abrem para fora (+X), igual ao anim_rotate_1=-90 / anim_rotate_2=90 dos mods clássicos.
                     leaf.OpenSign = leaf.Info.IsLeft
-                        ? (isFrontLeaf ? -1f : 1f)
-                        : (isFrontLeaf ? 1f : -1f);
+                        ? (isFrontLeaf ? 1f : -1f)
+                        : (isFrontLeaf ? -1f : 1f);
 
                     Transform container = containers[leaf.Section].transform;
                     var pivotObj = new GameObject($"Porta_{(leaf.Info.IsLeft ? "L" : "R")}{leaf.Info.DoorNumber}x{leaf.Info.Leaf}");

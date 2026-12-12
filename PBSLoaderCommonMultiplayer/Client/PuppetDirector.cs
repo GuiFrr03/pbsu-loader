@@ -23,7 +23,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly VisualLibrary _library;
         readonly VisualSkinLibrary _skins;
         readonly VisualSignLibrary _signs;
-        readonly PuppetAudioLibrary _audio = new();
+        readonly PuppetAudioLibrary _audio;
         readonly FrameBudgetQueue _work;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
         readonly List<RemotePuppet> _ordered = new();
@@ -41,6 +41,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _library = new VisualLibrary(content, content.ContentRoot, _work);
             _skins = new VisualSkinLibrary(content, content.ContentRoot, _work);
             _signs = new VisualSignLibrary(content, _work);
+            _audio = new PuppetAudioLibrary(content);
             roster.PlayerRemoved += Remove;
             roster.PlayerVehicleChanged += Remove;
             roster.PlayerSignChanged += OnSignChanged;

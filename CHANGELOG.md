@@ -2,6 +2,16 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.3.2 (2026-12-12)
+
+Correções de animação de portas e sons 3D dos outros jogadores (compatível com servidores já publicados):
+
+- **Portas abrindo para fora (`PuppetDoors`):** inverte o sentido de giro das folhas (`-85°` na dianteira e `+85°` na traseira nas portas direitas, espelhado nas esquerdas), acompanhando a convenção `anim_rotate_1=-90 / anim_rotate_2=90` dos ônibus clássicos.
+- **Sons reais do motor, buzina e prioridade FMOD (`ClassicBusSounds` / `PuppetAudio` / `LocalVehicleCapture`):**
+  - Sincroniza o sinal da buzina (`VehicleExtras.Horn`, compatível na rede sem atualizar o servidor) e reproduz buzina contínua em 3D enquanto o outro jogador buzinar.
+  - Carrega automaticamente os áudios reais do mod (`sounds1`: motor externo em marcha lenta + aceleração, `[horn]`, `[rightDoor1Open]`, `[parkingBrakeOn]`) quando o ônibus está presente no disco, com fallback procedural mais audível (motor diesel em 85 Hz + harmônicos e buzina pneumática dupla 349/440 Hz).
+  - Define prioridade alta (`20..40`) e o `AudioMixerGroup` do jogo nas fontes 3D para que as ~40 camadas de som do ônibus local não silenciem os veículos remotos no limite de vozes do Unity.
+
 ## PBSLoaderCommonMultiplayer 0.3.1 / mp-servidor 0.4.1 (2026-12-12)
 
 Correção para mapas e ônibus com nomes longos ou texturas acima do limite `MAX_PATH` do Windows:

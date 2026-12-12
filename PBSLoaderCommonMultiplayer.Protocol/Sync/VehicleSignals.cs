@@ -26,7 +26,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
         bool EngineOn,
         IReadOnlyList<bool> DoorsOpen,
         int Passengers,
-        float Steering);
+        float Steering,
+        bool Horn = false);
 
     /// <summary>Traduz os sinais do jogo para os campos do snapshot.</summary>
     public static class VehicleSignals
@@ -72,6 +73,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
             if (s.ParkingBrake) extras |= VehicleExtras.ParkingBrake;
             if (s.Wipers) extras |= VehicleExtras.Wipers;
             if (s.EngineOn) extras |= VehicleExtras.EngineOn;
+            if (s.Horn) extras |= VehicleExtras.Horn;
             return extras;
         }
 
