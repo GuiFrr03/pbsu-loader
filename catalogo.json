@@ -56,6 +56,19 @@
       "obrigatorio": true,
       "dependencias": ["PBSLoaderCommonUtils", "PBSLoaderCommonInterface"],
       "versoesDoJogo": ["307"]
+    },
+    {
+      "id": "PBSLoaderCommonMultiplayer",
+      "nome": "PBSLoaderCommonMultiplayer",
+      "autor": "nzrn",
+      "descricao": "Multiplayer dedicado para ônibus clássicos: lista de servidores com descoberta na rede local e identidade criptográfica (TOFU), download isolado de mapa e ônibus com retomada, sincronização em tempo real com LOD progressivo (LOD2/LOD1/LOD0) e cache visual LRU.",
+      "estado": "testado",
+      "repo": "Sebola3461/pbsu-loader",
+      "tag": "pbsloadercommonmultiplayer-v",
+      "arquivo": "PBSLoaderCommonMultiplayer.zip",
+      "obrigatorio": true,
+      "dependencias": ["PBSLoaderCommonUtils", "PBSLoaderCommonInterface"],
+      "versoesDoJogo": ["307"]
     }
   ]
 }

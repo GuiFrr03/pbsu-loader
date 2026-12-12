@@ -9,19 +9,35 @@ namespace PBSLoaderCommonInterface
     /// <summary>Glifos da fonte de ícones expostos para ações de tela cheia e modais.</summary>
     public static class Icones
     {
+        /// <summary>Sinal de mais (adicionar).</summary>
         public const string Adicionar = Ico.Adicionar;
+        /// <summary>Setas circulares (atualizar).</summary>
         public const string Atualizar = Ico.Atualizar;
+        /// <summary>Lixeira (excluir).</summary>
         public const string Excluir = Ico.Excluir;
+        /// <summary>Estrela (favorito).</summary>
         public const string Estrela = Ico.Estrela;
+        /// <summary>Triângulo de aviso.</summary>
         public const string Alerta = Ico.Alerta;
+        /// <summary>Cadeado (acesso protegido).</summary>
         public const string Cadeado = Ico.Cadeado;
+        /// <summary>Globo (rede / servidor).</summary>
         public const string Globo = Ico.Globo;
+        /// <summary>Ônibus.</summary>
         public const string Onibus = Ico.Onibus;
+        /// <summary>Marca de visto (confirmar).</summary>
         public const string Marca = Ico.Marca;
+        /// <summary>X (fechar / cancelar).</summary>
         public const string Fechar = Ico.Fechar;
     }
 
     /// <summary>Cartão estruturado mostrado no centro da <see cref="TelaCheia"/> quando não há imagem de prévia.</summary>
+    /// <param name="Trilha">Etiqueta curta no topo do cartão (ex.: "Favorito", "Mapa obrigatório").</param>
+    /// <param name="Titulo">Título principal em destaque.</param>
+    /// <param name="Subtitulo">Linha secundária logo abaixo do título.</param>
+    /// <param name="Indicadores">Pares de rótulo e valor mostrados em cartões lado a lado.</param>
+    /// <param name="Destaque">Faixa opcional no rodapé do cartão com observação ou alerta.</param>
+    /// <param name="Alerta">Quando verdadeiro, destaca a faixa de rodapé com a cor de alerta.</param>
     public sealed record ResumoCentral(
         string Trilha,
         string Titulo,

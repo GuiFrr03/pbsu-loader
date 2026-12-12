@@ -2,6 +2,27 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.1.0 (2026-12-11)
+
+Primeira versão pública (v1) do **Multiplayer** dedicado para o Proton Bus Simulator (versão 307 + MelonLoader 0.7.3):
+
+- **Fluxo completo no menu principal (`Multiplayer`):**
+  - **Servidores:** favoritos, descoberta na rede local (com deduplicação de interfaces), modal para adicionar endereço com validação ao digitar, cartão central de resumo (situação, jogadores, ping, acesso e identidade TOFU) e gerenciamento de favoritos e nome do jogador.
+  - **Conteúdo do servidor e escolha do ônibus:** download isolado em `UserData` (sem alterar os mods do jogador), reaproveitamento de arquivos locais, conferência por SHA-256, progresso com cancelar/retomar, confirmação acima de 100 MB, prévia de imagem dos ônibus e entrada direta na tela de linha.
+- **Sincronização em tempo real e fantoches com LOD progressivo:**
+  - Sincronização de posições (incluindo articulados/biarticulados e origem flutuante do jogo), direção, portas, luzes e lotação.
+  - Troca progressiva sem piscar (`Holograma → LOD2 → LOD1 → LOD0 + passageiros genéricos → Oculto`) com orçamento por quadro, cache visual LRU (`CacheVisualMB`, `MaximoLod0`) e painel de jogadores (`Ctrl+Alt+J`).
+- **Segurança (Protocolo v3 + TOFU):** identidade criptográfica do servidor em ECDSA P-256 assinando consultas e entradas, com alerta e confirmação explícita em caso de troca de chave.
+- **Servidor dedicado (`mp-servidor`):** incluso como pacote `mp-servidor-0.1.0.zip` com `preparar`, HTTP estático (ou CDN via `url_base`), redução automática de taxa em multidões (10 Hz acima de 12 jogadores próximos) e guia `LEIA-ME.md`.
+
+## PBSLoaderCommonInterface 0.10.0 (2026-12-11)
+
+Extensões aditivas na API de telas cheias para o redesign de UI/UX do multiplayer:
+
+- **`Telas.PedirTexto(...)` e `Telas.FecharModal()`:** janela modal com campo de texto focado automaticamente, ícone opcional, validação ao digitar, botão de confirmar desabilitado enquanto inválido e suporte a `Enter`/`Esc`.
+- **`ResumoCentral` e `TelaCheia.Resumo(...)`:** cartão estruturado no centro do visor (trilha, título, subtítulo, indicadores e faixa de destaque/alerta) exibido quando não há imagem de prévia.
+- **`TelaCheia.AcaoDaLista(...)` e `Icones`:** barra horizontal de botões com ícones e destaque primário/secundário abaixo da lista.
+
 ## PBSLoaderCommonUtils 2.2.1 (2026-12-11)
 
 - **`Sdk.Fase`:** o menu principal (cena `cenaCARREGA0`) passa a dar `Menu`. Antes ele dava `Carregando`, e `FaseMudou(Menu)` nunca disparava no jogo 307.
