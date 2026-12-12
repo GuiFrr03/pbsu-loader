@@ -72,15 +72,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             screen.Trilha = "Multiplayer";
             screen.Etapas = ServerScreen.Steps;
             screen.Etapa = 1;
-            screen.Lista(Rows, r => r.Name, r => Select(r, false), r => r == SelectedContent, r => RowSummary(r),
+            screen.Lista(Rows, r => r.Name, r => Select(r, false), r => r == SelectedContent, r => ContentListSummary(r),
                     "O servidor não oferece nada.")
                 .Situacao(() => Session?.LoadingCatalog == true ? "Lendo o conteúdo do servidor…" : null, () => Session?.CatalogError,
                     () => Session?.LoadCatalog())
                 .Previa(() => PreviewOf(SelectedContent), () => PreviewNote(SelectedContent))
+                .Resumo(() => BuildContentHero(SelectedContent), "Visão geral")
                 .Voltar(back)
                 .Avancar(() => MapActionLabel(), () => MapActionEnabled(), MapAction)
                 .Status(() => MapStatus());
-            BuildItemDetails(screen.Detalhes, () => SelectedContent);
+            BuildContentDetails(screen.Detalhes);
             return screen;
         }
 
@@ -93,14 +94,15 @@ namespace PBSLoaderCommonMultiplayer.Client
             screen.Lista(VehicleRows, r => r.Name, r => Select(r, true), r => r == SelectedVehicle, r => RowSummary(r),
                     "O servidor não oferece ônibus.", busca: true)
                 .Previa(() => PreviewOf(SelectedVehicle), () => PreviewNote(SelectedVehicle))
+                .Resumo(() => BuildContentHero(SelectedVehicle), "Prévia")
                 .Voltar(() => Content.Abrir())
                 .Avancar(() => VehicleActionLabel(), () => VehicleActionEnabled(), VehicleAction)
                 .Status(() => VehicleStatus());
-            BuildItemDetails(screen.Detalhes, () => SelectedVehicle);
+            BuildVehicleDetails(screen.Detalhes);
             return screen;
         }
 
-        void BuildItemDetails(Painel details, Func<ContentRow?> row)
+        void BuildContentDetails(Painel details)
         {
             details.Se(() => Session?.Catalog != null)
                 .Secao("Servidor")
@@ -108,20 +110,101 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Valor("Mapa", () => Session!.Catalog!.Map.Name)
                 .Valor("Ônibus", () => Session!.Catalog!.Vehicles.Count.ToString(CultureInfo.InvariantCulture))
                 .FimSe()
-                .Se(() => row() != null && Session != null)
-                .Secao("Item")
-                .Valor("Nome", () => row()!.Name)
-                .Valor("Tamanho", () => Bytes(row()!.TotalBytes))
-                .Valor("Situação", () => RowSummary(row()!))
+                .Se(() => SelectedContent != null && Session != null)
+                .Secao("Selecionado")
+                .Valor("Tipo", () => SelectedContent!.Kind == ContentKind.Map ? "Mapa obrigatório" : "Ônibus")
+                .Valor("Tamanho", () => Bytes(SelectedContent!.TotalBytes))
+                .Valor("Situação", () => RowSummary(SelectedContent!))
                 .FimSe()
-                .Se(() => row()?.Vehicle != null)
-                .Valor("Pinturas", () => row()!.Vehicle!.Skins.Count.ToString(CultureInfo.InvariantCulture))
-                .Valor("Autor", () => row()!.Vehicle!.AuthorUrl ?? "—")
+                .Se(() => SelectedContent?.Vehicle != null)
+                .Valor("Pinturas", () => SelectedContent!.Vehicle!.Skins.Count.ToString(CultureInfo.InvariantCulture))
                 .FimSe()
-                .Se(() => row() != null && StateOf(row()!)?.Downloading == true)
-                .Barra("Progresso", () => StateOf(row()!)!.Progress, () => Progress(StateOf(row()!)!))
-                .Botao("Download", () => ContentSession.CancelDownload(StateOf(row()!)!), "Cancelar")
+                .Se(() => !string.IsNullOrWhiteSpace(SelectedContent?.Vehicle?.AuthorUrl))
+                .Valor("Autor", () => SelectedContent!.Vehicle!.AuthorUrl!)
                 .FimSe();
+            BuildDownloadSection(details, () => SelectedContent);
+        }
+
+        void BuildVehicleDetails(Painel details)
+        {
+            details.Se(() => SelectedVehicle != null && Session != null)
+                .Secao("Ônibus selecionado")
+                .Valor("Nome", () => SelectedVehicle!.Name)
+                .Valor("Tamanho", () => Bytes(SelectedVehicle!.TotalBytes))
+                .Valor("Pinturas", () => SelectedVehicle!.Vehicle!.Skins.Count.ToString(CultureInfo.InvariantCulture))
+                .Valor("Situação", () => RowSummary(SelectedVehicle!))
+                .FimSe()
+                .Se(() => !string.IsNullOrWhiteSpace(SelectedVehicle?.Vehicle?.AuthorUrl))
+                .Valor("Autor", () => SelectedVehicle!.Vehicle!.AuthorUrl!)
+                .FimSe();
+            BuildDownloadSection(details, () => SelectedVehicle);
+        }
+
+        void BuildDownloadSection(Painel details, Func<ContentRow?> row)
+        {
+            details.Se(() => row() != null && StateOf(row()!)?.Downloading == true)
+                .Secao("Download")
+                .Barra("Progresso", () => StateOf(row()!)!.Progress, () => Progress(StateOf(row()!)!))
+                .Botoes(("Cancelar download", () => ContentSession.CancelDownload(StateOf(row()!)!)))
+                .FimSe();
+        }
+
+        ResumoCentral? BuildContentHero(ContentRow? row)
+        {
+            if (row == null) return null;
+            ItemState? state = StateOf(row);
+            string kind = row.Kind == ContentKind.Map ? "Mapa obrigatório" : "Ônibus do servidor";
+            string subtitle = Session?.Catalog != null ? $"Servidor: {Session.Catalog.ServerName}" : "";
+            string thirdLabel = row.Kind == ContentKind.Map ? "Ônibus" : "Pinturas";
+            string thirdValue = row.Kind == ContentKind.Map
+                ? Session?.Catalog?.Vehicles.Count.ToString(CultureInfo.InvariantCulture) ?? "—"
+                : row.Vehicle?.Skins.Count.ToString(CultureInfo.InvariantCulture) ?? "—";
+
+            (string, string)[] metrics =
+            {
+                ("Tamanho", Bytes(row.TotalBytes)),
+                ("Situação", ShortState(row, state)),
+                (thirdLabel, thirdValue),
+            };
+
+            string? highlight;
+            bool alert = false;
+            if (state?.Error != null)
+            {
+                alert = true;
+                highlight = state.Error;
+            }
+            else if (row.Kind == ContentKind.Map)
+            {
+                highlight = state?.Installed == true
+                    ? "Mapa instalado na pasta do multiplayer. Avance para escolher o ônibus."
+                    : "O mapa do servidor é obrigatório para entrar. Os arquivos ficam isolados em UserData e não alteram seus mods.";
+            }
+            else
+            {
+                string note = PreviewNote(row);
+                highlight = string.IsNullOrWhiteSpace(note) ? RowSummary(row) : note;
+            }
+
+            return new ResumoCentral(kind, row.Name, subtitle, metrics, highlight, alert);
+        }
+
+        string ContentListSummary(ContentRow row)
+        {
+            string kind = row.Kind == ContentKind.Map ? "Mapa" : "Ônibus";
+            return $"{kind} · {RowSummary(row)}";
+        }
+
+        static string ShortState(ContentRow row, ItemState? state)
+        {
+            if (state == null) return "Disponível";
+            if (state.Downloading) return $"{(int)(state.Progress * 100)}%";
+            if (state.Error != null) return "Erro";
+            if (state.Installed) return "Instalado";
+            if (state.Planning) return "Conferindo…";
+            if (state.Plan == null) return "Pendente";
+            long download = state.Plan.Fetch.BytesToDownload;
+            return download == 0 ? "Pronto" : "Baixar " + Bytes(download);
         }
 
         ItemState? StateOf(ContentRow row) => Session?.State(row.ManifestSha256);

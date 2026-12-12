@@ -6,6 +6,30 @@ using UnityEngine.UI;
 
 namespace PBSLoaderCommonInterface
 {
+    /// <summary>Glifos da fonte de ícones expostos para ações de tela cheia e modais.</summary>
+    public static class Icones
+    {
+        public const string Adicionar = Ico.Adicionar;
+        public const string Atualizar = Ico.Atualizar;
+        public const string Excluir = Ico.Excluir;
+        public const string Estrela = Ico.Estrela;
+        public const string Alerta = Ico.Alerta;
+        public const string Cadeado = Ico.Cadeado;
+        public const string Globo = Ico.Globo;
+        public const string Onibus = Ico.Onibus;
+        public const string Marca = Ico.Marca;
+        public const string Fechar = Ico.Fechar;
+    }
+
+    /// <summary>Cartão estruturado mostrado no centro da <see cref="TelaCheia"/> quando não há imagem de prévia.</summary>
+    public sealed record ResumoCentral(
+        string Trilha,
+        string Titulo,
+        string Subtitulo,
+        IReadOnlyList<(string Rotulo, string Valor)> Indicadores,
+        string Destaque = null,
+        bool Alerta = false);
+
     /// <summary>
     /// Tela cheia de um mod, no visual das telas de seleção do "Iniciar jogo": cabeçalho com migalha e etapas, lista à
     /// esquerda (busca, setas do teclado e estados de carregando, erro e vazio), prévia ao centro, detalhes e ação
@@ -34,9 +58,11 @@ namespace PBSLoaderCommonInterface
         internal bool ComBusca;
         internal Func<string> Carregando, Erro;
         internal Action TentarDeNovo;
-        internal readonly List<(string rotulo, string icone, Action acao)> AcoesDaLista = new();
+        internal readonly List<(string rotulo, string icone, Action acao, bool destaque)> AcoesDaLista = new();
         internal Func<Texture> Imagem;
         internal Func<string> NotaDaPrevia;
+        internal Func<ResumoCentral> ResumoCentro;
+        internal string TituloVisor = "Prévia";
         internal Action AoVoltar;
         internal string RotuloVoltar = "Voltar";
         internal Func<string> RotuloAvancar;
@@ -96,19 +122,27 @@ namespace PBSLoaderCommonInterface
             return this;
         }
 
-        /// <summary>Botão abaixo da lista (ex.: "Adicionar por endereço", "Atualizar").</summary>
-        public TelaCheia AcaoDaLista(string rotulo, Action acao, string icone = null)
+        /// <summary>Botão na barra de ações abaixo da lista (ex.: "Adicionar", "Atualizar").</summary>
+        public TelaCheia AcaoDaLista(string rotulo, Action acao, string icone = null, bool destaque = false)
         {
             if (acao == null) throw new ArgumentNullException(nameof(acao));
-            AcoesDaLista.Add((rotulo, icone, acao));
+            AcoesDaLista.Add((rotulo, icone, acao, destaque));
             return this;
         }
 
-        /// <summary>Imagem do centro, ajustada ao espaço sem distorcer; sem imagem, mostra <paramref name="nota"/>.</summary>
+        /// <summary>Imagem do centro, ajustada ao espaço sem distorcer; sem imagem, mostra <see cref="Resumo"/> ou <paramref name="nota"/>.</summary>
         public TelaCheia Previa(Func<Texture> imagem, Func<string> nota = null)
         {
             Imagem = imagem;
             NotaDaPrevia = nota;
+            return this;
+        }
+
+        /// <summary>Cartão estruturado no centro quando não há imagem de prévia, com título, indicadores e destaque.</summary>
+        public TelaCheia Resumo(Func<ResumoCentral> resumo, string tituloVisor = null)
+        {
+            ResumoCentro = resumo;
+            if (!string.IsNullOrEmpty(tituloVisor)) TituloVisor = tituloVisor;
             return this;
         }
 
@@ -179,6 +213,7 @@ namespace PBSLoaderCommonInterface
         static readonly System.Collections.Concurrent.ConcurrentQueue<Action> _fila = new();
         static GameObject _canvas, _modal;
         static Action _confirmar, _cancelar;
+        static Func<bool> _podeConfirmar;
         static int _quadroDaUltimaTroca = -1;
 
         internal static TelaCheia Atual { get; private set; }
@@ -218,9 +253,96 @@ namespace PBSLoaderCommonInterface
             Kit.Tam(Kit.NovoBotao(botoes, rotuloConfirmar ?? "Confirmar", Ico.Marca, Estilo.Primario, Aceitar, 44).btn, 220, 44);
             _confirmar = confirmar;
             _cancelar = cancelar;
+            _podeConfirmar = null;
             MarcarTroca();
             Anim.Aparecer(_modal, janela);
         }
+
+        /// <summary>
+        /// Janela modal com um campo de texto e validação ao digitar. Enter confirma quando válido e Esc cancela.
+        /// </summary>
+        public static void PedirTexto(string titulo, string texto, string dica, string valorInicial, string rotuloConfirmar,
+            Func<string, string> validar, Action<string> confirmar, Action cancelar = null, string icone = null)
+        {
+            if (confirmar == null) throw new ArgumentNullException(nameof(confirmar));
+            FecharConfirmacao();
+            Canvas();
+            var janela = Kit.Modal(_canvas.transform, 560, out _modal);
+            var t = Kit.Texto(janela, titulo ?? "", 22, Theme.Texto, true);
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            if (!string.IsNullOrEmpty(texto))
+            {
+                var corpo = Kit.Texto(janela, texto, 14, Theme.TextoDim);
+                corpo.font = Theme.TextoCorrido;
+                corpo.horizontalOverflow = HorizontalWrapMode.Wrap;
+                corpo.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+
+            string atual = valorInicial ?? "";
+            Text erroTxt = null;
+            Kit.Botao btnConfirmar = null;
+            bool alterado = !string.IsNullOrEmpty(atual);
+
+            string ValidarAtual()
+            {
+                if (validar == null) return null;
+                try { return validar(atual); }
+                catch (Exception e) { MelonLoader.MelonLogger.Warning("[Telas] validação: " + e.Message); return "Valor inválido."; }
+            }
+
+            void AtualizarEstado()
+            {
+                string err = ValidarAtual();
+                bool valido = err == null;
+                if (btnConfirmar != null) btnConfirmar.Interagivel(valido);
+                if (erroTxt != null)
+                {
+                    bool mostrarErro = alterado && err != null;
+                    if (erroTxt.gameObject.activeSelf != mostrarErro) erroTxt.gameObject.SetActive(mostrarErro);
+                    if (mostrarErro && erroTxt.text != err) erroTxt.text = err;
+                }
+            }
+
+            var campo = Kit.Campo(janela, dica ?? "", s =>
+            {
+                atual = s ?? "";
+                alterado = true;
+                AtualizarEstado();
+            }, null, icone);
+            campo.text = atual;
+            Kit.Tam(campo, -1, 44);
+
+            erroTxt = Kit.Texto(janela, "", 13, Theme.Acento);
+            erroTxt.font = Theme.TextoCorrido;
+            erroTxt.horizontalOverflow = HorizontalWrapMode.Wrap;
+            erroTxt.verticalOverflow = VerticalWrapMode.Overflow;
+            erroTxt.gameObject.SetActive(false);
+
+            var botoes = Kit.Novo("Botoes", janela);
+            Kit.Linha(botoes, 12);
+            Kit.Tam(botoes, -1, 44);
+            Kit.Tam(Kit.NovoBotao(botoes, "Cancelar", Ico.Fechar, Estilo.Secundario, Cancelar, 44).btn, 190, 44);
+            btnConfirmar = Kit.NovoBotao(botoes, rotuloConfirmar ?? "Confirmar", Ico.Marca, Estilo.Primario, Aceitar, 44);
+            Kit.Tam(btnConfirmar.btn, -1, 44, 1);
+
+            _podeConfirmar = () =>
+            {
+                alterado = true;
+                AtualizarEstado();
+                return ValidarAtual() == null;
+            };
+            _confirmar = () => confirmar(atual);
+            _cancelar = cancelar;
+            AtualizarEstado();
+            MarcarTroca();
+            Anim.Aparecer(_modal, janela);
+            campo.Select();
+            campo.ActivateInputField();
+        }
+
+        /// <summary>Fecha o modal aberto por <see cref="Confirmar"/> ou <see cref="PedirTexto"/>, se houver.</summary>
+        public static void FecharModal() => FecharConfirmacao();
 
         /// <summary>
         /// Roda <paramref name="acao"/> na thread principal, no próximo quadro. Pode ser chamada de qualquer thread (fim de
@@ -274,7 +396,11 @@ namespace PBSLoaderCommonInterface
             _canvas.AddComponent<GraphicRaycaster>();
         }
 
-        static void Aceitar() => Responder(_confirmar);
+        static void Aceitar()
+        {
+            if (_podeConfirmar != null && !_podeConfirmar()) return;
+            Responder(_confirmar);
+        }
 
         static void Cancelar() => Responder(_cancelar);
 
@@ -291,6 +417,7 @@ namespace PBSLoaderCommonInterface
             if (_modal != null && !_modal.WasCollected) UnityEngine.Object.Destroy(_modal);
             _modal = null;
             _confirmar = _cancelar = null;
+            _podeConfirmar = null;
             MarcarTroca();
         }
 
@@ -311,9 +438,14 @@ namespace PBSLoaderCommonInterface
                 catch (Exception e) { MelonLoader.MelonLogger.Warning("[Telas] ação na thread principal: " + e.Message); }
             }
             PBSLoaderCommonUtils.Entrada.Mouse.Soltar("TelaCheia", Atual != null || ConfirmacaoAberta);
-            if (TelaMods.Aberta || CampoEmFoco() || _quadroDaUltimaTroca == Time.frameCount) return;
-            if (ConfirmacaoAberta) TeclasDaConfirmacao();
-            else if (Atual?.Vista != null) TeclasDaTela(Atual);
+            if (TelaMods.Aberta || _quadroDaUltimaTroca == Time.frameCount) return;
+            if (ConfirmacaoAberta)
+            {
+                TeclasDaConfirmacao();
+                return;
+            }
+            if (CampoEmFoco()) return;
+            if (Atual?.Vista != null) TeclasDaTela(Atual);
         }
 
         static void TeclasDaConfirmacao()

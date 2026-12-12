@@ -233,12 +233,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
             if (asked != null)
             {
                 Apply(asked, response, now - asked.SentAtMs);
+                if (asked.Origin == ServerOrigin.Favorite) RemoveLanDuplicates(asked);
                 return true;
             }
             if (_broadcastToken == 0 || response.Token != _broadcastToken || now - _broadcastSentAtMs > QueryTimeoutMs) return false;
             ServerEntry? known = _entries.FirstOrDefault(e => source.Equals(e.EndPoint));
             if (known == null)
             {
+                // Um servidor local responde por várias interfaces (loopback, LAN, virtual) com a mesma chave e porta.
+                if (HasEntryWithSameIdentity(response, source.Port)) return false;
                 if (_entries.Count(e => e.Origin == ServerOrigin.Lan) >= MaxLanEntries) return false;
                 known = new ServerEntry(new ServerAddress(source.Address.ToString(), source.Port), ServerOrigin.Lan) { EndPoint = source };
                 _entries.Add(known);
@@ -246,6 +249,23 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
             known.Pending = false;
             Apply(known, response, now - _broadcastSentAtMs);
             return true;
+        }
+
+        bool HasEntryWithSameIdentity(InfoResponse response, int port)
+        {
+            if (response.ProtocolVersion != ProtocolLimits.Version) return false;
+            return _entries.Any(e => e.Address.Port == port
+                && e.Info is { ProtocolVersion: ProtocolLimits.Version } info
+                && info.ServerPublicKey.AsSpan().SequenceEqual(response.ServerPublicKey));
+        }
+
+        void RemoveLanDuplicates(ServerEntry favorite)
+        {
+            if (favorite.Info is not { ProtocolVersion: ProtocolLimits.Version } info) return;
+            _entries.RemoveAll(e => e.Origin == ServerOrigin.Lan
+                && e.Address.Port == favorite.Address.Port
+                && e.Info is { ProtocolVersion: ProtocolLimits.Version } other
+                && other.ServerPublicKey.AsSpan().SequenceEqual(info.ServerPublicKey));
         }
 
         /// <summary>Marca como sem resposta as consultas vencidas. Chamar a cada quadro.</summary>

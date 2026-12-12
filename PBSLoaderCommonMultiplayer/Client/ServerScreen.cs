@@ -109,12 +109,56 @@ namespace PBSLoaderCommonMultiplayer.Client
             return null;
         }
 
+        internal void SaveSelectedAsFavorite()
+        {
+            if (Selected == null || Selected.Origin == ServerOrigin.Favorite) return;
+            if (!Servers.AddFavorite(Selected.Address.ToString(), out ServerEntry? entry, out string? error))
+            {
+                if (error != null) NotifyAddressRejected(error);
+                return;
+            }
+            Selected = entry;
+            SaveFavorites();
+        }
+
         internal void RemoveSelected()
         {
             if (Selected == null) return;
             Servers.Remove(Selected);
             Selected = null;
             SaveFavorites();
+        }
+
+        internal void OpenAddServerModal()
+        {
+            Telas.PedirTexto(
+                "Adicionar servidor",
+                "Digite o endereço do servidor para salvar nos favoritos.\nSem porta, usa a porta padrão 7777.",
+                "ex.: jogar.exemplo.com ou 192.168.0.10:7777",
+                "",
+                "Adicionar",
+                ValidateNewAddress,
+                text =>
+                {
+                    if (!Servers.AddFavorite(text, out ServerEntry? entry, out string? error))
+                    {
+                        if (error != null) NotifyAddressRejected(error);
+                        return;
+                    }
+                    Selected = entry;
+                    SaveFavorites();
+                },
+                icone: Icones.Globo);
+        }
+
+        string? ValidateNewAddress(string? text)
+        {
+            if (!ServerAddress.TryParse(text, out ServerAddress? address, out string? error)) return error;
+            if (Servers.Entries.Any(e => e.Origin == ServerOrigin.Favorite && e.Address == address))
+                return "Esse servidor já está nos favoritos.";
+            if (Servers.Entries.Count(e => e.Origin == ServerOrigin.Favorite) >= ServerList.MaxFavorites)
+                return $"A lista já tem {ServerList.MaxFavorites} favoritos; remova algum antes.";
+            return null;
         }
 
         void SaveFavorites() => _saved.Gravar(FavoritesKey, Servers.FavoriteTexts.ToArray());
@@ -149,10 +193,12 @@ namespace PBSLoaderCommonMultiplayer.Client
             screen.Etapas = Steps;
             screen.Etapa = 0;
             screen.Lista(() => Servers.Entries, e => e.Info?.ServerName ?? e.Address.ToString(), e => Selected = e, e => e == Selected,
-                    Summary, "Nenhum servidor. Adicione um pelo endereço ou abra um servidor na rede local.", busca: true)
+                    Summary, "Nenhum servidor na lista. Clique em Adicionar ou abra um servidor na rede local.", busca: true)
                 .Situacao(() => null, () => _transportError)
-                .AcaoDaLista("Atualizar", Refresh)
-                .Previa(() => null, () => Selected == null ? "Escolha um servidor" : Selected.Info?.MapName ?? Selected.Address.ToString())
+                .AcaoDaLista("Adicionar", OpenAddServerModal, Icones.Adicionar, destaque: true)
+                .AcaoDaLista("Atualizar", Refresh, Icones.Atualizar)
+                .Previa(() => null, () => "Escolha um servidor na lista ou clique em Adicionar")
+                .Resumo(BuildServerHero, "Servidor")
                 .Voltar(() => screen.Fechar())
                 .Avancar(() => "Ver conteúdo", () => Blocker() == null, OpenSelectedContent)
                 .Status(() => Blocker() ?? $"{Selected!.Info!.ServerName}: {Selected.Info.Players}/{Selected.Info.MaxPlayers} jogadores");
@@ -160,39 +206,89 @@ namespace PBSLoaderCommonMultiplayer.Client
             return screen;
         }
 
-        void BuildDetails(Painel details)
+        ResumoCentral? BuildServerHero()
         {
-            details.Se(() => Selected != null)
-                .Secao("Servidor")
-                .Valor("Endereço", () => Selected!.Address.ToString())
-                .Valor("Situação", () => StateText(Selected!))
-                .Valor("Mapa", () => Selected!.Info?.MapName ?? "—")
-                .Valor("Jogadores", () => Selected!.Info == null ? "—" : $"{Selected.Info.Players}/{Selected.Info.MaxPlayers}")
-                .Valor("Ping", () => Selected!.PingMs is int ms ? $"{ms} ms" : "—")
-                .Valor("Senha", () => Selected!.Info == null ? "—" : Selected.Info.PasswordRequired ? "sim" : "não")
-                .Valor("Conteúdo para baixar", () => Selected!.Info == null ? "—" : Selected.Info.CatalogSha256 == null ? "não" : "sim")
-                .Valor("Identidade", () => IdentityText(Selected!))
-                .Botao("Lista", RemoveSelected, "Tirar da lista")
-                .FimSe()
-                .Se(() => HasKeyMismatch(Selected))
-                .Botao("Chave alterada", ConfirmNewIdentity, "Aceitar nova chave")
-                .FimSe()
-                .Se(() => Selected?.Info?.PasswordRequired == true)
-                .Campo("Senha", () => Password, v => Password = v ?? "", "pedida por este servidor; não fica salva")
-                .FimSe()
-                .Secao("Você")
-                .Campo("Seu nome", () => _playerName, v => PlayerName = v, $"como os outros jogadores veem você (até {Protocol.ProtocolLimits.MaxNameChars} letras)",
-                    v => TextRules.NormalizePlayerName(v) == null ? "Nome vazio, longo demais ou com caractere inválido." : null)
-                .Secao("Adicionar por endereço")
-                .Campo("Endereço", () => _newAddress, v => NewAddress = v, "nome:porta, IP:porta ou [IPv6]:porta; sem porta usa 7777",
-                    v => string.IsNullOrWhiteSpace(v) || ServerAddress.TryParse(v, out _, out _) ? null : Error(v))
-                .Botao("Servidor", () => { string? e = AddTypedAddress(); if (e != null) NotifyAddressRejected(e); }, "Adicionar");
+            ServerEntry? entry = Selected;
+            if (entry == null) return null;
+
+            string origin = entry.Origin == ServerOrigin.Favorite ? "Favorito" : "Rede local";
+            string title = entry.Info?.ServerName ?? entry.Address.ToString();
+            string subtitle = entry.Info != null
+                ? $"Mapa: {entry.Info.MapName}  ·  {entry.Address}"
+                : entry.Address.ToString();
+
+            (string, string)[] metrics =
+            {
+                ("Situação", StateText(entry)),
+                ("Jogadores", entry.Info == null ? "—" : $"{entry.Info.Players}/{entry.Info.MaxPlayers}"),
+                ("Ping", entry.PingMs is int ms ? $"{ms} ms" : "—"),
+                ("Acesso", entry.Info == null ? "—" : entry.Info.PasswordRequired ? "Com senha" : "Aberto"),
+            };
+
+            string? highlight;
+            bool alert = false;
+            if (HasKeyMismatch(entry))
+            {
+                alert = true;
+                highlight = $"Identidade alterada! {IdentityText(entry)}. Confira com o dono antes de aceitar nos detalhes.";
+            }
+            else if (entry.State == ServerState.Online && entry.Info != null)
+            {
+                string content = entry.Info.CatalogSha256 != null ? "disponível para baixar" : "indisponível";
+                highlight = $"Identidade: {IdentityText(entry)}  ·  Conteúdo: {content}";
+            }
+            else if (entry.State is ServerState.NoResponse or ServerState.Incompatible or ServerState.NotFound)
+            {
+                alert = true;
+                highlight = Blocker();
+            }
+            else
+            {
+                highlight = "Consultando informações do servidor…";
+            }
+
+            return new ResumoCentral(origin, title, subtitle, metrics, highlight, alert);
         }
 
-        static string? Error(string text)
+        void BuildDetails(Painel details)
         {
-            ServerAddress.TryParse(text, out _, out string? error);
-            return error;
+            details.Secao("Seu perfil")
+                .Campo("Seu nome", () => _playerName, v => PlayerName = v,
+                    $"até {Protocol.ProtocolLimits.MaxNameChars} letras",
+                    v => TextRules.NormalizePlayerName(v) == null ? "Nome vazio, longo demais ou com caractere inválido." : null)
+                .Se(() => Selected?.Info?.PasswordRequired == true)
+                .Secao("Acesso")
+                .Campo("Senha", () => Password, v => Password = v ?? "", "pedida por este servidor; não fica salva")
+                .FimSe()
+                .Se(() => HasKeyMismatch(Selected))
+                .Secao("Segurança")
+                .Texto(() => "A chave de identidade mudou desde a última conexão.")
+                .Botoes(("Aceitar nova chave", ConfirmNewIdentity))
+                .FimSe()
+                .Se(() => Selected != null)
+                .Secao("Servidor selecionado")
+                .Valor("Endereço", () => Selected!.Address.ToString())
+                .Valor("Origem", () => Selected!.Origin == ServerOrigin.Favorite ? "Favorito" : "Rede local")
+                .Valor("Identidade", () => IdentityShortText(Selected!))
+                .FimSe()
+                .Se(() => Selected?.Origin == ServerOrigin.Lan)
+                .Botoes(("Salvar favorito", SaveSelectedAsFavorite))
+                .FimSe()
+                .Se(() => Selected?.Origin == ServerOrigin.Favorite)
+                .Botoes(("Remover dos favoritos", RemoveSelected))
+                .FimSe();
+        }
+
+        string IdentityShortText(ServerEntry entry)
+        {
+            if (entry.Info == null) return "—";
+            TrustCheck check = _trust.Check(entry.Address.ToString(), entry.Info.ServerPublicKey);
+            return check.Outcome switch
+            {
+                TrustOutcome.Trusted => "Confirmada",
+                TrustOutcome.Mismatch => "Alterada!",
+                _ => "Primeiro acesso",
+            };
         }
 
         static void NotifyAddressRejected(string text) =>

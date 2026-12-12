@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using MelonLoader;
 using MelonLoader.Utils;
+using PBSLoaderCommonInterface;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using UnityEngine;
@@ -13,6 +14,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 {
     /// <summary>
     /// Autoteste das telas contra um servidor de verdade (<c>--pbsloadercommonmultiplayer-teste-telas=host:porta</c>):
+    /// captura a lista de servidores, o modal de adicionar servidor, o conteúdo, a escolha de ônibus,
     /// instala o mapa, baixa o menor ônibus com cancelamento e retomada e confere que um ônibus acima do limite pede confirmação.
     /// Grava <c>teste_telas.txt</c> e capturas <c>mp_*.png</c> e fecha o jogo.
     /// </summary>
@@ -27,16 +29,29 @@ namespace PBSLoaderCommonMultiplayer.Client
             switch (step)
             {
                 case 0: AddServer(); break;
-                case 1: WaitFor(() => Flow.Servers.Selected?.State == ServerState.Online && Settled(), 10, "servidor respondeu à consulta", OpenContent, "mp_servidores"); break;
-                case 2: WaitFor(() => (MapState()?.Plan != null || MapState()?.Error != null) && Settled(), 60, "catálogo lido e mapa conferido", InstallMap, "mp_conteudo"); break;
-                case 3: WaitFor(() => MapState()?.Installed == true, 180, "mapa instalado", OpenVehicles, null); break;
-                case 4: WaitFor(() => VehicleReady() && Settled(), 60, "ônibus conferido e prévia carregada", StartVehicleDownload, "mp_veiculo"); break;
-                case 5: WaitFor(() => VehicleState().Done > 0 || !VehicleState().Downloading, 60, "download do ônibus começou", CancelVehicle, "mp_baixando"); break;
-                case 6: WaitFor(() => !VehicleState().Downloading && VehicleState().Plan != null, 60, "cancelamento devolveu o plano", ResumeVehicle, null); break;
-                case 7: WaitFor(() => VehicleState().Installed, 300, "ônibus instalado depois de retomar", PickLargeVehicle, null); break;
-                case 8: WaitFor(() => VehicleReady() && Settled(), 60, "segundo ônibus conferido", AskLargeVehicle, null); break;
-                case 9: WaitFor(Settled, 5, "pedido de download grande", Finish, "mp_confirmar"); break;
+                case 1: WaitFor(() => Flow.Servers.Selected?.State == ServerState.Online && Settled(), 10, "servidor respondeu à consulta", OpenAddModal, "mp_servidores"); break;
+                case 2: WaitFor(Settled, 5, "modal de adicionar servidor aberto", CloseModalAndOpenContent, "mp_modal_adicionar"); break;
+                case 3: WaitFor(() => (MapState()?.Plan != null || MapState()?.Error != null) && Settled(), 60, "catálogo lido e mapa conferido", InstallMap, "mp_conteudo"); break;
+                case 4: WaitFor(() => MapState()?.Installed == true, 180, "mapa instalado", OpenVehicles, null); break;
+                case 5: WaitFor(() => VehicleReady() && Settled(), 60, "ônibus conferido e prévia carregada", StartVehicleDownload, "mp_veiculo"); break;
+                case 6: WaitFor(() => VehicleState().Done > 0 || !VehicleState().Downloading, 60, "download do ônibus começou", CancelVehicle, "mp_baixando"); break;
+                case 7: WaitFor(() => !VehicleState().Downloading && VehicleState().Plan != null, 60, "cancelamento devolveu o plano", ResumeVehicle, null); break;
+                case 8: WaitFor(() => VehicleState().Installed, 300, "ônibus instalado depois de retomar", PickLargeVehicle, null); break;
+                case 9: WaitFor(() => VehicleReady() && Settled(), 60, "segundo ônibus conferido", AskLargeVehicle, null); break;
+                case 10: WaitFor(Settled, 5, "pedido de download grande", Finish, "mp_confirmar"); break;
             }
+        }
+
+        void OpenAddModal()
+        {
+            Flow.Servers.OpenAddServerModal();
+            Next();
+        }
+
+        void CloseModalAndOpenContent()
+        {
+            Telas.FecharModal();
+            OpenContent();
         }
 
         void InstallMap()

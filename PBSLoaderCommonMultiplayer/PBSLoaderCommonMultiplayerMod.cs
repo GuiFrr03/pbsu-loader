@@ -21,7 +21,7 @@ namespace PBSLoaderCommonMultiplayer
         const string SyncTestFlag = "--pbsloadercommonmultiplayer-teste-sincronia=";
         const string ScreenTestNoCopyFlag = "--pbsloadercommonmultiplayer-teste-sem-copia";
         const string InterfaceName = "PBSLoaderCommonInterface";
-        static readonly Version MinimumInterface = new(0, 9, 0);
+        static readonly Version MinimumInterface = new(0, 10, 0);
 
         VisualExportRun? _export;
         MultiplayerFlow? _flow;

@@ -86,10 +86,17 @@ namespace PBSLoaderCommonInterface
             _conteudoLista = Kit.Lista(caixa, out _scroll);
             var estado = Estado(caixa, out var textoEstado, out var tentar);
 
-            foreach (var (rotulo, icone, acao) in _tela.AcoesDaLista)
+            if (_tela.AcoesDaLista.Count > 0)
             {
-                var a = acao;
-                Kit.NovoBotao(col, rotulo, icone, Estilo.Fantasma, () => _tela.Rodar(a), 40);
+                var barra = Kit.Novo("AcoesDaLista", col);
+                Kit.Linha(barra, 8, 0, TextAnchor.MiddleCenter);
+                Kit.Tam(barra, -1, 42);
+                foreach (var (rotulo, icone, acao, destaque) in _tela.AcoesDaLista)
+                {
+                    var a = acao;
+                    var btn = Kit.NovoBotao(barra, rotulo, icone, destaque ? Estilo.Primario : Estilo.Secundario, () => _tela.Rodar(a), 42, 13, TextAnchor.MiddleCenter);
+                    Kit.Tam(btn.btn, -1, 42, 1);
+                }
             }
 
             Kit.AoQuadro(caixa.gameObject, () => AtualizarLista(contagem, estado, textoEstado, tentar));
@@ -250,18 +257,30 @@ namespace PBSLoaderCommonInterface
             return grupo;
         }
 
+        ResumoCentral _ultimoResumo;
+        RectTransform _cartaoResumo;
+
         void Visor(float esquerda)
         {
             var v = Kit.Novo("Visor", Raiz);
             v.anchorMin = Vector2.zero; v.anchorMax = Vector2.one;
             v.offsetMin = new Vector2(esquerda, Base);
             v.offsetMax = new Vector2(-(M + LarguraDetalhes + G), -Topo);
-            Kit.Visor(v, "Prévia", null);
+            Kit.Visor(v, _tela.TituloVisor, null);
 
             var imagemRt = Kit.Ancorar(Kit.Novo("Imagem", v), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(100, 100));
             var imagem = imagemRt.gameObject.AddComponent<RawImage>();
             imagem.raycastTarget = false;
             Kit.Contorno(imagemRt, Theme.TextoDim);
+
+            _cartaoResumo = Kit.Ancorar(Kit.Novo("Resumo", v), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(760, 0));
+            Kit.Fundo(_cartaoResumo, Theme.Solido, Theme.Elevado);
+            Kit.Contorno(_cartaoResumo, Theme.Linha);
+            Kit.FaixaTopo(_cartaoResumo, Theme.Acento, 4);
+            var colResumo = Kit.Coluna(_cartaoResumo, 18);
+            Kit.Pad(colResumo, 32, 32, 28, 28);
+            _cartaoResumo.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            _cartaoResumo.gameObject.SetActive(false);
 
             var nota = Kit.Texto(v, "", 14, Theme.TextoMudo, false, TextAnchor.MiddleCenter);
             nota.font = Theme.TextoCorrido;
@@ -281,7 +300,18 @@ namespace PBSLoaderCommonInterface
             }
             bool temImagem = tex != null && !tex.WasCollected && tex.width > 0 && tex.height > 0;
             if (imagemRt.gameObject.activeSelf != temImagem) imagemRt.gameObject.SetActive(temImagem);
-            string s = temImagem ? "" : _tela.Ler(_tela.NotaDaPrevia) ?? "";
+
+            ResumoCentral resumo = null;
+            if (!temImagem && _tela.ResumoCentro != null)
+            {
+                try { resumo = _tela.ResumoCentro(); }
+                catch (Exception e) { PBSLoaderCommonUtils.Sdk.Registrar(e, $"Tela {_tela.Mod}.{_tela.Id}"); }
+            }
+            bool temResumo = !temImagem && resumo != null;
+            if (_cartaoResumo.gameObject.activeSelf != temResumo) _cartaoResumo.gameObject.SetActive(temResumo);
+            if (temResumo) AtualizarResumo(resumo, visor.rect.width);
+
+            string s = temImagem || temResumo ? "" : _tela.Ler(_tela.NotaDaPrevia) ?? "";
             if (nota.text != s) nota.text = s;
             if (!temImagem) return;
             if (imagem.texture != tex) imagem.texture = tex;
@@ -290,6 +320,84 @@ namespace PBSLoaderCommonInterface
             float escala = Mathf.Min(largura / tex.width, altura / tex.height);
             var tam = new Vector2(tex.width * escala, tex.height * escala);
             if (imagemRt.sizeDelta != tam) imagemRt.sizeDelta = tam;
+        }
+
+        void AtualizarResumo(ResumoCentral r, float larguraVisor)
+        {
+            float alvoLargura = Mathf.Clamp(larguraVisor - 96f, 440f, 780f);
+            if (Mathf.Abs(_cartaoResumo.sizeDelta.x - alvoLargura) > 2f)
+                _cartaoResumo.sizeDelta = new Vector2(alvoLargura, _cartaoResumo.sizeDelta.y);
+            if (MesmoResumo(_ultimoResumo, r)) return;
+            _ultimoResumo = r;
+
+            for (int i = _cartaoResumo.childCount - 1; i >= 0; i--)
+            {
+                var child = _cartaoResumo.GetChild(i);
+                if (child.name == "FaixaTopo") continue;
+                child.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(child.gameObject);
+            }
+
+            var cab = Kit.Novo("CabecalhoResumo", _cartaoResumo);
+            Kit.Coluna(cab, 6);
+            if (!string.IsNullOrEmpty(r.Trilha))
+                Kit.Tam(Kit.Trilha(cab, r.Trilha, 12), -1, 16);
+            var tit = Kit.Texto(cab, r.Titulo ?? "", 32, Theme.Texto, true);
+            tit.horizontalOverflow = HorizontalWrapMode.Wrap;
+            tit.verticalOverflow = VerticalWrapMode.Overflow;
+            if (!string.IsNullOrEmpty(r.Subtitulo))
+            {
+                var sub = Kit.Texto(cab, r.Subtitulo, 14, Theme.TextoDim);
+                sub.font = Theme.TextoCorrido;
+                sub.horizontalOverflow = HorizontalWrapMode.Wrap;
+                sub.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+
+            if (r.Indicadores != null && r.Indicadores.Count > 0)
+            {
+                var grade = Kit.Novo("Indicadores", _cartaoResumo);
+                Kit.Linha(grade, 12);
+                Kit.Tam(grade, -1, 78);
+                foreach (var (rotulo, valor) in r.Indicadores)
+                {
+                    var bloco = Kit.Novo("Indicador", grade);
+                    Kit.Fundo(bloco, Theme.Solido, Theme.Cartao);
+                    Kit.Contorno(bloco, Theme.Linha);
+                    Kit.Pad(Kit.Coluna(bloco, 6), 14, 14, 12, 12);
+                    Kit.Tam(bloco, -1, 78, 1);
+                    Kit.Tam(Kit.Rotulo(bloco, rotulo ?? ""), -1, 16);
+                    var val = Kit.Texto(bloco, valor ?? "—", 18, Theme.Texto, true);
+                    val.horizontalOverflow = HorizontalWrapMode.Wrap;
+                    val.verticalOverflow = VerticalWrapMode.Overflow;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(r.Destaque))
+            {
+                var faixa = Kit.Novo("Destaque", _cartaoResumo);
+                Kit.Fundo(faixa, Theme.Solido, r.Alerta ? new Color(0.24f, 0.08f, 0.10f, 0.95f) : Theme.Cartao);
+                Kit.Contorno(faixa, r.Alerta ? Theme.Acento : Theme.Linha);
+                Kit.Pad(Kit.Coluna(faixa, 4), 16, 16, 12, 12);
+                var txt = Kit.Texto(faixa, r.Destaque, 13, r.Alerta ? Theme.Texto : Theme.TextoDim);
+                txt.font = Theme.TextoCorrido;
+                txt.horizontalOverflow = HorizontalWrapMode.Wrap;
+                txt.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+
+            LayoutRebuilder.ForceRebuildLayoutImmediate(_cartaoResumo);
+        }
+
+        static bool MesmoResumo(ResumoCentral a, ResumoCentral b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null) return false;
+            if (a.Trilha != b.Trilha || a.Titulo != b.Titulo || a.Subtitulo != b.Subtitulo
+                || a.Destaque != b.Destaque || a.Alerta != b.Alerta) return false;
+            int na = a.Indicadores?.Count ?? 0, nb = b.Indicadores?.Count ?? 0;
+            if (na != nb) return false;
+            for (int i = 0; i < na; i++)
+                if (a.Indicadores[i] != b.Indicadores[i]) return false;
+            return true;
         }
     }
 }

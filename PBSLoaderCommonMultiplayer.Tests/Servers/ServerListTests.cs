@@ -241,6 +241,34 @@ namespace PBSLoaderCommonMultiplayer.Tests.Servers
         }
 
         [Fact]
+        public void BroadcastAnswerFromAnotherInterfaceWithSameKeyAndPortIsDeduplicated()
+        {
+            _list.AddFavorite("127.0.0.1:7777", out ServerEntry? favorite, out _);
+            uint queryToken = TokenOf(_list.TakeDueQueries().Single().Packet);
+            Assert.True(_list.Receive(new IPEndPoint(IPAddress.Loopback, 7777), Answer(queryToken, name: "Local")));
+
+            uint broadcastToken = TokenOf(_list.TakeBroadcast());
+            Assert.False(_list.Receive(new IPEndPoint(IPAddress.Parse("192.168.0.5"), 7777), Answer(broadcastToken, name: "Local")));
+            Assert.Single(_list.Entries);
+            Assert.Same(favorite, _list.Entries[0]);
+        }
+
+        [Fact]
+        public void FavoriteAnswerPrunesEarlierLanDuplicateWithSameKeyAndPort()
+        {
+            uint broadcastToken = TokenOf(_list.TakeBroadcast());
+            Assert.True(_list.Receive(new IPEndPoint(IPAddress.Parse("192.168.0.5"), 7777), Answer(broadcastToken, name: "Local")));
+            Assert.False(_list.Receive(new IPEndPoint(IPAddress.Parse("172.20.0.1"), 7777), Answer(broadcastToken, name: "Local")));
+            Assert.Single(_list.Entries);
+
+            _list.AddFavorite("127.0.0.1:7777", out ServerEntry? favorite, out _);
+            uint queryToken = TokenOf(_list.TakeDueQueries().Single().Packet);
+            Assert.True(_list.Receive(new IPEndPoint(IPAddress.Loopback, 7777), Answer(queryToken, name: "Local")));
+            Assert.Single(_list.Entries);
+            Assert.Same(favorite, _list.Entries[0]);
+        }
+
+        [Fact]
         public void ConstructorNeedsClockAndTokens()
         {
             Assert.Throws<ArgumentNullException>(() => new ServerList(null!, () => 1));
