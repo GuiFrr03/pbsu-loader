@@ -37,3 +37,10 @@ auto_preparar = true
 # Opcional: hospede o conteúdo de pasta_preparada em uma CDN / servidor estático (R2, GitHub Releases, Nginx)
 # e coloque aqui o endereço base (http:// ou https://) para tirar a banda de download da máquina do servidor.
 # url_base = "https://cdn.exemplo.com/pbsu/conteudo"
+
+[trafego]
+# Tráfego AI leve simulado pelo servidor nos trilhos do mapa (4 Hz por raio, ~1 KB/s por jogador).
+habilitado = true
+max_veiculos = 40
+raio_metros = 220
+max_por_jogador = 24

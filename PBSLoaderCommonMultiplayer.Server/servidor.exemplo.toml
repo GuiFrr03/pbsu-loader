@@ -33,3 +33,10 @@ auto_preparar = true
 pasta_preparada = "conteudo"
 # Opcional: outra hospedagem (CDN) com o conteúdo de "pasta_preparada"; os jogadores baixam os blocos dali.
 url_base = ""
+
+[trafego]
+# Tráfego AI leve simulado pelo servidor nos trilhos do mapa (4 Hz por raio, ~1 KB/s por jogador).
+habilitado = true
+max_veiculos = 40
+raio_metros = 220
+max_por_jogador = 24

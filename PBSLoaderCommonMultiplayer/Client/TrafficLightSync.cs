@@ -15,10 +15,11 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class TrafficLightSync
     {
         const float ScanIntervalSeconds = 2f;
-        const float SyncIntervalSeconds = 0.25f;
-        const float DriftToleranceSeconds = 0.35f;
+        const float SyncIntervalSeconds = 0.20f;
+        const float DriftToleranceSeconds = 0.25f;
 
         readonly MapAnchor _anchor;
+        readonly Func<double> _clockSeconds;
         readonly Dictionary<IntPtr, uint> _seeds = new();
         readonly HashSet<IntPtr> _v3Stopped = new();
         readonly Dictionary<IntPtr, int> _v3LastStep = new();
@@ -29,7 +30,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         float _nextSync;
         int _loggedCount;
 
-        internal TrafficLightSync(MapAnchor anchor) => _anchor = anchor;
+        internal TrafficLightSync(MapAnchor anchor, Func<double> clockSeconds)
+        {
+            _anchor = anchor;
+            _clockSeconds = clockSeconds;
+        }
 
         internal void Tick(float timeSeconds)
         {
@@ -42,10 +47,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (timeSeconds < _nextSync) return;
             _nextSync = timeSeconds + SyncIntervalSeconds;
 
-            double utcSeconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-            SyncType2(utcSeconds);
-            SyncType1(utcSeconds);
-            SyncType3(utcSeconds);
+            double clockSeconds = _clockSeconds();
+            SyncType2(clockSeconds);
+            SyncType1(clockSeconds);
+            SyncType3(clockSeconds);
         }
 
         void Scan()
@@ -59,7 +64,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 {
                     if (s == null || s.WasCollected) continue;
                     _t2.Add(s);
-                    EnsureSeed(s.Pointer, s.transform, s.gameObject.name);
+                    EnsureType2Seed(s);
                 }
                 foreach (MEPAI_TrafficLights s in UnityEngine.Object.FindObjectsOfType<MEPAI_TrafficLights>())
                 {
@@ -87,6 +92,50 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
+        void EnsureType2Seed(MEPAI_TrafficLights2 tl)
+        {
+            if (_seeds.ContainsKey(tl.Pointer)) return;
+            // Nos mapas de mod, o componente MEPAI_TrafficLights2 costuma ficar em (0,0,0) com nome genérico;
+            // derivamos o seed do prefixo (ex.: "farol1") ou da posição real da primeira luz controlada por ele.
+            GameObject? sample = FirstControlledObject(tl);
+            if (sample != null)
+            {
+                string? prefix = TrafficLightClock.ExtractModPrefix(sample.name);
+                if (prefix != null)
+                {
+                    _seeds[tl.Pointer] = TrafficLightClock.SeedOfPrefix(prefix);
+                    return;
+                }
+                Vector3 pos = _anchor.ToMap(sample.transform.position);
+                _seeds[tl.Pointer] = TrafficLightClock.SeedOf(sample.name, pos.x, pos.z);
+                return;
+            }
+            EnsureSeed(tl.Pointer, tl.transform, tl.gameObject.name);
+        }
+
+        static GameObject? FirstControlledObject(MEPAI_TrafficLights2 tl)
+        {
+            try
+            {
+                var sections = tl.lightSections;
+                if (sections == null) return null;
+                for (int i = 0; i < sections.Length; i++)
+                {
+                    var objs = sections[i]?.objs?.objsToEnable;
+                    if (objs == null) continue;
+                    for (int j = 0; j < objs.Length; j++)
+                    {
+                        GameObject? go = objs[j];
+                        if (go != null && !go.WasCollected) return go;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
         void EnsureSeed(IntPtr ptr, Transform t, string name)
         {
             if (_seeds.ContainsKey(ptr)) return;
@@ -103,6 +152,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 {
                     var sections = tl.lightSections;
                     if (sections == null || sections.Length == 0 || tl.clockInSeconds <= 0f) continue;
+                    tl.randomizarTemporizadorNoInicio = false;
+                    if (tl.totalDeCiclos != sections.Length) tl.totalDeCiclos = sections.Length;
                     uint seed = _seeds.TryGetValue(tl.Pointer, out uint s) ? s : 0u;
                     (int phase, float elapsed) = TrafficLightClock.EvaluateUniform(utcSeconds, seed, sections.Length, tl.clockInSeconds);
                     if (tl.cicloAtual != phase || Math.Abs(tl.temporizadorCicloAtual - elapsed) > DriftToleranceSeconds)

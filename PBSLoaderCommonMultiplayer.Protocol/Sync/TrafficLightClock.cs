@@ -29,6 +29,25 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
             }
         }
 
+        /// <summary>
+        /// Seed determinístico só pelo prefixo do semáforo de mod de mapa (<c>farol1</c>, <c>sem1</c>...), idêntico
+        /// entre servidor e todos os clientes mesmo quando o objeto controlador fica na origem do tile.
+        /// </summary>
+        public static uint SeedOfPrefix(string? prefix) => SeedOf(prefix?.Trim(), 0f, 0f);
+
+        /// <summary>
+        /// Extrai o prefixo do semáforo de um nome de objeto controlado em mapa clássico (ex.:
+        /// <c>_farol1_path1_green_additive_.000</c> → <c>farol1</c>), ou null se não seguir esse formato.
+        /// </summary>
+        public static string? ExtractModPrefix(string? objectName)
+        {
+            if (string.IsNullOrWhiteSpace(objectName)) return null;
+            int idx = objectName.IndexOf("_path", StringComparison.OrdinalIgnoreCase);
+            if (idx <= 0) return null;
+            string raw = objectName.Substring(0, idx).Trim('_');
+            return raw.Length > 0 ? raw.ToLowerInvariant() : null;
+        }
+
         /// <summary>Fase atual e tempo decorrido nela para um semáforo com <paramref name="phaseCount"/> fases iguais de <paramref name="phaseSeconds"/>.</summary>
         public static (int Phase, float ElapsedSeconds) EvaluateUniform(double utcSeconds, uint seed, int phaseCount, float phaseSeconds)
         {

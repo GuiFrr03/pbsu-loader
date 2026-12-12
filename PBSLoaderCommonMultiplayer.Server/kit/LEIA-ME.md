@@ -51,6 +51,7 @@ Se o servidor for acessível pela internet, libere **UDP e TCP** nessa porta no 
 
 - Se você tiver mais de um mapa em `mods/mapas`, defina `nome = "NomeDoMapa"` em `[mapa]` no `servidor.toml`.
 - Se quiser limitar a apenas alguns ônibus, preencha `onibus = ["OnibusA.ini", "OnibusB.ini"]` em `[conteudo]` (deixar `[]` ou `["*"]` inclui todos).
+- Na seção `[trafego]` (opcional), você pode ligar/desligar ou ajustar o tráfego AI simulado pelo servidor (`habilitado = true`, `max_veiculos = 40`, `raio_metros = 220`, `max_por_jogador = 24`).
 - Se algum ônibus usar modelo protegido (`.3ds.protonbus.c1`), o console avisa que ele ficou sem pacote visual automático. Nesse caso opcional, você pode exportá-lo no seu PC com o jogo:
   ```powershell
   & "Proton Bus Simulator.exe" --pbsloadercommonmultiplayer-exportar="C:\caminho\para\conteudo" --pbsloadercommoninterface-partida --pbsloadercommoninterface-mapa=GraficosLab

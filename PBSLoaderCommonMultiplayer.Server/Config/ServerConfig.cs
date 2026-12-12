@@ -6,6 +6,7 @@ using System.Text;
 using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
+using PBSLoaderCommonMultiplayer.Server.Traffic;
 using Tomlyn;
 using Tomlyn.Model;
 
@@ -25,6 +26,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
         public bool PasswordRequired => Password.Length > 0;
 
         public ContentConfig Content { get; init; } = ContentConfig.Empty;
+
+        public TrafficConfig Traffic { get; init; } = TrafficConfig.Default;
 
         public string IdentityFile { get; init; } = "";
     }
@@ -68,6 +71,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TomlTable map = Section(root, "mapa", errors);
             TomlTable log = Section(root, "log", errors);
             TomlTable content = Section(root, "conteudo", errors);
+            TomlTable traffic = Section(root, "trafego", errors);
 
             string name = Text(server, "servidor.nome", "nome", "Servidor PBSU", errors);
             int port = Integer(server, "servidor.porta", "porta", 7777, 1024, 65535, errors);
@@ -79,6 +83,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             string logFolder = Text(log, "log.pasta", "pasta", "logs", errors);
 
             ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
+            TrafficConfig trafficConfig = ReadTraffic(traffic, errors);
 
             CheckServerText(name, "servidor.nome", errors);
             CheckServerText(mapName, "mapa.nome", errors);
@@ -95,6 +100,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             return new Result(new ServerConfig(name, port, maxPlayers, maxPerAddress, password, mapName, Rooted(logFolder, baseFolder))
             {
                 Content = contentConfig,
+                Traffic = trafficConfig,
                 IdentityFile = resolvedIdentity,
             }, errors);
         }
@@ -104,6 +110,16 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             string file = Path.GetFullPath(filePath);
             string folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)) + Path.DirectorySeparatorChar;
             return file.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static TrafficConfig ReadTraffic(TomlTable traffic, List<string> errors)
+        {
+            bool enabled = Flag(traffic, "trafego.habilitado", "habilitado", TrafficConfig.Default.Enabled, errors);
+            int maxVehicles = Integer(traffic, "trafego.max_veiculos", "max_veiculos", TrafficConfig.Default.MaxVehicles, 0, 120, errors);
+            int radius = Integer(traffic, "trafego.raio_metros", "raio_metros", (int)TrafficConfig.Default.RadiusMetres, 80, 400, errors);
+            int maxPerPlayer = Integer(traffic, "trafego.max_por_jogador", "max_por_jogador", TrafficConfig.Default.MaxPerPlayer, 1,
+                Protocol.Messages.TrafficBatch.MaxVehiclesPerPacket, errors);
+            return new TrafficConfig(enabled && maxVehicles > 0, maxVehicles, radius, maxPerPlayer);
         }
 
         static ContentConfig ReadContent(TomlTable content, string baseFolder, List<string> errors)

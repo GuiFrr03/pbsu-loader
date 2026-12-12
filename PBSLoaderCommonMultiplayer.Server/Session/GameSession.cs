@@ -9,6 +9,7 @@ using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonMultiplayer.Protocol.Wire;
 using PBSLoaderCommonMultiplayer.Server.Config;
 using PBSLoaderCommonMultiplayer.Server.Logging;
+using PBSLoaderCommonMultiplayer.Server.Traffic;
 
 namespace PBSLoaderCommonMultiplayer.Server.Session
 {
@@ -28,6 +29,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         internal const int JoinDeadlineMs = 5000;
         const int PruneEveryMs = 60_000;
         const int AddressTableLimit = 10_000;
+        const long TrafficStepIntervalMs = 50;
+        const long TrafficBroadcastIntervalMs = 250;
+        const long ClockBroadcastIntervalMs = 5_000;
 
         readonly ServerConfig _config;
         readonly ISessionTransport _transport;
@@ -44,6 +48,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         readonly TokenBucket _rejectionLog;
         ushort _nextPlayerId = 1;
         long _nextPruneMs;
+        long _lastTrafficStepMs;
+        long _nextTrafficBroadcastMs;
+        long _nextClockBroadcastMs;
         bool _shutdown;
 
         public GameSession(ServerConfig config, ISessionTransport transport, ISessionLog log, Func<DateTime> utcNow, long nowMs,
@@ -67,6 +74,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
 
         /// <summary>Hash do catálogo servido agora, anunciado na consulta e no desafio; null sem conteúdo.</summary>
         public Func<byte[]?> CatalogDigest { get; set; } = () => null;
+
+        /// <summary>Simulador opcional de tráfego AI em trilhos 1D; quando presente, envia lotes a 4 Hz por raio.</summary>
+        public TrafficSimulator? Traffic { get; set; }
 
         public int JoinedCount => _slots.Values.Count(s => s.State == SlotState.Joined);
 
@@ -209,7 +219,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             MessageType? type = MessageCodec.PeekType(packet);
             if (slot.State == SlotState.Pending)
             {
-                if (type == MessageType.Join) HandleJoin(slot, Join.Decode(packet));
+                if (type == MessageType.Join) HandleJoin(slot, Join.Decode(packet), nowMs);
                 else Fault(slot, nowMs, invalid: true);
                 return;
             }
@@ -234,7 +244,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             }
         }
 
-        void HandleJoin(PlayerSlot slot, Join join)
+        void HandleJoin(PlayerSlot slot, Join join, long nowMs)
         {
             if (_config.PasswordRequired && !PasswordProof.Verify(_passwordKey, slot.Nonce, join.Proof))
             {
@@ -252,6 +262,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             slot.State = SlotState.Joined;
             List<PlayerDescriptor> others = Joined().Where(s => s != slot).Select(s => s.Describe()).ToList();
             _transport.Send(slot.PeerId, new Welcome(slot.PlayerId, SnapshotRateHz, others).Encode(), Delivery.ReliableOrdered);
+            _transport.Send(slot.PeerId, new ServerClock(unchecked((uint)nowMs)).Encode(), Delivery.Unreliable);
             Broadcast(new PlayerJoined(slot.Describe()).Encode(), except: slot);
             Log("joined", slot);
         }
@@ -328,8 +339,48 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         public void Tick(long nowMs)
         {
             ExpirePendingJoins(nowMs);
-            foreach (PlayerSlot receiver in Joined().ToList()) RelayTo(receiver, nowMs);
+            List<PlayerSlot> joined = Joined().ToList();
+            foreach (PlayerSlot receiver in joined) RelayTo(receiver, nowMs);
+            TickClock(joined, nowMs);
+            TickTraffic(joined, nowMs);
             if (nowMs >= _nextPruneMs) PruneAddressTables(nowMs);
+        }
+
+        void TickClock(List<PlayerSlot> joined, long nowMs)
+        {
+            if (joined.Count == 0 || nowMs < _nextClockBroadcastMs) return;
+            _nextClockBroadcastMs = nowMs + ClockBroadcastIntervalMs;
+            byte[] pulse = new ServerClock(unchecked((uint)nowMs)).Encode();
+            foreach (PlayerSlot slot in joined) _transport.Send(slot.PeerId, pulse, Delivery.Unreliable);
+        }
+
+        void TickTraffic(List<PlayerSlot> joined, long nowMs)
+        {
+            TrafficSimulator? traffic = Traffic;
+            if (traffic == null || !traffic.HasLanes) return;
+            if (_lastTrafficStepMs == 0) _lastTrafficStepMs = nowMs;
+            long elapsedMs = nowMs - _lastTrafficStepMs;
+            if (elapsedMs >= TrafficStepIntervalMs)
+            {
+                _lastTrafficStepMs = nowMs;
+                var foci = new List<PlayerFocus>(joined.Count);
+                foreach (PlayerSlot slot in joined)
+                {
+                    if (slot.LastSnapshot is { Sections.Count: > 0 } snap)
+                        foci.Add(new PlayerFocus(snap.Sections[0].Position, System.Numerics.Vector3.UnitZ));
+                }
+                traffic.Step(elapsedMs / 1000.0, nowMs / 1000.0, foci);
+            }
+
+            if (nowMs < _nextTrafficBroadcastMs || joined.Count == 0) return;
+            _nextTrafficBroadcastMs = nowMs + TrafficBroadcastIntervalMs;
+            uint serverTimeMs = unchecked((uint)nowMs);
+            foreach (PlayerSlot slot in joined)
+            {
+                if (slot.CabPosition is not { } pos) continue;
+                TrafficBatch batch = traffic.BatchFor(pos, serverTimeMs);
+                _transport.Send(slot.PeerId, batch.Encode(), Delivery.Unreliable);
+            }
         }
 
         void ExpirePendingJoins(long nowMs)

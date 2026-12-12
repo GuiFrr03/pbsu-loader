@@ -24,6 +24,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         InfoResponse = 14,
         /// <summary>Motivo de recusa ou expulsão, nos dados da desconexão.</summary>
         Rejected = 15,
+        /// <summary>Lote compacto de veículos de tráfego AI simulados pelo servidor (4 Hz, não confiável).</summary>
+        TrafficBatch = 16,
+        /// <summary>Pulso de relógio do servidor em ms para manter semáforos sincronizados independente do relógio do PC.</summary>
+        ServerClock = 17,
     }
 
     /// <summary>Só o código vai pela rede.</summary>

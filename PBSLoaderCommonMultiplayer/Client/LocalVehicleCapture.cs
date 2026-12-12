@@ -99,13 +99,26 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         // Seção sem Rigidbody próprio: a velocidade sai da diferença entre duas leituras, em coordenadas de mapa.
+        // Limita a magnitude abaixo de ProtocolLimits.MaxSpeed para picos de física ou origem flutuante nunca causarem Flooding.
         Vector3 Velocity(int section, Vector3 position, long nowMs)
         {
             Rigidbody? body = _bodies[section];
-            if (body != null && !body.WasCollected) return body.velocity;
-            long elapsedMs = nowMs - _lastReadMs;
-            if (_lastReadMs == 0 || elapsedMs <= 0) return Vector3.zero;
-            return (position - _lastPositions[section]) / (elapsedMs / 1000f);
+            Vector3 velocity;
+            if (body != null && !body.WasCollected)
+            {
+                velocity = body.velocity;
+            }
+            else
+            {
+                long elapsedMs = nowMs - _lastReadMs;
+                velocity = _lastReadMs == 0 || elapsedMs <= 0
+                    ? Vector3.zero
+                    : (position - _lastPositions[section]) / (elapsedMs / 1000f);
+            }
+            float mag = velocity.magnitude;
+            if (!float.IsFinite(mag)) return Vector3.zero;
+            const float maxSafeSpeed = ProtocolLimits.MaxSpeed - 5f;
+            return mag > maxSafeSpeed ? velocity * (maxSafeSpeed / mag) : velocity;
         }
 
         static GameSignals Signals()

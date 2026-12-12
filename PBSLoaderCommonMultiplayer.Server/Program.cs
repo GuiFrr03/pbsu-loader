@@ -11,6 +11,7 @@ using PBSLoaderCommonMultiplayer.Server.Bots;
 using PBSLoaderCommonMultiplayer.Server.Config;
 using PBSLoaderCommonMultiplayer.Server.Content;
 using PBSLoaderCommonMultiplayer.Server.Logging;
+using PBSLoaderCommonMultiplayer.Server.Traffic;
 using PBSLoaderCommonMultiplayer.Server.Transport;
 
 namespace PBSLoaderCommonMultiplayer.Server
@@ -116,6 +117,15 @@ namespace PBSLoaderCommonMultiplayer.Server
                 try
                 {
                     using var host = new RelayHost(config, log, identity);
+                    if (config.Traffic.Enabled && config.Content.MapFolder.Length > 0 && config.MapName.Length > 0)
+                    {
+                        MapTrafficGraph graph = MapTrafficLoader.Load(config.Content.MapFolder, config.MapName);
+                        if (graph.Lanes.Count > 0)
+                        {
+                            host.Session.Traffic = new TrafficSimulator(graph, config.Traffic);
+                            Console.WriteLine($"Tráfego AI sincronizado: {graph.Lanes.Count} faixa(s), {graph.Signals.Count} gatilho(s) de semáforo, até {config.Traffic.MaxVehicles} veículos.");
+                        }
+                    }
                     using var catalogRefresh = new Timer(_ => _ = catalog.Current, null, 0, CatalogSnapshot.RecheckMs);
                     using Timer? zipWatcher = CreateZipWatcher(config, log, catalog);
                     if (http != null) host.Session.CatalogDigest = () => catalog.Latest?.Digest;

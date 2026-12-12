@@ -53,6 +53,99 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             return Read(File.ReadAllBytes(path));
         }
 
+        /// <summary>
+        /// Leitura ultraleve apenas de nome + centro geométrico <c>(x, z, y)</c> de cada objeto do <c>.3ds</c>, pulando
+        /// faces, UVs e materiais. Usada pelo servidor para extrair waypoints de tráfego e gatilhos de semáforo de mapas.
+        /// </summary>
+        public static List<(string Name, System.Numerics.Vector3 Center)> ReadObjectCentroids(string path)
+        {
+            var result = new List<(string, System.Numerics.Vector3)>();
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length < 6 || info.Length > MaxFileBytes) return result;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var reader = new BinaryReader(stream, Encoding.Latin1);
+            if (reader.ReadUInt16() != ChunkMain) return result;
+            uint mainLen = reader.ReadUInt32();
+            if (mainLen < 6) return result;
+            long mainEnd = Math.Min(info.Length, (long)mainLen);
+
+            while (stream.Position + 6 <= mainEnd)
+            {
+                long chunkStart = stream.Position;
+                ushort id = reader.ReadUInt16();
+                uint len = reader.ReadUInt32();
+                if (len < 6) break;
+                long chunkEnd = Math.Min(mainEnd, chunkStart + len);
+                if (id == ChunkEditor) ReadEditorCentroids(reader, chunkEnd, result);
+                stream.Position = chunkEnd;
+            }
+            return result;
+        }
+
+        static void ReadEditorCentroids(BinaryReader reader, long end, List<(string, System.Numerics.Vector3)> result)
+        {
+            Stream stream = reader.BaseStream;
+            while (stream.Position + 6 <= end)
+            {
+                long chunkStart = stream.Position;
+                ushort id = reader.ReadUInt16();
+                uint len = reader.ReadUInt32();
+                if (len < 6) break;
+                long chunkEnd = Math.Min(end, chunkStart + len);
+                if (id == ChunkObject)
+                {
+                    string name = ReadNullString(reader, chunkEnd);
+                    if (TryReadObjectCenter(reader, chunkEnd, out System.Numerics.Vector3 center))
+                        result.Add((name, center));
+                }
+                stream.Position = chunkEnd;
+            }
+        }
+
+        static bool TryReadObjectCenter(BinaryReader reader, long end, out System.Numerics.Vector3 center)
+        {
+            center = System.Numerics.Vector3.Zero;
+            Stream stream = reader.BaseStream;
+            while (stream.Position + 6 <= end)
+            {
+                long chunkStart = stream.Position;
+                ushort id = reader.ReadUInt16();
+                uint len = reader.ReadUInt32();
+                if (len < 6) break;
+                long chunkEnd = Math.Min(end, chunkStart + len);
+                if (id == ChunkTriMesh)
+                {
+                    while (stream.Position + 6 <= chunkEnd)
+                    {
+                        long subStart = stream.Position;
+                        ushort subId = reader.ReadUInt16();
+                        uint subLen = reader.ReadUInt32();
+                        if (subLen < 6) break;
+                        long subEnd = Math.Min(chunkEnd, subStart + subLen);
+                        if (subId == ChunkVertices && stream.Position + 2 <= subEnd)
+                        {
+                            int count = reader.ReadUInt16();
+                            if (count > 0 && stream.Position + (long)count * 12 <= subEnd)
+                            {
+                                double sx = 0, sy = 0, sz = 0;
+                                for (int i = 0; i < count; i++)
+                                {
+                                    sx += FiniteOrZero(reader.ReadSingle());
+                                    sy += FiniteOrZero(reader.ReadSingle());
+                                    sz += FiniteOrZero(reader.ReadSingle());
+                                }
+                                center = new System.Numerics.Vector3((float)(sx / count), (float)(sz / count), (float)(sy / count));
+                                return true;
+                            }
+                        }
+                        stream.Position = subEnd;
+                    }
+                }
+                stream.Position = chunkEnd;
+            }
+            return false;
+        }
+
         public static ThreeDsScene Read(byte[] bytes)
         {
             if (bytes.Length < 6) throw new ContentRejectedException("arquivo .3ds truncado");

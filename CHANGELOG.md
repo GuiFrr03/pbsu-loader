@@ -2,6 +2,17 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.4.0 / mp-servidor 0.5.0 (2026-12-12)
+
+Tráfego AI sincronizado pelo servidor (trilhos 1D leves) e correção definitiva dos semáforos:
+
+- **Semáforos em sincronia real pelo relógio do servidor (`ServerClock` / `TrafficLightSync` / `TrafficLightClock`):** o servidor envia pulsos de 5 bytes com o relógio monotônico da sala (`ServerClock`, independente do relógio do Windows de cada PC) e o cliente deriva o seed do prefixo real das luzes controladas (`farol1`, `sem1`..) em vez da posição `(0,0,0)` do controlador do tile, corrigindo `MEPAI_TrafficLights2` fora de fase entre jogadores.
+- **Tráfego AI leve simulado no servidor (`MapTrafficLoader` / `TrafficSimulator` / `TrafficBatch` / `TrafficPuppetManager`):**
+  - O servidor lê automaticamente os caminhos de `aivehicles/*.txt` + centróides dos `.3ds` e gatilhos de `trafficlights/*.txt` do mapa, simulando carros, caminhões e ônibus AI em 1D ao redor dos jogadores (freando atrás de jogadores e parando nos mesmos semáforos vermelhos).
+  - Envia lotes compactos de 17 bytes por veículo a 4 Hz só para os veículos no raio de cada jogador (`~1 KB/s` por jogador, configurável na seção `[trafego]` do `servidor.toml`).
+  - No cliente, pausa o spawner aleatório nativo durante a partida e usa os próprios prefabs AI nativos do jogo (`MEPAI_VehicleSlots` / `MEPAI_BusesSlots`, zero download extra) com interpolação suave, giro de rodas e ajuste ao relevo.
+- **Estabilidade (`LocalVehicleCapture`):** limita picos de velocidade derivados em trocas de origem flutuante para evitar expulsões falsas por `Flooding`.
+
 ## PBSLoaderCommonMultiplayer 0.3.2 (2026-12-12)
 
 Correções de animação de portas e sons 3D dos outros jogadores (compatível com servidores já publicados):

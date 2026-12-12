@@ -2,6 +2,7 @@ using System;
 using MelonLoader;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
+using PBSLoaderCommonMultiplayer.Protocol.Wire;
 using PBSLoaderCommonUtils;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -17,7 +18,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly SnapshotPacer _pacer;
         readonly LocalVehicleCapture _capture;
         readonly TrafficLightSync _trafficLights;
+        readonly TrafficPuppetManager _traffic;
         readonly Func<long> _clockMs;
+        double _serverClockOffsetSeconds;
+        bool _hasServerClock;
         int _announcedGeneration = -1;
         string _announcedSign = "";
         float _nextSignCheck;
@@ -30,7 +34,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (!Roster.Start(welcome)) throw new InvalidOperationException("server welcome has an invalid snapshot rate");
             _pacer = new SnapshotPacer(Roster.SnapshotRateHz);
             _capture = new LocalVehicleCapture(Anchor);
-            _trafficLights = new TrafficLightSync(Anchor);
+            _trafficLights = new TrafficLightSync(Anchor, CurrentTrafficClockSeconds);
+            _traffic = new TrafficPuppetManager(Anchor);
             Puppets = new PuppetDirector(Roster, Anchor, content);
             Roster.PlayerAdded += LogJoined;
             Roster.PlayerRemoved += LogLeft;
@@ -54,7 +59,50 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         static void LogLeft(RemotePlayer p) => MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) saiu");
 
-        void Receive(ReadOnlySpan<byte> packet) => Roster.Apply(packet, _clockMs());
+        void Receive(ReadOnlySpan<byte> packet)
+        {
+            long nowMs = _clockMs();
+            MessageType? type = MessageCodec.PeekType(packet);
+            if (type == MessageType.ServerClock)
+            {
+                try
+                {
+                    UpdateServerClock(ServerClock.Decode(packet).ServerTimeMs, nowMs);
+                }
+                catch (MalformedPacketException)
+                {
+                }
+                return;
+            }
+            if (type == MessageType.TrafficBatch)
+            {
+                try
+                {
+                    TrafficBatch batch = TrafficBatch.Decode(packet);
+                    UpdateServerClock(batch.ServerTimeMs, nowMs);
+                    _traffic.ApplyBatch(batch, UnityEngine.Time.unscaledTime);
+                }
+                catch (MalformedPacketException)
+                {
+                }
+                return;
+            }
+            Roster.Apply(packet, nowMs);
+        }
+
+        void UpdateServerClock(uint serverTimeMs, long localNowMs)
+        {
+            double sampleOffset = (serverTimeMs / 1000.0) - (localNowMs / 1000.0);
+            _serverClockOffsetSeconds = !_hasServerClock
+                ? sampleOffset
+                : _serverClockOffsetSeconds + (sampleOffset - _serverClockOffsetSeconds) * 0.25;
+            _hasServerClock = true;
+        }
+
+        double CurrentTrafficClockSeconds() =>
+            _hasServerClock
+                ? (_clockMs() / 1000.0) + _serverClockOffsetSeconds
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
         /// <summary>Um quadro: a âncora existe desde a troca de cena e os fantoches andam; com o ônibus na pista, anuncia e manda snapshot.</summary>
         internal void Tick(long nowMs)
@@ -64,6 +112,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (Sdk.Fase != Fase.Dirigindo) return;
             float time = UnityEngine.Time.unscaledTime;
             _trafficLights.Tick(time);
+            _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime);
             SyncSign(time);
             int sections = _capture.Sections(nowMs);
             if (sections == 0) return;
@@ -104,6 +153,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Roster.PlayerAdded -= LogJoined;
             Roster.PlayerRemoved -= LogLeft;
             Roster.Clear();
+            _traffic.Dispose();
             _trafficLights.Reset();
             Anchor.Release();
         }
