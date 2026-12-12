@@ -25,6 +25,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
         readonly List<RemotePuppet> _ordered = new();
         readonly List<LodPlayerInput> _inputs = new();
+        readonly PuppetNameplates _nameplates = new();
         readonly Stopwatch _frame = new();
         bool _skippedWork;
 
@@ -37,6 +38,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _library = new VisualLibrary(content, content.ContentRoot, _work);
             roster.PlayerRemoved += Remove;
             roster.PlayerVehicleChanged += Remove;
+            _nameplates.WarmUp();
         }
 
         internal IReadOnlyCollection<RemotePuppet> Puppets => _puppets.Values;
@@ -101,6 +103,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
             }
+            _nameplates.Update(_puppets.Values);
             double remaining = BudgetMs - _frame.Elapsed.TotalMilliseconds;
             if (remaining > 0 || _skippedWork)
             {
@@ -143,6 +146,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             _roster.PlayerVehicleChanged -= Remove;
             foreach (RemotePuppet puppet in _puppets.Values) puppet.Dispose();
             _puppets.Clear();
+            _nameplates.Dispose();
+            PuppetMapMarker.ResetCache();
             _library.Dispose();
         }
     }

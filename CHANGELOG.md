@@ -2,6 +2,20 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.2.0 (2026-12-12)
+
+Novidades de jogabilidade e qualidade de vida (requer `PBSLoaderCommonInterface 0.11.0`):
+
+- **Opções do veículo no multiplayer:** a tela **Escolha o ônibus** agora inclui seletor direto de câmbio (**Automático / Manual**) e chaves para **Pedal de embreagem**, **Iniciar com motor ligado**, **Freio de estacionamento**, **Exibir cobrador** e **Placas personalizadas**.
+- **Nicks sobre os veículos (`PuppetNameplates`):** exibe o nome de cada jogador remoto acima do teto do ônibus (com barra na cor do jogador e distância acima de 30 m), acompanhando automaticamente qualquer câmera ativa e esmaecendo suavemente à distância.
+- **Jogadores no mapa / radar GPS (`PuppetMapMarker`):** cada jogador remoto aparece como uma seta direcional colorida na camada exclusiva do GPS, visível no radar/minimapa sem interferir na câmera 3D.
+- **Convite de suporte no menu principal (`CommunityPrompt`):** popup discreto exibido aleatoriamente no menu principal para o servidor oficial de suporte no Discord, com opção persistida **"Não mostrar novamente"**.
+
+## PBSLoaderCommonInterface 0.11.0 (2026-12-12)
+
+- **`Telas.Aviso(...)`:** janela modal informativa com ação principal, botão de fechar agora e opção opcional de não mostrar novamente.
+- **`Telas.AlgumaAberta`:** propriedade pública indicando se há uma tela cheia ou modal aberto.
+
 ## PBSLoaderCommonMultiplayer 0.1.1 (2026-12-11)
 
 Correções encontradas no primeiro teste real entre dois jogadores:

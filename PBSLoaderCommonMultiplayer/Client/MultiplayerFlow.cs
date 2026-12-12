@@ -33,6 +33,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _maxLod0 = preferences.CreateEntry("MaximoLod0", 6, "Máximo de ônibus em detalhe total (LOD0)",
                 "Quantos ônibus próximos sobem para o modelo completo ao mesmo tempo (padrão 6).");
             Players = new PlayersPanel(() => Join.Game, _animateLoading);
+            Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
         }
 
@@ -51,10 +52,13 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal PlayersPanel Players { get; }
 
+        internal CommunityPrompt Community { get; }
+
         internal ContentSession? Session => _session;
 
         internal void Tick()
         {
+            Community.Tick();
             Servers.Tick();
             Join.Tick();
             if (Join.Game == null) return;

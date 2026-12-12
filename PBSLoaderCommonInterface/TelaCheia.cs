@@ -357,7 +357,52 @@ namespace PBSLoaderCommonInterface
             campo.ActivateInputField();
         }
 
-        /// <summary>Fecha o modal aberto por <see cref="Confirmar"/> ou <see cref="PedirTexto"/>, se houver.</summary>
+        /// <summary>Verdadeiro quando há uma tela cheia ou modal aberto.</summary>
+        public static bool AlgumaAberta => Atual != null || ConfirmacaoAberta;
+
+        /// <summary>
+        /// Janela modal informativa com ação principal, botão para fechar agora e botão opcional para não mostrar novamente.
+        /// Enter aciona o botão principal e Esc fecha.
+        /// </summary>
+        public static void Aviso(string titulo, string texto, string rotuloAcao, Action acao,
+            string rotuloFechar = "Agora não", string rotuloNaoMostrar = null, Action aoNaoMostrar = null)
+        {
+            if (acao == null) throw new ArgumentNullException(nameof(acao));
+            FecharConfirmacao();
+            Canvas();
+            var janela = Kit.Modal(_canvas.transform, 560, out _modal);
+            var t = Kit.Texto(janela, titulo ?? "", 22, Theme.Texto, true);
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            if (!string.IsNullOrEmpty(texto))
+            {
+                var corpo = Kit.Texto(janela, texto, 14, Theme.TextoDim);
+                corpo.font = Theme.TextoCorrido;
+                corpo.horizontalOverflow = HorizontalWrapMode.Wrap;
+                corpo.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+            var botoes = Kit.Novo("Botoes", janela);
+            Kit.Linha(botoes, 12);
+            Kit.Tam(botoes, -1, 44);
+            Kit.Tam(Kit.NovoBotao(botoes, rotuloFechar ?? "Fechar", Ico.Fechar, Estilo.Secundario, Cancelar, 44).btn, 190, 44);
+            Kit.Tam(Kit.NovoBotao(botoes, rotuloAcao ?? "Abrir", Ico.Avancar, Estilo.Primario, Aceitar, 44).btn, -1, 44, 1);
+
+            if (!string.IsNullOrEmpty(rotuloNaoMostrar) && aoNaoMostrar != null)
+            {
+                var naoMostrar = Kit.NovoBotao(janela, rotuloNaoMostrar, null, Estilo.Fantasma, () => Responder(aoNaoMostrar), 34, 13, TextAnchor.MiddleCenter);
+                naoMostrar.maiusculas = false;
+                naoMostrar.visual.tN = Theme.TextoMudo;
+                Kit.Tam(naoMostrar.btn, -1, 34);
+            }
+
+            _confirmar = acao;
+            _cancelar = null;
+            _podeConfirmar = null;
+            MarcarTroca();
+            Anim.Aparecer(_modal, janela);
+        }
+
+        /// <summary>Fecha o modal aberto por <see cref="Confirmar"/>, <see cref="PedirTexto"/> ou <see cref="Aviso"/>, se houver.</summary>
         public static void FecharModal() => FecharConfirmacao();
 
         /// <summary>

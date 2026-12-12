@@ -6,7 +6,7 @@ using PBSLoaderCommonMultiplayer.Export;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonUtils;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.1.1", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.2.0", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 [assembly: MelonAdditionalDependencies("PBSLoaderCommonUtils", "PBSLoaderCommonInterface")]
 
@@ -21,7 +21,7 @@ namespace PBSLoaderCommonMultiplayer
         const string SyncTestFlag = "--pbsloadercommonmultiplayer-teste-sincronia=";
         const string ScreenTestNoCopyFlag = "--pbsloadercommonmultiplayer-teste-sem-copia";
         const string InterfaceName = "PBSLoaderCommonInterface";
-        static readonly Version MinimumInterface = new(0, 10, 0);
+        static readonly Version MinimumInterface = new(0, 11, 0);
 
         VisualExportRun? _export;
         MultiplayerFlow? _flow;
@@ -48,6 +48,7 @@ namespace PBSLoaderCommonMultiplayer
             else if (entryTest != null) _selfTest = new EntrySelfTest(_flow, entryTest);
             else if (syncTest != null) _selfTest = new SyncSelfTest(_flow, syncTest);
             if (_selfTest == null) return;
+            _flow.Community.SuppressAuto = true;
             _flow.CopyFromPlayerMods = !Environment.GetCommandLineArgs().Contains(ScreenTestNoCopyFlag, StringComparer.OrdinalIgnoreCase);
             Sdk.Quadro += _selfTest.Tick;
         }

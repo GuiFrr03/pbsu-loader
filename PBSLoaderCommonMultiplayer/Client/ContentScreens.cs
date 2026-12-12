@@ -166,7 +166,24 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Secao("Download do ônibus")
                 .Barra("Progresso", () => StateOf(SelectedVehicle!)!.Progress, () => Progress(StateOf(SelectedVehicle!)!))
                 .Botoes(("Cancelar download", () => ContentSession.CancelDownload(StateOf(SelectedVehicle!)!)))
-                .FimSe();
+                .FimSe()
+                .Secao("Opções do veículo")
+                .Abas(() => PrefBool("usarCambioManual", false) ? 1 : 0, i => SetPrefBool("usarCambioManual", i == 1), () => "Automático", () => "Manual")
+                .Chave("Pedal de embreagem", () => PrefBool("usarEmbreagem", false), v => SetPrefBool("usarEmbreagem", v))
+                .Chave("Iniciar com motor ligado", () => PrefBool("iniciarLigado", true), v => SetPrefBool("iniciarLigado", v))
+                .Chave("Freio de estacionamento", () => PrefBool("freioEstacionamento", true), v => SetPrefBool("freioEstacionamento", v))
+                .Chave("Exibir cobrador", () => PrefBool("usarCobrador", false), v => SetPrefBool("usarCobrador", v))
+                .Chave("Placas personalizadas", () => PrefBool("usarPlacas", true), v => SetPrefBool("usarPlacas", v));
+        }
+
+        static bool PrefBool(string key, bool fallback) =>
+            Il2Cpp.MepPrefs.hasInitialized ? Il2Cpp.MepPrefs.GetInt(key, fallback ? 1 : 0) != 0 : fallback;
+
+        static void SetPrefBool(string key, bool value)
+        {
+            if (!Il2Cpp.MepPrefs.hasInitialized) return;
+            Il2Cpp.MepPrefs.SetInt(key, value ? 1 : 0);
+            Il2Cpp.MepPrefs.SaveNow();
         }
 
         void BuildSkinDetails(Painel details)

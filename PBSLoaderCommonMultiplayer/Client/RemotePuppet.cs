@@ -28,6 +28,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly List<GameObject> _sections = new();
         readonly List<BoxCollider> _colliders = new();
         readonly GenericPassengers _passengers;
+        readonly PuppetMapMarker _mapMarker;
         readonly Color _color;
 
         Hologram? _hologram;
@@ -54,6 +55,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 section.SetActive(false);
                 _sections.Add(section);
             }
+            _mapMarker = new PuppetMapMarker(_sections[0].transform, _color);
         }
 
         internal RemotePlayer Player => _player;
@@ -83,6 +85,9 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         /// <summary>Primeira seção, ou null depois do <see cref="Dispose"/> ou da troca de cena.</summary>
         internal Transform? Root => _sections.Count > 0 && _sections[0] != null && !_sections[0].WasCollected ? _sections[0].transform : null;
+
+        /// <summary>Altura do teto da primeira seção no espaço local, para posicionar o nick.</summary>
+        internal float RoofHeight => BestBounds() is { Count: > 0 } b ? Math.Max(2.2f, b[0].Max.Y) : PuppetBounds.Default.Max.Y;
 
         /// <summary>Distância da câmera à primeira seção, ou null antes do primeiro snapshot.</summary>
         internal float? DistanceToCamera { get; private set; }
@@ -115,6 +120,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             Camera? camera = Camera.main;
             if (camera != null) DistanceToCamera = Vector3.Distance(camera.transform.position, _sections[0].transform.position);
+            _mapMarker.Ensure();
         }
 
         internal void ApplyLod(LodDecision decision, float timeSeconds, float deltaSeconds, bool animate, bool holdPlaceholder)
@@ -334,6 +340,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             CancelPending();
             _activeModel?.Dispose(_work);
             _activeModel = null;
+            _mapMarker.Dispose();
             _passengers.Dispose();
             _hologram?.Destroy();
             _hologram = null;
