@@ -3,6 +3,7 @@ using System.Linq;
 using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Joining;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Server.Session;
 using PBSLoaderCommonMultiplayer.Tests.Server;
 using Xunit;
@@ -118,8 +119,12 @@ namespace PBSLoaderCommonMultiplayer.Tests.Joining
             Assert.Null(truncated.Receive(new byte[] { (byte)MessageType.Challenge, 1, 2 }));
             Assert.Equal(JoinState.Failed, truncated.State);
 
+            using ServerIdentity id = ServerIdentity.Create();
+            byte[] nonce = new byte[ProtocolLimits.NonceBytes];
+            byte[] validChallenge = new Challenge(nonce, false, Digest, id.PublicKey, id.SignChallenge(ProtocolLimits.Version, nonce, Digest)).Encode();
+
             JoinHandshake notWelcome = Handshake();
-            notWelcome.Receive(new Challenge(new byte[ProtocolLimits.NonceBytes], false, Digest).Encode());
+            notWelcome.Receive(validChallenge);
             Assert.Null(notWelcome.Receive(new PlayerLeft(3).Encode()));
             Assert.Equal(JoinState.Failed, notWelcome.State);
         }
@@ -127,10 +132,14 @@ namespace PBSLoaderCommonMultiplayer.Tests.Joining
         [Fact]
         public void PacketsAfterTheEndAreIgnored()
         {
+            using ServerIdentity id = ServerIdentity.Create();
+            byte[] nonce = new byte[ProtocolLimits.NonceBytes];
+            byte[] validChallenge = new Challenge(nonce, false, Digest, id.PublicKey, id.SignChallenge(ProtocolLimits.Version, nonce, Digest)).Encode();
+
             JoinHandshake handshake = Handshake();
-            handshake.Receive(new Challenge(new byte[ProtocolLimits.NonceBytes], false, Digest).Encode());
+            handshake.Receive(validChallenge);
             handshake.Receive(new Welcome(7, 20, Array.Empty<PlayerDescriptor>()).Encode());
-            Assert.Null(handshake.Receive(new Challenge(new byte[ProtocolLimits.NonceBytes], false, Digest).Encode()));
+            Assert.Null(handshake.Receive(validChallenge));
             handshake.Disconnected(Array.Empty<byte>());
             handshake.Tick(long.MaxValue);
             Assert.Equal(JoinState.Joined, handshake.State);

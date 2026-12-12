@@ -34,6 +34,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         readonly ISessionLog _log;
         readonly Func<DateTime> _utcNow;
         readonly byte[] _passwordKey;
+        readonly ServerIdentity _identity;
+        readonly bool _ownsIdentity;
 
         readonly Dictionary<int, PlayerSlot> _slots = new();
         readonly Dictionary<IPAddress, TokenBucket> _connectAttempts = new();
@@ -43,17 +45,22 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         ushort _nextPlayerId = 1;
         long _nextPruneMs;
 
-        public GameSession(ServerConfig config, ISessionTransport transport, ISessionLog log, Func<DateTime> utcNow, long nowMs)
+        public GameSession(ServerConfig config, ISessionTransport transport, ISessionLog log, Func<DateTime> utcNow, long nowMs,
+            ServerIdentity? identity = null)
         {
             _config = config;
             _transport = transport;
             _log = log;
             _utcNow = utcNow;
             _passwordKey = config.PasswordRequired ? PasswordProof.DeriveKey(config.Password) : Array.Empty<byte>();
+            _ownsIdentity = identity == null;
+            _identity = identity ?? ServerIdentity.Create();
             _infoGlobal = new TokenBucket(200, 200, nowMs);
             _rejectionLog = new TokenBucket(10, 10, nowMs);
             _nextPruneMs = nowMs + PruneEveryMs;
         }
+
+        public ServerIdentity Identity => _identity;
 
         public SessionStats Stats { get; } = new();
 
@@ -104,7 +111,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         {
             var slot = new PlayerSlot(peerId, address, UniqueName(name), PasswordProof.CreateNonce(), nowMs);
             _slots[peerId] = slot;
-            _transport.Send(peerId, new Challenge(slot.Nonce, _config.PasswordRequired, CatalogDigest()).Encode(), Delivery.ReliableOrdered);
+            byte[]? digest = CatalogDigest();
+            byte[] signature = _identity.SignChallenge(ProtocolLimits.Version, slot.Nonce, digest);
+            _transport.Send(peerId, new Challenge(slot.Nonce, _config.PasswordRequired, digest, _identity.PublicKey, signature).Encode(),
+                Delivery.ReliableOrdered);
         }
 
         public void OnDisconnected(int peerId)
@@ -133,6 +143,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 if (slot.State == SlotState.Joined) Log("left", slot, reason: RejectReason.ServerShutdown.ToString());
             }
             _slots.Clear();
+            if (_ownsIdentity) _identity.Dispose();
         }
 
         void Remove(PlayerSlot slot)
@@ -305,8 +316,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 return null;
             }
             Stats.InfoRequestsAnswered++;
+            byte[]? digest = CatalogDigest();
+            byte[] signature = _identity.SignInfo(request.Token, ProtocolLimits.Version, digest);
             return new InfoResponse(request.Token, ProtocolLimits.Version, _config.ServerName, _config.MapName,
-                (byte)JoinedCount, (byte)_config.MaxPlayers, _config.PasswordRequired, CatalogDigest()).Encode();
+                (byte)JoinedCount, (byte)_config.MaxPlayers, _config.PasswordRequired, digest, _identity.PublicKey, signature).Encode();
         }
 
         public void Tick(long nowMs)
@@ -326,6 +339,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         void RelayTo(PlayerSlot receiver, long nowMs)
         {
             int limit = Math.Min(ProtocolLimits.MaxBatchBytes, _transport.MaxUnreliableBytes(receiver.PeerId));
+            int nearCount = CountNearPlayers(receiver);
             var batch = new List<RelayedSnapshot>();
             int batchBytes = SnapshotBatch.HeaderBytes;
             foreach (PlayerSlot sender in Joined())
@@ -333,7 +347,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 if (sender == receiver || sender.LastSnapshot is not VehicleSnapshot snapshot) continue;
                 receiver.Relays.TryGetValue(sender.PlayerId, out RelayMark mark);
                 if (mark.Sent && mark.Sequence == snapshot.Sequence) continue;
-                int interval = InterestPolicy.IntervalMs(receiver.CabPosition, snapshot.Sections[0].Position);
+                int interval = InterestPolicy.IntervalMs(receiver.CabPosition, snapshot.Sections[0].Position, nearCount);
                 if (mark.Sent && nowMs - mark.SentAtMs < interval) continue;
 
                 var item = new RelayedSnapshot(sender.PlayerId, snapshot);
@@ -343,6 +357,18 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 receiver.Relays[sender.PlayerId] = new RelayMark { Sequence = snapshot.Sequence, SentAtMs = nowMs, Sent = true };
             }
             FlushBatch(receiver, batch, ref batchBytes);
+        }
+
+        int CountNearPlayers(PlayerSlot receiver)
+        {
+            if (receiver.CabPosition is not System.Numerics.Vector3 position) return 0;
+            int count = 0;
+            foreach (PlayerSlot sender in Joined())
+            {
+                if (sender == receiver || sender.LastSnapshot is not VehicleSnapshot snapshot) continue;
+                if (System.Numerics.Vector3.Distance(position, snapshot.Sections[0].Position) <= InterestPolicy.NearMetres) count++;
+            }
+            return count;
         }
 
         void FlushBatch(PlayerSlot receiver, List<RelayedSnapshot> batch, ref int batchBytes)

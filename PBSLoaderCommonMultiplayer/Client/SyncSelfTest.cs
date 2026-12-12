@@ -93,7 +93,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             ContentSession session = Flow.Session!;
             VehicleChoice vehicle = GameRedirect.Selection!.Vehicle with { SectionCount = (byte)Game!.AnnouncedSections };
             Note($"seções anunciadas: {Game.AnnouncedSections}; snapshots enviados: {Game.SnapshotsSent}");
-            _ghost = new GhostClient(session.EndPoint, session.CatalogDigest.ToArray(), vehicle, JoinFlow.NowMs);
+            _ghost = new GhostClient(session.EndPoint, session.CatalogDigest.ToArray(), session.ServerPublicKey.ToArray(), vehicle, JoinFlow.NowMs);
             Game.Puppets.HoldPlaceholders = true;
             Next();
         }

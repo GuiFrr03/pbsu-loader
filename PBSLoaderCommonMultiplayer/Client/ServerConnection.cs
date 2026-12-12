@@ -94,7 +94,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             byte[]? reply = _handshake.Receive(packet);
             if (reply != null) _server?.Send(reply, DeliveryMethod.ReliableOrdered);
-            else if (_handshake.State is JoinState.ContentChanged or JoinState.PasswordRequired or JoinState.Failed) _server?.Disconnect();
+            else if (_handshake.State is JoinState.ContentChanged or JoinState.IdentityMismatch or JoinState.PasswordRequired or JoinState.Failed) _server?.Disconnect();
         }
 
         void OnDisconnected(DisconnectInfo info)

@@ -73,6 +73,12 @@ namespace PBSLoaderCommonMultiplayer.Server.Bots
             {
                 case MessageType.Challenge:
                     Challenge challenge = Challenge.Decode(packet);
+                    if (!ServerIdentity.VerifyChallenge(challenge.ServerPublicKey, ProtocolLimits.Version, challenge.Nonce,
+                        challenge.CatalogSha256, challenge.Signature))
+                    {
+                        _server?.Disconnect();
+                        break;
+                    }
                     byte[] proof = challenge.PasswordRequired
                         ? PasswordProof.Compute(PasswordProof.DeriveKey(_password), challenge.Nonce)
                         : Array.Empty<byte>();

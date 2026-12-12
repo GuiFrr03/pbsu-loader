@@ -19,8 +19,10 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal MultiplayerFlow()
         {
-            ContentRoot = Path.Combine(MelonEnvironment.UserDataDirectory, PBSLoaderCommonMultiplayerMod.ModName, "conteudo");
-            Servers = new ServerScreen(OpenContent);
+            string modRoot = Path.Combine(MelonEnvironment.UserDataDirectory, PBSLoaderCommonMultiplayerMod.ModName);
+            ContentRoot = Path.Combine(modRoot, "conteudo");
+            Trust = new ServerTrustStore(modRoot);
+            Servers = new ServerScreen(Trust, OpenContent);
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
             Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Vehicles.Abrir());
             MelonPreferences_Category preferences = MelonPreferences.CreateCategory(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer");
@@ -35,6 +37,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         internal string ContentRoot { get; }
+
+        internal ServerTrustStore Trust { get; }
 
         /// <summary>Falso só no autoteste, para o conteúdo vir pela rede mesmo que o jogador já o tenha.</summary>
         internal bool CopyFromPlayerMods { get; set; } = true;
@@ -76,6 +80,12 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal void OpenContent(ServerEntry server)
         {
+            if (server.Info != null)
+            {
+                TrustCheck check = Trust.Check(server.Address.ToString(), server.Info.ServerPublicKey);
+                if (check.Outcome == TrustOutcome.Mismatch) return;
+                if (check.Outcome == TrustOutcome.FirstUse) Trust.Trust(server.Address.ToString(), server.Info.ServerPublicKey);
+            }
             if (_session == null || !_session.Matches(server) || _session.CatalogError != null)
             {
                 _session?.Dispose();

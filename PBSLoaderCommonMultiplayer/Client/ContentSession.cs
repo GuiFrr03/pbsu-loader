@@ -37,6 +37,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         readonly ContentClient _client;
         readonly byte[] _digest;
+        readonly byte[] _serverPublicKey;
         readonly IPEndPoint _endPoint;
         readonly string _contentRoot;
         readonly string _serverFolder;
@@ -54,6 +55,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             IPEndPoint endPoint = server.EndPoint ?? throw new ArgumentException("server not resolved", nameof(server));
             _endPoint = endPoint;
             _digest = server.Info?.CatalogSha256 ?? throw new ArgumentException("server has no content", nameof(server));
+            _serverPublicKey = (byte[])server.Info.ServerPublicKey.Clone();
             string host = endPoint.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
                 ? "[" + endPoint.Address + "]" : endPoint.Address.ToString();
             _client = new ContentClient(new Uri($"http://{host}:{endPoint.Port}/"), endPoint.Address);
@@ -66,15 +68,19 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal ReadOnlySpan<byte> CatalogDigest => _digest;
 
+        internal ReadOnlySpan<byte> ServerPublicKey => _serverPublicKey;
+
         internal IPEndPoint EndPoint => _endPoint;
 
         internal ContentClient Client => _client;
 
         internal string ContentRoot => _contentRoot;
 
-        /// <summary>Se o servidor ainda anuncia o mesmo endereço e o mesmo catálogo desta sessão.</summary>
+        /// <summary>Se o servidor ainda anuncia o mesmo endereço, identidade e catálogo desta sessão.</summary>
         internal bool Matches(ServerEntry server) =>
-            server == Server && Equals(server.EndPoint, _endPoint) && server.Info?.CatalogSha256 is byte[] digest && digest.AsSpan().SequenceEqual(_digest);
+            server == Server && Equals(server.EndPoint, _endPoint)
+            && server.Info?.CatalogSha256 is byte[] digest && digest.AsSpan().SequenceEqual(_digest)
+            && server.Info.ServerPublicKey.AsSpan().SequenceEqual(_serverPublicKey);
 
         internal ContentCatalog? Catalog { get; private set; }
 

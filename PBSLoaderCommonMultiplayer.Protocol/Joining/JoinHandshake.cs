@@ -16,6 +16,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
         Joined,
         /// <summary>O hash do catálogo no desafio não é o do conteúdo baixado; o Join não foi enviado.</summary>
         ContentChanged,
+        /// <summary>A assinatura do desafio falhou ou a chave pública do servidor não bate com a esperada; o Join não foi enviado.</summary>
+        IdentityMismatch,
         /// <summary>O servidor pede senha e nenhuma foi dada; o Join não foi enviado.</summary>
         PasswordRequired,
         /// <summary>O servidor recusou ou desconectou com um motivo (<see cref="JoinHandshake.Reason"/>).</summary>
@@ -36,23 +38,29 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
         public const int TimeoutMs = 10_000;
 
         readonly byte[] _catalogSha256;
+        readonly byte[]? _expectedServerPublicKey;
         readonly string? _password;
         readonly VehicleChoice _vehicle;
         readonly long _startedMs;
 
         /// <summary>
         /// Prepara a entrada. <paramref name="catalogSha256"/> é o hash do catálogo de onde o conteúdo foi baixado;
-        /// <paramref name="password"/> vazio ou null quer dizer sem senha. Lança <see cref="ArgumentException"/> para nome
-        /// de jogador, veículo ou hash inválidos, que o servidor recusaria.
+        /// <paramref name="password"/> vazio ou null quer dizer sem senha. Quando <paramref name="expectedServerPublicKey"/> é
+        /// dada, o desafio precisa vir assinado exatamente por essa chave. Lança <see cref="ArgumentException"/> para nome de
+        /// jogador, veículo, chave ou hash inválidos.
         /// </summary>
-        public JoinHandshake(string playerName, byte[] catalogSha256, string? password, VehicleChoice vehicle, long nowMs)
+        public JoinHandshake(string playerName, byte[] catalogSha256, string? password, VehicleChoice vehicle, long nowMs,
+            byte[]? expectedServerPublicKey = null)
         {
             string name = Validation.TextRules.NormalizePlayerName(playerName) ?? throw new ArgumentException("invalid player name", nameof(playerName));
             if (catalogSha256 == null || catalogSha256.Length != ProtocolLimits.CatalogDigestBytes) throw new ArgumentException("catalog digest", nameof(catalogSha256));
+            if (expectedServerPublicKey != null && expectedServerPublicKey.Length != ProtocolLimits.PublicKeyBytes)
+                throw new ArgumentException("server public key", nameof(expectedServerPublicKey));
             if (!Validation.TextRules.IsValidIdentifier(vehicle.VehicleId) || !Validation.TextRules.IsValidIdentifier(vehicle.Skin) ||
                 vehicle.SectionCount < 1 || vehicle.SectionCount > ProtocolLimits.MaxSections)
                 throw new ArgumentException("invalid vehicle", nameof(vehicle));
             _catalogSha256 = (byte[])catalogSha256.Clone();
+            _expectedServerPublicKey = expectedServerPublicKey == null ? null : (byte[])expectedServerPublicKey.Clone();
             _password = string.IsNullOrEmpty(password) ? null : password;
             _vehicle = vehicle;
             _startedMs = nowMs;
@@ -70,6 +78,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
 
         /// <summary>O Welcome recebido; só existe em <see cref="JoinState.Joined"/>.</summary>
         public Welcome? Welcome { get; private set; }
+
+        /// <summary>Chave pública verificada no desafio, ou null antes do desafio válido.</summary>
+        public byte[]? ServerPublicKey { get; private set; }
 
         /// <summary>Motivo dado pelo servidor; só existe em <see cref="JoinState.Rejected"/>.</summary>
         public RejectReason? Reason { get; private set; }
@@ -102,6 +113,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
                 return null;
             }
             Challenge challenge = Challenge.Decode(packet);
+            if (!ServerIdentity.VerifyChallenge(challenge.ServerPublicKey, ProtocolLimits.Version, challenge.Nonce, challenge.CatalogSha256, challenge.Signature)
+                || (_expectedServerPublicKey != null && !challenge.ServerPublicKey.AsSpan().SequenceEqual(_expectedServerPublicKey)))
+            {
+                State = JoinState.IdentityMismatch;
+                return null;
+            }
+            ServerPublicKey = (byte[])challenge.ServerPublicKey.Clone();
             if (challenge.CatalogSha256 == null || !challenge.CatalogSha256.AsSpan().SequenceEqual(_catalogSha256))
             {
                 State = JoinState.ContentChanged;

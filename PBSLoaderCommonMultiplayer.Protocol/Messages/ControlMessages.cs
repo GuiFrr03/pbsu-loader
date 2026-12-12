@@ -43,22 +43,32 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
     }
 
     /// <summary>
-    /// Desafio da entrada. <see cref="CatalogSha256"/> repete o hash do catálogo: se mudou desde a lista de servidores, o
-    /// conteúdo do servidor mudou e o cliente precisa reler o catálogo antes de entrar.
+    /// Desafio da entrada. <see cref="CatalogSha256"/> repete o hash do catálogo; <see cref="ServerPublicKey"/> e
+    /// <see cref="Signature"/> assinam versão, nonce e catálogo com a identidade do servidor.
     /// </summary>
-    public sealed record Challenge(byte[] Nonce, bool PasswordRequired, byte[]? CatalogSha256)
+    public sealed record Challenge(byte[] Nonce, bool PasswordRequired, byte[]? CatalogSha256, byte[] ServerPublicKey, byte[] Signature)
     {
         public byte[] Encode()
         {
             if (Nonce.Length != ProtocolLimits.NonceBytes) throw new ArgumentException("nonce size", nameof(Nonce));
+            if (ServerPublicKey.Length != ProtocolLimits.PublicKeyBytes) throw new ArgumentException("public key size", nameof(ServerPublicKey));
+            if (Signature.Length != ProtocolLimits.SignatureBytes) throw new ArgumentException("signature size", nameof(Signature));
             return MessageCodec.Begin(MessageType.Challenge).WriteBytes(Nonce).WriteByte(PasswordRequired ? (byte)1 : (byte)0)
-                .WriteCatalogDigest(CatalogSha256).ToArray();
+                .WriteCatalogDigest(CatalogSha256)
+                .WriteBytes(ServerPublicKey)
+                .WriteBytes(Signature)
+                .ToArray();
         }
 
         public static Challenge Decode(ReadOnlySpan<byte> packet)
         {
             PacketReader r = MessageCodec.Open(packet, MessageType.Challenge);
-            var challenge = new Challenge(r.ReadBytes(ProtocolLimits.NonceBytes), r.ReadByte() != 0, CatalogDigest.Read(ref r));
+            var challenge = new Challenge(
+                r.ReadBytes(ProtocolLimits.NonceBytes),
+                r.ReadByte() != 0,
+                CatalogDigest.Read(ref r),
+                r.ReadBytes(ProtocolLimits.PublicKeyBytes),
+                r.ReadBytes(ProtocolLimits.SignatureBytes));
             r.EnsureEnd();
             return challenge;
         }

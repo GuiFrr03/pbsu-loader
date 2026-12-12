@@ -1,0 +1,36 @@
+# Exemplo de configuração do servidor multiplayer do PBSLoader (mp-servidor).
+# Copie este arquivo para "servidor.toml" antes de editar.
+# Nunca compartilhe o seu "servidor.toml" real (ele pode conter a senha) nem o arquivo "identidade.key".
+
+[servidor]
+nome = "Meu Servidor PBSU"
+porta = 7777
+max_jogadores = 32
+max_por_ip = 4
+# Deixe vazio para servidor aberto (sem senha).
+senha = ""
+# Chave privada ECDSA P-256 gerada automaticamente na primeira subida.
+# Guarde backup deste arquivo; nunca o coloque dentro de conteudo.pasta_preparada.
+identidade = "identidade.key"
+
+[mapa]
+# Nome exato da pasta do mapa dentro de conteudo.pasta_mapas.
+nome = "GraficosLab"
+
+[log]
+# Pasta dos logs de sessão em JSONL (sessao-AAAAMMDD.jsonl).
+pasta = "logs"
+
+[conteudo]
+# Pastas de onde "mp-servidor preparar" lê os mods originais (somente leitura).
+pasta_onibus = "C:/ModsPBSU/buses"
+pasta_mapas = "C:/ModsPBSU/maps"
+# Pasta de saída com catalogo.json, manifestos/ e blocos/ (servida por HTTP).
+pasta_preparada = "conteudo"
+# Lista de arquivos .ini de ônibus clássicos permitidos no servidor.
+onibus = [
+    "MeuOnibus.ini",
+]
+# Opcional: hospede o conteúdo de pasta_preparada em uma CDN / servidor estático (R2, GitHub Releases, Nginx)
+# e coloque aqui o endereço base (http:// ou https://) para tirar a banda de download da máquina do servidor.
+# url_base = "https://cdn.exemplo.com/pbsu/conteudo"

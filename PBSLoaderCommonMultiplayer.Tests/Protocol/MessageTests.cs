@@ -42,14 +42,20 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
         public void ChallengeRoundTripsAndChecksNonceSize()
         {
             byte[] digest = Enumerable.Range(1, ProtocolLimits.CatalogDigestBytes).Select(i => (byte)i).ToArray();
-            var challenge = new Challenge(new byte[ProtocolLimits.NonceBytes], true, digest);
+            byte[] key = new byte[ProtocolLimits.PublicKeyBytes];
+            byte[] sig = new byte[ProtocolLimits.SignatureBytes];
+            var challenge = new Challenge(new byte[ProtocolLimits.NonceBytes], true, digest, key, sig);
             Challenge back = Challenge.Decode(challenge.Encode());
             Assert.True(back.PasswordRequired);
             Assert.Equal(challenge.Nonce, back.Nonce);
             Assert.Equal(digest, back.CatalogSha256);
-            Assert.Null(Challenge.Decode(new Challenge(new byte[ProtocolLimits.NonceBytes], false, null).Encode()).CatalogSha256);
-            Assert.Throws<ArgumentException>(() => new Challenge(new byte[3], false, null).Encode());
-            Assert.Throws<ArgumentException>(() => new Challenge(new byte[ProtocolLimits.NonceBytes], false, new byte[5]).Encode());
+            Assert.Equal(key, back.ServerPublicKey);
+            Assert.Equal(sig, back.Signature);
+            Assert.Null(Challenge.Decode(new Challenge(new byte[ProtocolLimits.NonceBytes], false, null, key, sig).Encode()).CatalogSha256);
+            Assert.Throws<ArgumentException>(() => new Challenge(new byte[3], false, null, key, sig).Encode());
+            Assert.Throws<ArgumentException>(() => new Challenge(new byte[ProtocolLimits.NonceBytes], false, new byte[5], key, sig).Encode());
+            Assert.Throws<ArgumentException>(() => new Challenge(new byte[ProtocolLimits.NonceBytes], false, null, new byte[3], sig).Encode());
+            Assert.Throws<ArgumentException>(() => new Challenge(new byte[ProtocolLimits.NonceBytes], false, null, key, new byte[3]).Encode());
         }
 
         [Fact]
@@ -168,7 +174,11 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
             Assert.True(InfoResponse.MaxBytes < ProtocolLimits.InfoRequestBytes);
 
             string longest = new string('x', ProtocolLimits.MaxServerTextBytes);
-            Assert.True(new InfoResponse(1, 1, longest, longest, 32, 32, true, new byte[ProtocolLimits.CatalogDigestBytes]).Encode().Length <= InfoResponse.MaxBytes);
+            byte[] key = new byte[ProtocolLimits.PublicKeyBytes];
+            byte[] sig = new byte[ProtocolLimits.SignatureBytes];
+            Assert.True(new InfoResponse(1, 1, longest, longest, 32, 32, true, new byte[ProtocolLimits.CatalogDigestBytes], key, sig).Encode().Length <= InfoResponse.MaxBytes);
+            Assert.Throws<ArgumentException>(() => new InfoResponse(1, 1, "a", "b", 0, 1, false, null, new byte[3], sig).Encode());
+            Assert.Throws<ArgumentException>(() => new InfoResponse(1, 1, "a", "b", 0, 1, false, null, key, new byte[3]).Encode());
         }
 
         [Fact]
@@ -183,8 +193,14 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
         [Fact]
         public void InfoResponseRoundTrips()
         {
-            var response = new InfoResponse(9, 1, "Servidor", "GraficosLab", 3, 32, false, null);
-            Assert.Equal(response, InfoResponse.Decode(response.Encode()));
+            byte[] key = Enumerable.Range(0, ProtocolLimits.PublicKeyBytes).Select(i => (byte)i).ToArray();
+            byte[] sig = Enumerable.Range(10, ProtocolLimits.SignatureBytes).Select(i => (byte)i).ToArray();
+            var response = new InfoResponse(9, 1, "Servidor", "GraficosLab", 3, 32, false, null, key, sig);
+            InfoResponse decoded = InfoResponse.Decode(response.Encode());
+            Assert.Equal(response.Token, decoded.Token);
+            Assert.Equal(response.ServerName, decoded.ServerName);
+            Assert.Equal(key, decoded.ServerPublicKey);
+            Assert.Equal(sig, decoded.Signature);
             byte[] catalog = { 1, 2, 3 };
             byte[] digest = System.Security.Cryptography.SHA256.HashData(catalog);
             InfoResponse withContent = InfoResponse.Decode((response with { CatalogSha256 = digest }).Encode());

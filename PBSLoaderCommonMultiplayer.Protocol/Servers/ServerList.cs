@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Protocol.Wire;
 
 namespace PBSLoaderCommonMultiplayer.Protocol.Servers
@@ -218,6 +219,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
                 response = InfoResponse.Decode(packet);
             }
             catch (MalformedPacketException)
+            {
+                return false;
+            }
+            if (response.ProtocolVersion == ProtocolLimits.Version
+                && !ServerIdentity.VerifyInfo(response.ServerPublicKey, response.Token, response.ProtocolVersion, response.CatalogSha256, response.Signature))
             {
                 return false;
             }

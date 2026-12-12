@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net;
 using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using Xunit;
 
@@ -19,8 +20,11 @@ namespace PBSLoaderCommonMultiplayer.Tests.Servers
             _list = new ServerList(() => _now, () => _token++);
         }
 
+        static readonly ServerIdentity TestIdentity = ServerIdentity.Create();
+
         static byte[] Answer(uint token, ushort version = ProtocolLimits.Version, string name = "Servidor") =>
-            new InfoResponse(token, version, name, "Mapa", 3, 32, false, null).Encode();
+            new InfoResponse(token, version, name, "Mapa", 3, 32, false, null,
+                TestIdentity.PublicKey, TestIdentity.SignInfo(token, version, null)).Encode();
 
         static uint TokenOf(byte[] packet) => InfoRequest.Decode(packet).Token;
 

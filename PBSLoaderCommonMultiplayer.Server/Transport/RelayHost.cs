@@ -6,6 +6,7 @@ using System.Threading;
 using LiteNetLib;
 using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Server.Config;
 using PBSLoaderCommonMultiplayer.Server.Logging;
 using PBSLoaderCommonMultiplayer.Server.Session;
@@ -25,7 +26,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
         readonly ISessionLog _log;
         readonly ServerConfig _config;
 
-        public RelayHost(ServerConfig config, ISessionLog log)
+        public RelayHost(ServerConfig config, ISessionLog log, ServerIdentity? identity = null)
         {
             _config = config;
             _log = log;
@@ -38,7 +39,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Transport
                 AutoRecycle = true,
                 IPv6Enabled = true,
             };
-            Session = new GameSession(config, this, log, () => DateTime.UtcNow, NowMs);
+            Session = new GameSession(config, this, log, () => DateTime.UtcNow, NowMs, identity);
             _listener.ConnectionRequestEvent += OnConnectionRequest;
             _listener.PeerConnectedEvent += peer => _peers[peer.Id] = peer;
             _listener.PeerDisconnectedEvent += OnPeerDisconnected;

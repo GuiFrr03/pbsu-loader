@@ -94,7 +94,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             try
             {
-                var handshake = new JoinHandshake(_playerName(), session.CatalogDigest.ToArray(), _password(), selection.Vehicle, Clock.ElapsedMilliseconds);
+                var handshake = new JoinHandshake(_playerName(), session.CatalogDigest.ToArray(), _password(), selection.Vehicle,
+                    Clock.ElapsedMilliseconds, session.ServerPublicKey.ToArray());
                 _game?.Dispose();
                 _game = null;
                 _connection?.Dispose();
@@ -221,6 +222,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal static string Describe(JoinHandshake handshake) => handshake.State switch
         {
             JoinState.ContentChanged => "O conteúdo do servidor mudou desde o download. Volte e confira o conteúdo de novo.",
+            JoinState.IdentityMismatch => "A identidade do servidor não conferiu durante a entrada. A conexão foi bloqueada por segurança.",
             JoinState.PasswordRequired => "Este servidor pede senha. Volte e digite a senha na tela de servidores.",
             JoinState.Rejected when handshake.Reason is RejectReason reason => Describe(reason),
             JoinState.TimedOut => "O servidor não respondeu.",

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Server.Bots;
 using PBSLoaderCommonMultiplayer.Server.Config;
 using PBSLoaderCommonMultiplayer.Server.Content;
@@ -84,30 +85,43 @@ namespace PBSLoaderCommonMultiplayer.Server
         {
             if (LoadConfig(options) is not ServerConfig config) return 1;
 
-            var catalog = new CatalogSnapshot(config.Content.PreparedFolder);
-            if (!TryStartContent(config, catalog, out ContentHttpHost? http)) return 1;
+            ServerIdentity identity;
             try
             {
-                var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
-                using var host = new RelayHost(config, log);
-                using var catalogRefresh = new Timer(_ => _ = catalog.Current, null, 0, CatalogSnapshot.RecheckMs);
-                if (http != null) host.Session.CatalogDigest = () => catalog.Latest?.Digest;
+                identity = ServerIdentity.LoadOrCreate(config.IdentityFile);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Console.Error.WriteLine($"Não deu para carregar a identidade do servidor ({config.IdentityFile}): {e.Message}");
+                return 1;
+            }
+            using (identity)
+            {
+                var catalog = new CatalogSnapshot(config.Content.PreparedFolder);
+                if (!TryStartContent(config, catalog, out ContentHttpHost? http)) return 1;
                 try
                 {
-                    host.Start();
+                    var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
+                    using var host = new RelayHost(config, log, identity);
+                    using var catalogRefresh = new Timer(_ => _ = catalog.Current, null, 0, CatalogSnapshot.RecheckMs);
+                    if (http != null) host.Session.CatalogDigest = () => catalog.Latest?.Digest;
+                    try
+                    {
+                        host.Start();
+                    }
+                    catch (InvalidOperationException e)
+                    {
+                        Console.Error.WriteLine($"Não deu para abrir o servidor: {e.Message} (outro servidor na mesma porta?).");
+                        return 1;
+                    }
+                    Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Identidade: {identity.ShortFingerprint}. Ctrl+C encerra.");
+                    var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
+                    host.Run(stop, report.MaybePrint);
                 }
-                catch (InvalidOperationException e)
+                finally
                 {
-                    Console.Error.WriteLine($"Não deu para abrir o servidor: {e.Message} (outro servidor na mesma porta?).");
-                    return 1;
+                    http?.DisposeAsync().AsTask().GetAwaiter().GetResult();
                 }
-                Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Ctrl+C encerra.");
-                var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
-                host.Run(stop, report.MaybePrint);
-            }
-            finally
-            {
-                http?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
             Console.WriteLine("Encerrando.");
             return 0;

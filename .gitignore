@@ -29,3 +29,5 @@ TestResultsMultiplayer/
 # Config real e log de sessão do servidor multiplayer: a config tem a senha, o log tem IP dos jogadores.
 servidor.toml
 PBSLoaderCommonMultiplayer.Server/logs/
+
+identidade.key

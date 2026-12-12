@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using MelonLoader;
 using PBSLoaderCommonInterface;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonUtils;
@@ -23,14 +24,16 @@ namespace PBSLoaderCommonMultiplayer.Client
         static readonly Stopwatch Clock = Stopwatch.StartNew();
 
         readonly Gaveta _saved;
+        readonly ServerTrustStore _trust;
         readonly ServerQueryTransport _transport;
         readonly Action<ServerEntry> _openContent;
         string _newAddress = "";
         string _playerName;
         string? _transportError;
 
-        internal ServerScreen(Action<ServerEntry> openContent)
+        internal ServerScreen(ServerTrustStore trust, Action<ServerEntry> openContent)
         {
+            _trust = trust;
             _openContent = openContent;
             _saved = Salvos.Global(PBSLoaderCommonMultiplayerMod.ModName);
             Servers = new ServerList(() => Clock.ElapsedMilliseconds, () => BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
@@ -151,7 +154,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .AcaoDaLista("Atualizar", Refresh)
                 .Previa(() => null, () => Selected == null ? "Escolha um servidor" : Selected.Info?.MapName ?? Selected.Address.ToString())
                 .Voltar(() => screen.Fechar())
-                .Avancar(() => "Ver conteúdo", () => Blocker() == null, () => _openContent(Selected!))
+                .Avancar(() => "Ver conteúdo", () => Blocker() == null, OpenSelectedContent)
                 .Status(() => Blocker() ?? $"{Selected!.Info!.ServerName}: {Selected.Info.Players}/{Selected.Info.MaxPlayers} jogadores");
             BuildDetails(screen.Detalhes);
             return screen;
@@ -168,7 +171,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Valor("Ping", () => Selected!.PingMs is int ms ? $"{ms} ms" : "—")
                 .Valor("Senha", () => Selected!.Info == null ? "—" : Selected.Info.PasswordRequired ? "sim" : "não")
                 .Valor("Conteúdo para baixar", () => Selected!.Info == null ? "—" : Selected.Info.CatalogSha256 == null ? "não" : "sim")
+                .Valor("Identidade", () => IdentityText(Selected!))
                 .Botao("Lista", RemoveSelected, "Tirar da lista")
+                .FimSe()
+                .Se(() => HasKeyMismatch(Selected))
+                .Botao("Chave alterada", ConfirmNewIdentity, "Aceitar nova chave")
                 .FimSe()
                 .Se(() => Selected?.Info?.PasswordRequired == true)
                 .Campo("Senha", () => Password, v => Password = v ?? "", "pedida por este servidor; não fica salva")
@@ -192,6 +199,46 @@ namespace PBSLoaderCommonMultiplayer.Client
             PBSLoaderCommonUtils.Interface.Avisos.Notificar(PBSLoaderCommonMultiplayerMod.ModName, "endereco", PBSLoaderCommonUtils.Interface.Gravidade.Aviso,
                 "Endereço não adicionado", text);
 
+        void OpenSelectedContent()
+        {
+            if (Selected?.Info == null || HasKeyMismatch(Selected)) return;
+            _trust.Trust(Selected.Address.ToString(), Selected.Info.ServerPublicKey);
+            _openContent(Selected);
+        }
+
+        bool HasKeyMismatch(ServerEntry? entry) =>
+            entry is { State: ServerState.Online, Info: not null }
+            && _trust.Check(entry.Address.ToString(), entry.Info.ServerPublicKey).Outcome == TrustOutcome.Mismatch;
+
+        string IdentityText(ServerEntry entry)
+        {
+            if (entry.Info == null) return "—";
+            TrustCheck check = _trust.Check(entry.Address.ToString(), entry.Info.ServerPublicKey);
+            string shown = ServerIdentity.ShortFingerprintOf(check.PresentedFingerprint);
+            return check.Outcome switch
+            {
+                TrustOutcome.Trusted => $"{shown} (confirmada)",
+                TrustOutcome.Mismatch => $"ALTERADA! Nova: {shown} · Antes: {ServerIdentity.ShortFingerprintOf(check.SavedFingerprint!)}",
+                _ => $"{shown} (primeiro acesso)",
+            };
+        }
+
+        void ConfirmNewIdentity()
+        {
+            ServerEntry? entry = Selected;
+            if (entry?.Info == null) return;
+            TrustCheck check = _trust.Check(entry.Address.ToString(), entry.Info.ServerPublicKey);
+            if (check.Outcome != TrustOutcome.Mismatch) return;
+            Telas.Confirmar(
+                "A chave do servidor mudou",
+                $"O servidor {entry.Address} apresentou outra chave.\n" +
+                $"Anterior: {ServerIdentity.ShortFingerprintOf(check.SavedFingerprint!)}\n" +
+                $"Nova: {ServerIdentity.ShortFingerprintOf(check.PresentedFingerprint)}\n\n" +
+                "Aceite só se você souber que o dono reinstalou ou trocou a chave do servidor.",
+                "Aceitar nova chave",
+                () => _trust.Trust(entry.Address.ToString(), entry.Info.ServerPublicKey));
+        }
+
         /// <summary>Por que não dá para avançar, ou null.</summary>
         internal string? Blocker()
         {
@@ -200,6 +247,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             return Selected.State switch
             {
                 ServerState.Online when Selected.Info!.CatalogSha256 == null => "Este servidor não oferece mapa e ônibus para baixar.",
+                ServerState.Online when HasKeyMismatch(Selected) => "A chave deste servidor mudou desde a última vez. Confira com o dono ou aceite a nova chave nos detalhes.",
                 ServerState.Online => null,
                 ServerState.Incompatible => "O servidor usa outra versão do multiplayer. Atualize o mod ou peça ao dono do servidor.",
                 ServerState.NoResponse => "O servidor não respondeu. Confira o endereço e a porta, ou tente Atualizar.",

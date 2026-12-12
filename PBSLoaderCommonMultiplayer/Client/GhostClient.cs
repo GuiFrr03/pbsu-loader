@@ -19,8 +19,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly ServerConnection _connection;
         SnapshotPacer? _pacer;
 
-        internal GhostClient(IPEndPoint server, byte[] catalogSha256, VehicleChoice vehicle, long nowMs) =>
-            _connection = new ServerConnection(server, new JoinHandshake(PlayerName, catalogSha256, null, vehicle, nowMs));
+        internal GhostClient(IPEndPoint server, byte[] catalogSha256, byte[] serverPublicKey, VehicleChoice vehicle, long nowMs) =>
+            _connection = new ServerConnection(server, new JoinHandshake(PlayerName, catalogSha256, null, vehicle, nowMs, serverPublicKey));
 
         internal RemoteRoster Roster { get; } = new();
 

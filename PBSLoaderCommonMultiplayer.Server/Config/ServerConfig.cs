@@ -25,6 +25,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
         public bool PasswordRequired => Password.Length > 0;
 
         public ContentConfig Content { get; init; } = ContentConfig.Empty;
+
+        public string IdentityFile { get; init; } = "";
     }
 
     /// <summary>
@@ -71,6 +73,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             int maxPlayers = Integer(server, "servidor.max_jogadores", "max_jogadores", 32, 1, ServerConfig.MaxPlayersLimit, errors);
             int maxPerAddress = Integer(server, "servidor.max_por_ip", "max_por_ip", 4, 1, ServerConfig.MaxPlayersLimit, errors);
             string password = Text(server, "servidor.senha", "senha", "", errors, trim: false);
+            string identityFile = Text(server, "servidor.identidade", "identidade", "identidade.key", errors);
             string mapName = Text(map, "mapa.nome", "nome", "", errors);
             string logFolder = Text(log, "log.pasta", "pasta", "logs", errors);
 
@@ -78,14 +81,26 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             CheckServerText(mapName, "mapa.nome", errors);
             if (mapName.Length == 0) errors.Add("mapa.nome é obrigatório");
             if (password.Length > 128) errors.Add("servidor.senha passa de 128 caracteres");
+            if (identityFile.Length == 0) errors.Add("servidor.identidade não pode ficar vazio");
 
             ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
+            string resolvedIdentity = identityFile.Length == 0 ? "" : Rooted(identityFile, baseFolder);
+            if (resolvedIdentity.Length > 0 && IsInside(resolvedIdentity, contentConfig.PreparedFolder))
+                errors.Add("servidor.identidade não pode ficar dentro de conteudo.pasta_preparada");
 
             if (errors.Count > 0) return new Result(null, errors);
             return new Result(new ServerConfig(name, port, maxPlayers, maxPerAddress, password, mapName, Rooted(logFolder, baseFolder))
             {
                 Content = contentConfig,
+                IdentityFile = resolvedIdentity,
             }, errors);
+        }
+
+        static bool IsInside(string filePath, string folderPath)
+        {
+            string file = Path.GetFullPath(filePath);
+            string folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)) + Path.DirectorySeparatorChar;
+            return file.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
         }
 
         static ContentConfig ReadContent(TomlTable content, string baseFolder, List<string> errors)
