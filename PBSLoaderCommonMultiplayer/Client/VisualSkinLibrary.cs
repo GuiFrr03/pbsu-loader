@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using MelonLoader;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
+using PBSLoaderCommonUtils.Partida;
+using UnityEngine;
+
+namespace PBSLoaderCommonMultiplayer.Client
+{
+    internal enum SkinState { Idle, Queued, Fetching, Building, Ready, Unavailable, Failed }
+
+    /// <summary>Pintura de um ônibus compartilhada por todos os fantoches que escolheram o mesmo arquivo de skin.</summary>
+    internal sealed class SkinEntry
+    {
+        internal SkinEntry(string key, CatalogVehicle? vehicle, string? skinName)
+        {
+            Key = key;
+            Vehicle = vehicle;
+            SkinName = skinName;
+            State = vehicle == null || string.IsNullOrWhiteSpace(skinName) ? SkinState.Unavailable : SkinState.Idle;
+        }
+
+        internal string Key { get; }
+        internal CatalogVehicle? Vehicle { get; }
+        internal string? SkinName { get; }
+        internal SkinState State { get; set; }
+        internal int Attempts { get; set; }
+        internal long NextAttemptMs { get; set; }
+        internal Dictionary<string, Texture2D>? Textures { get; set; }
+        internal Task<Dictionary<string, byte[]>?>? Fetch { get; set; }
+    }
+
+    /// <summary>
+    /// Carrega sob demanda as texturas de pintura (<c>skin001</c>..) escolhidas pelos outros jogadores: usa a pasta local do
+    /// ônibus quando ele já está instalado, ou baixa do servidor só o <c>.txt</c> e as imagens da pintura. A decodificação em
+    /// <see cref="Texture2D"/> roda na <see cref="FrameBudgetQueue"/> (uma textura por passo) para não travar quadros.
+    /// </summary>
+    internal sealed class VisualSkinLibrary : IDisposable
+    {
+        const int MaxParallelFetches = 2;
+        const int MaxAttempts = 3;
+        const long RetryDelayMs = 30_000;
+
+        readonly ContentSession _content;
+        readonly string _cacheRoot;
+        readonly string _localModsRoot;
+        readonly FrameBudgetQueue _work;
+        readonly CancellationTokenSource _closed = new();
+        readonly Dictionary<string, SkinEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+        readonly List<Texture2D> _owned = new();
+        bool _disposed;
+
+        internal VisualSkinLibrary(ContentSession content, string cacheRoot, FrameBudgetQueue work)
+        {
+            _content = content;
+            _cacheRoot = cacheRoot;
+            _localModsRoot = Caminhos.ModsDeOnibus;
+            _work = work;
+        }
+
+        /// <summary>Entrada para a pintura do veículo; não inicia leitura nem download até <see cref="Request"/>.</summary>
+        internal SkinEntry For(string vehicleId, string? skinName)
+        {
+            CatalogVehicle? vehicle = _content.Catalog?.Vehicles.FirstOrDefault(v => v.Id == vehicleId);
+            string? effective = !string.IsNullOrWhiteSpace(skinName)
+                ? skinName
+                : vehicle?.Skins.FirstOrDefault();
+            string key = vehicle != null && !string.IsNullOrWhiteSpace(effective)
+                ? $"{vehicle.ManifestSha256}|{effective}"
+                : $"sem-pintura:{vehicleId}";
+            if (!_entries.TryGetValue(key, out SkinEntry? entry))
+                _entries[key] = entry = new SkinEntry(key, vehicle, effective);
+            return entry;
+        }
+
+        /// <summary>Enfileira o carregamento da pintura se ainda estiver ociosa.</summary>
+        internal void Request(SkinEntry? entry)
+        {
+            if (entry == null || entry.State != SkinState.Idle) return;
+            entry.State = SkinState.Queued;
+        }
+
+        internal void Tick(long nowMs)
+        {
+            foreach (SkinEntry entry in _entries.Values)
+            {
+                if (entry.State == SkinState.Fetching && entry.Fetch is { IsCompleted: true }) Finish(entry, nowMs);
+            }
+
+            int running = _entries.Values.Count(e => e.State == SkinState.Fetching);
+            if (running >= MaxParallelFetches) return;
+            foreach (SkinEntry entry in _entries.Values.Where(e => e.State == SkinState.Queued && nowMs >= e.NextAttemptMs))
+            {
+                if (running >= MaxParallelFetches) break;
+                Start(entry);
+                running++;
+            }
+        }
+
+        void Start(SkinEntry entry)
+        {
+            CatalogVehicle vehicle = entry.Vehicle!;
+            string skinName = entry.SkinName!;
+            entry.State = SkinState.Fetching;
+            entry.Attempts++;
+            string installedRoot = _content.ItemRoot(ContentKind.Bus, vehicle.Folder);
+            string localModsRoot = _localModsRoot;
+            string cacheDir = Path.Combine(_cacheRoot, "pinturas");
+            string stagingDir = Path.Combine(cacheDir, ".preparo");
+            ContentClient client = _content.Client;
+            CancellationToken token = _closed.Token;
+
+            entry.Fetch = Task.Run(async () =>
+            {
+                Dictionary<string, string>? files = VehicleSkin.FindLocal(installedRoot, vehicle, skinName)
+                    ?? VehicleSkin.FindLocal(localModsRoot, vehicle, skinName)
+                    ?? await VehicleSkin.GetAsync(client, vehicle, skinName, cacheDir, stagingDir, token).ConfigureAwait(false);
+                if (files == null || files.Count == 0) return null;
+
+                var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, string> pair in files)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!File.Exists(pair.Value) || new FileInfo(pair.Value).Length > VehicleSkin.MaxImageBytes) continue;
+                    byte[] bytes = await File.ReadAllBytesAsync(pair.Value, token).ConfigureAwait(false);
+                    if (!VehiclePreview.HasAcceptableSize(bytes)) continue;
+                    images[pair.Key] = bytes;
+                }
+                return images.Count > 0 ? images : null;
+            }, token);
+        }
+
+        void Finish(SkinEntry entry, long nowMs)
+        {
+            Task<Dictionary<string, byte[]>?> fetch = entry.Fetch!;
+            entry.Fetch = null;
+            if (fetch.Status == TaskStatus.RanToCompletion)
+            {
+                entry.Attempts = 0;
+                Dictionary<string, byte[]>? images = fetch.Result;
+                if (images == null || images.Count == 0)
+                {
+                    entry.State = SkinState.Unavailable;
+                    return;
+                }
+                EnqueueBuild(entry, images);
+                return;
+            }
+            Exception? error = fetch.Exception?.GetBaseException();
+            if (_closed.IsCancellationRequested) return;
+            bool retry = entry.Attempts < MaxAttempts && error is not ContentRejectedException;
+            entry.State = retry ? SkinState.Queued : SkinState.Failed;
+            entry.NextAttemptMs = nowMs + RetryDelayMs;
+            MelonLogger.Warning($"[Multiplayer] pintura \"{entry.SkinName}\" de {entry.Vehicle?.Id}: {error?.GetType().Name}: {error?.Message}");
+        }
+
+        void EnqueueBuild(SkinEntry entry, Dictionary<string, byte[]> images)
+        {
+            entry.State = SkinState.Building;
+            List<KeyValuePair<string, byte[]>> pending = images.ToList();
+            var built = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
+            int next = 0;
+            _work.Add(() =>
+            {
+                if (_disposed) return false;
+                if (next < pending.Count)
+                {
+                    KeyValuePair<string, byte[]> item = pending[next++];
+                    Texture2D? texture = BuildTexture(item.Value);
+                    if (texture != null) built[item.Key] = texture;
+                    if (next < pending.Count) return true;
+                }
+                entry.Textures = built;
+                entry.State = built.Count > 0 ? SkinState.Ready : SkinState.Unavailable;
+                if (built.Count > 0)
+                    MelonLogger.Msg($"[Multiplayer] pintura \"{entry.SkinName}\" de {entry.Vehicle?.Id} pronta ({built.Count} textura(s))");
+                return false;
+            });
+        }
+
+        Texture2D? BuildTexture(byte[] bytes)
+        {
+            // Sem Compress(true): pinturas reais podem ter largura que não é múltiplo de 4 (ex.: 3513×2048).
+            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true);
+            texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            if (!ImageConversion.LoadImage(texture, bytes, true))
+            {
+                UnityEngine.Object.Destroy(texture);
+                return null;
+            }
+            texture.filterMode = FilterMode.Trilinear;
+            texture.anisoLevel = 4;
+            _owned.Add(texture);
+            return texture;
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            _closed.Cancel();
+            foreach (Texture2D texture in _owned)
+                if (texture != null && !texture.WasCollected) UnityEngine.Object.Destroy(texture);
+            _owned.Clear();
+            foreach (SkinEntry entry in _entries.Values) entry.Textures = null;
+            _entries.Clear();
+        }
+    }
+}

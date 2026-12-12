@@ -209,6 +209,37 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         }
 
         [Fact]
+        public void LevelsStripRainAndExtraWipersAndPreserveSkinSlotsInLod2()
+        {
+            using var folder = new TempFolder();
+            VisualPackage package = RawPackage.Package() with
+            {
+                Parts = new[]
+                {
+                    new VisualPart("_skin001_frente", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 0f), null),
+                    new VisualPart("_skin001_lateral", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 3f), null),
+                    new VisualPart("_skin002_placa", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 6f), null),
+                    new VisualPart("_transparent__windows_wet_", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 1f), null),
+                    new VisualPart("_wipers2_00_.001", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 2f), null),
+                    new VisualPart("_wipers2_01_.001", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 2f), null),
+                },
+            };
+            string raw = RawPackage.Write(folder.Sub("bruto"), package);
+
+            VisualLodBuilder.WriteLevel(VisualLodBuilder.ReadRaw(raw), raw, 1, folder.Sub("lod1"));
+            VisualPackage lod1 = VisualLodBuilder.ReadLevel(folder.Sub("lod1"));
+            Assert.DoesNotContain(lod1.Parts, p => p.Name.Contains("windows_wet"));
+            Assert.DoesNotContain(lod1.Parts, p => p.Name.Contains("_wipers2_01_"));
+            Assert.Contains(lod1.Parts, p => p.Name == "_wipers2_00_.001");
+
+            VisualLodBuilder.WriteLevel(VisualLodBuilder.ReadRaw(raw), raw, 2, folder.Sub("lod2"));
+            VisualPackage lod2 = VisualLodBuilder.ReadLevel(folder.Sub("lod2"));
+            Assert.Contains(lod2.Parts, p => ClassicBusParts.SkinSlotOf(p.Name) == "skin001");
+            Assert.Contains(lod2.Parts, p => ClassicBusParts.SkinSlotOf(p.Name) == "skin002");
+            Assert.Contains(lod2.Parts, p => ClassicBusParts.SkinSlotOf(p.Name) == null);
+        }
+
+        [Fact]
         public void VisualKindHasItsOwnName()
         {
             Assert.Equal("visual", ManifestJson.KindName(ContentKind.Visual));

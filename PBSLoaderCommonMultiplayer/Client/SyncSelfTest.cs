@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
@@ -91,8 +93,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         void StartGhost()
         {
             ContentSession session = Flow.Session!;
-            VehicleChoice vehicle = GameRedirect.Selection!.Vehicle with { SectionCount = (byte)Game!.AnnouncedSections };
-            Note($"seções anunciadas: {Game.AnnouncedSections}; snapshots enviados: {Game.SnapshotsSent}");
+            VehicleChoice hostVehicle = GameRedirect.Selection!.Vehicle;
+            CatalogVehicle? catalogVehicle = session.Catalog?.Vehicles.FirstOrDefault(v => v.Id == hostVehicle.VehicleId);
+            string ghostSkin = catalogVehicle?.Skins.FirstOrDefault(s => !string.Equals(s, hostVehicle.Skin, StringComparison.OrdinalIgnoreCase))
+                ?? hostVehicle.Skin;
+            VehicleChoice vehicle = hostVehicle with { Skin = ghostSkin, SectionCount = (byte)Game!.AnnouncedSections };
+            Note($"seções anunciadas: {Game.AnnouncedSections}; snapshots enviados: {Game.SnapshotsSent}; skin do fantasma: {ghostSkin}");
             _ghost = new GhostClient(session.EndPoint, session.CatalogDigest.ToArray(), session.ServerPublicKey.ToArray(), vehicle, JoinFlow.NowMs);
             Game.Puppets.HoldPlaceholders = true;
             Next();
@@ -165,6 +171,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             RemotePuppet puppet = GhostPuppet()!;
             Check(puppet.ActiveDisplay == DisplayLod.Lod0, $"fantasma exibido em LOD0 (atual: {puppet.ActiveDisplay})");
             Check(puppet.VisiblePassengers == TestPassengers, $"passageiros genéricos no LOD0 ({puppet.VisiblePassengers}/{TestPassengers})");
+            if (puppet.Skin is { State: not SkinState.Unavailable })
+                Check(puppet.HasAppliedSkin, $"pintura do fantasma aplicada ({puppet.Skin.SkinName}, estado {puppet.Skin.State})");
             double worst = Game!.Puppets.WorstFrameMs;
             Check(worst < MaxFrameMs, $"pior quadro do multiplayer com troca de LOD: {worst:0.0} ms ({Game.Puppets.WorstFrameDetail}; fila máx: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
             DropObserver();

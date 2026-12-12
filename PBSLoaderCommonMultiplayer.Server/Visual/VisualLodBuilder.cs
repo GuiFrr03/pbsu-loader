@@ -105,16 +105,17 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             var rawMeshes = new Dictionary<int, MeshData>();
             foreach (int id in kept.Select(p => p.Mesh).Distinct()) rawMeshes[id] = ReadMesh(rawFolder, id);
 
-            // Agrupa por (seção, material, luz) mantendo a ordem de aparição para a saída ser determinística.
-            var groups = new List<((int Section, int Material, string? Light) Key, List<(string Name, SubMeshPiece Piece)> Items)>();
-            var groupIndex = new Dictionary<(int, int, string?), int>();
+            // Agrupa por (seção, material, luz, slot de pintura) mantendo a ordem de aparição para a saída ser determinística.
+            var groups = new List<((int Section, int Material, string? Light, string? SkinSlot) Key, List<(string Name, SubMeshPiece Piece)> Items)>();
+            var groupIndex = new Dictionary<(int, int, string?, string?), int>();
             foreach (VisualPart part in kept)
             {
                 MeshData mesh = rawMeshes[part.Mesh];
+                string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
                 for (int sub = 0; sub < part.Materials.Length; sub++)
                 {
                     if (mesh.SubMeshes[sub].Length == 0) continue;
-                    var key = (part.Section, part.Materials[sub], part.Light);
+                    var key = (part.Section, part.Materials[sub], part.Light, skinSlot);
                     if (!groupIndex.TryGetValue(key, out int at))
                     {
                         at = groups.Count;
@@ -127,7 +128,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
 
             var parts = new List<VisualPart>();
             var meshes = new List<VisualMeshInfo>();
-            foreach (((int section, int material, string? light), List<(string Name, SubMeshPiece Piece)> items) in groups)
+            foreach (((int section, int material, string? light, string? skinSlot), List<(string Name, SubMeshPiece Piece)> items) in groups)
             {
                 IReadOnlyList<MeshData> merged = MeshMerger.Merge(items.Select(i => i.Piece).ToList());
                 for (int b = 0; b < merged.Count; b++)
@@ -139,7 +140,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
                     meshes.Add(new VisualMeshInfo(simple.VertexCount, simple.TriangleCount));
                     string name = items.Count == 1 && merged.Count == 1
                         ? items[0].Name
-                        : $"s{section}_m{material}{(light == null ? "" : "_" + light)}{(merged.Count == 1 ? "" : "_" + b)}";
+                        : $"s{section}_m{material}{(light == null ? "" : "_" + light)}{(skinSlot == null ? "" : "_" + skinSlot + "_")}{(merged.Count == 1 ? "" : "_" + b)}";
                     parts.Add(new VisualPart(name, section, meshId, new[] { material }, MeshMerger.Identity, light));
                 }
             }
@@ -185,14 +186,17 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
 
         static List<VisualPart> KeptParts(VisualPackage raw, string rawFolder, double minFraction)
         {
-            if (minFraction <= 0 || raw.Parts.Count == 0) return raw.Parts.ToList();
+            if (raw.Parts.Count == 0) return new List<VisualPart>();
+            Dictionary<int, int> wiperRestFrames = ClassicBusParts.WiperRestFrames(raw.Parts.Select(p => p.Name));
+            List<VisualPart> visible = raw.Parts.Where(p => !ClassicBusParts.ShouldHideOnPuppet(p.Name, wiperRestFrames)).ToList();
+            if (minFraction <= 0 || visible.Count == 0) return visible;
             var meshBounds = new Dictionary<int, Bounds>();
-            foreach (int mesh in raw.Parts.Select(p => p.Mesh).Distinct()) meshBounds[mesh] = Bounds.Of(ReadMesh(rawFolder, mesh).Positions);
-            List<Bounds> partBounds = raw.Parts.Select(p => meshBounds[p.Mesh].Transformed(p.Matrix)).ToList();
+            foreach (int mesh in visible.Select(p => p.Mesh).Distinct()) meshBounds[mesh] = Bounds.Of(ReadMesh(rawFolder, mesh).Positions);
+            List<Bounds> partBounds = visible.Select(p => meshBounds[p.Mesh].Transformed(p.Matrix)).ToList();
             Bounds whole = partBounds.Aggregate(Bounds.Empty, (total, b) => total.Union(b));
             // Um mod feito só de peças pequenas não pode sumir de longe: a maior peça sempre fica.
             double minimum = Math.Min(whole.Diagonal * minFraction, partBounds.Max(b => b.Diagonal));
-            return raw.Parts.Where((p, i) => p.Light != null || partBounds[i].Diagonal >= minimum).ToList();
+            return visible.Where((p, i) => p.Light != null || partBounds[i].Diagonal >= minimum).ToList();
         }
 
         static MeshData ReadMesh(string folder, int index) => MeshBinary.Read(File.ReadAllBytes(Path.Combine(folder, VisualPackageFiles.Mesh(index))));

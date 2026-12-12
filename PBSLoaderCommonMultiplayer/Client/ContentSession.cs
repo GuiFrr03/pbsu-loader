@@ -220,37 +220,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             try
             {
                 string busRoot = ItemRoot(ContentKind.Bus, vehicle.Folder);
-                string busDir = Path.Combine(busRoot, vehicle.Folder);
-                if (!Directory.Exists(busDir)) return null;
-                string? skinsDir = new[] { "skins", "skin", "Skins", "Skin" }
-                    .Select(name => Path.Combine(busDir, name))
-                    .FirstOrDefault(Directory.Exists);
-                if (skinsDir == null) return null;
-                string stem = Path.GetFileNameWithoutExtension(skinFile);
-                foreach (string ext in new[] { ".png", ".jpg", ".jpeg" })
-                {
-                    string direct = Path.Combine(skinsDir, stem + ext);
-                    if (File.Exists(direct)) return direct;
-                }
-                string txtPath = Path.Combine(skinsDir, skinFile);
-                if (!File.Exists(txtPath)) return null;
-                foreach (string line in File.ReadLines(txtPath))
-                {
-                    int eq = line.IndexOf('=');
-                    if (eq <= 0) continue;
-                    string k = line.Substring(0, eq).Trim();
-                    if (!k.StartsWith("skin", StringComparison.OrdinalIgnoreCase)) continue;
-                    string candidate = line.Substring(eq + 1).Trim();
-                    if (!Protocol.Validation.TextRules.IsSafeFileName(candidate)) continue;
-                    string imagePath = Path.Combine(skinsDir, candidate);
-                    if (File.Exists(imagePath)) return imagePath;
-                }
+                Dictionary<string, string>? slots = VehicleSkin.FindLocal(busRoot, vehicle, skinFile);
+                if (slots == null) return null;
+                if (slots.TryGetValue("skin001", out string? primary)) return primary;
+                return slots.Values.FirstOrDefault();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 // Falha ao procurar imagem local da pintura cai silenciosamente na prévia do ônibus.
+                return null;
             }
-            return null;
         }
 
         async Task<ItemPlan> PlanNowAsync(ContentKind kind, string manifestSha256, string itemName, CancellationToken token)

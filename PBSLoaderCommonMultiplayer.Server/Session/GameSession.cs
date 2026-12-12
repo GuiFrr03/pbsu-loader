@@ -44,6 +44,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         readonly TokenBucket _rejectionLog;
         ushort _nextPlayerId = 1;
         long _nextPruneMs;
+        bool _shutdown;
 
         public GameSession(ServerConfig config, ISessionTransport transport, ISessionLog log, Func<DateTime> utcNow, long nowMs,
             ServerIdentity? identity = null)
@@ -137,6 +138,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
 
         public void Shutdown()
         {
+            _shutdown = true;
             foreach (PlayerSlot slot in _slots.Values.ToList())
             {
                 _transport.Disconnect(slot.PeerId, new Rejected(RejectReason.ServerShutdown).Encode());
@@ -304,6 +306,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         /// <summary>Resposta para a lista de servidores, ou null se o pedido for malformado ou passar do limite.</summary>
         public byte[]? AnswerInfoRequest(IPAddress address, ReadOnlySpan<byte> packet, long nowMs)
         {
+            if (_shutdown) return null;
             // O limite por endereço vem antes do global: um endereço barulhento não pode gastar as fichas de todos.
             if (!Bucket(_infoRequests, AddressGrouping.KeyOf(address), 5, 1, nowMs).TryTake(nowMs) || !_infoGlobal.TryTake(nowMs)) return null;
             InfoRequest request;

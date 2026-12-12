@@ -85,7 +85,10 @@ namespace PBSLoaderCommonMultiplayer.Export
                 .ToList();
             _stats.Sections = sections.Count;
 
-            foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true)) AddRenderer(renderer, sections);
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            Dictionary<int, int> wiperRestFrames = ClassicBusParts.WiperRestFrames(
+                renderers.Where(r => r.enabled && r.gameObject.activeInHierarchy).Select(r => r.gameObject.name));
+            foreach (Renderer renderer in renderers) AddRenderer(renderer, sections, wiperRestFrames);
             RequireWithinLimits(sections.Count);
 
             List<VisualMaterial> materials = FinishTextures();
@@ -108,7 +111,7 @@ namespace PBSLoaderCommonMultiplayer.Export
         static ContentRejectedException TooLarge(string what, int count, int limit) =>
             new($"o ônibus tem {count} {what}; o pacote aceita até {limit}");
 
-        void AddRenderer(Renderer renderer, List<Transform> sections)
+        void AddRenderer(Renderer renderer, List<Transform> sections, IReadOnlyDictionary<int, int> wiperRestFrames)
         {
             SkinnedMeshRenderer? skinned = renderer.TryCast<SkinnedMeshRenderer>();
             if (skinned == null && renderer.TryCast<MeshRenderer>() == null) return;
@@ -118,7 +121,7 @@ namespace PBSLoaderCommonMultiplayer.Export
                 return;
             }
             string name = renderer.gameObject.name;
-            if (IsGameOverlay(name))
+            if (IsGameOverlay(name) || ClassicBusParts.ShouldHideOnPuppet(name, wiperRestFrames))
             {
                 _stats.SkippedOverlays++;
                 return;

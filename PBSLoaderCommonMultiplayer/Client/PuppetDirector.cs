@@ -21,6 +21,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly RemoteRoster _roster;
         readonly MapAnchor _anchor;
         readonly VisualLibrary _library;
+        readonly VisualSkinLibrary _skins;
         readonly FrameBudgetQueue _work;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
         readonly List<RemotePuppet> _ordered = new();
@@ -36,6 +37,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _work = new FrameBudgetQueue(Stopwatch.GetTimestamp, Stopwatch.Frequency, (_, e) =>
                 MelonLogger.Warning($"[Multiplayer] fantoche: {e.GetType().Name}: {e.Message}"));
             _library = new VisualLibrary(content, content.ContentRoot, _work);
+            _skins = new VisualSkinLibrary(content, content.ContentRoot, _work);
             roster.PlayerRemoved += Remove;
             roster.PlayerVehicleChanged += Remove;
             _nameplates.WarmUp();
@@ -70,6 +72,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             _frame.Restart();
             _library.Tick(nowMs);
+            _skins.Tick(nowMs);
             double tLib = _frame.Elapsed.TotalMilliseconds;
             double tApply = tLib;
             if (Sdk.Fase == Fase.Dirigindo && _anchor.SceneName.Length > 0)
@@ -99,6 +102,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     {
                         if (decision.WantsLod(lod)) _library.Request(puppet.Entry(lod), nowMs);
                     }
+                    if (decision.DesiredDisplay != DisplayLod.Hidden) _skins.Request(puppet.Skin);
                     puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders);
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
@@ -131,7 +135,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             string vehicleId = player.Vehicle.VehicleId;
             VisualEntry[] entries = { _library.For(vehicleId, 0), _library.For(vehicleId, 1), _library.For(vehicleId, 2) };
-            _puppets[player.Id] = new RemotePuppet(player, entries, _anchor, _work);
+            SkinEntry skin = _skins.For(vehicleId, player.Vehicle.Skin);
+            _puppets[player.Id] = new RemotePuppet(player, entries, skin, _anchor, _work);
         }
 
         void Remove(RemotePlayer player)
@@ -148,6 +153,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _puppets.Clear();
             _nameplates.Dispose();
             PuppetMapMarker.ResetCache();
+            _skins.Dispose();
             _library.Dispose();
         }
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
@@ -23,6 +24,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         readonly RemotePlayer _player;
         readonly VisualEntry[] _entries;
+        readonly SkinEntry? _skin;
         readonly MapAnchor _anchor;
         readonly FrameBudgetQueue _work;
         readonly List<GameObject> _sections = new();
@@ -40,10 +42,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         float _nextClearCheck;
         bool _collidersOn;
 
-        internal RemotePuppet(RemotePlayer player, VisualEntry[] entries, MapAnchor anchor, FrameBudgetQueue work)
+        internal RemotePuppet(RemotePlayer player, VisualEntry[] entries, SkinEntry? skin, MapAnchor anchor, FrameBudgetQueue work)
         {
             _player = player;
             _entries = entries;
+            _skin = skin;
             _anchor = anchor;
             _work = work;
             _color = ColorOf(player.Id);
@@ -61,6 +64,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal RemotePlayer Player => _player;
 
         internal VisualEntry Visual => _entries[2];
+
+        internal SkinEntry? Skin => _skin;
+
+        internal bool HasAppliedSkin => _activeModel?.SkinApplied == true;
 
         internal VisualEntry Entry(int lod) => _entries[lod];
 
@@ -170,7 +177,12 @@ namespace PBSLoaderCommonMultiplayer.Client
             _hologram?.Update(HologramProgress(), Visual.State == VisualState.Failed, animate, timeSeconds, deltaSeconds);
             if (_hologram is { Gone: true }) _hologram = null;
 
-            if (_activeModel != null && _activeModel.Visible) _activeModel.ApplyLights(_lastState.Lights);
+            if (_activeModel != null && _activeModel.Visible)
+            {
+                if (!_activeModel.SkinApplied && _skin is { State: SkinState.Ready, Textures: { Count: > 0 } textures })
+                    _activeModel.ApplySkin(textures);
+                _activeModel.ApplyLights(_lastState.Lights);
+            }
             _passengers.Update(_lastState.Passengers, ActiveDisplay == DisplayLod.Lod0, Transforms(), bounds);
             if (!_collidersOn && timeSeconds >= _nextClearCheck) TryEnableColliders(timeSeconds);
         }
@@ -209,6 +221,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _pendingModel = slot;
             PuppetAssets assets = entry.Assets;
             IReadOnlyList<VisualPart> parts = assets.Package.Parts;
+            Dictionary<int, int> wiperRestFrames = ClassicBusParts.WiperRestFrames(parts.Select(p => p.Name));
             int next = 0;
             slot.Job = () =>
             {
@@ -217,7 +230,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                     slot.Job = null;
                     return false;
                 }
-                for (int end = Math.Min(parts.Count, next + PartsPerStep); next < end; next++) AddPart(slot, assets, parts[next]);
+                for (int end = Math.Min(parts.Count, next + PartsPerStep); next < end; next++)
+                    AddPart(slot, assets, parts[next], wiperRestFrames);
                 if (next < parts.Count) return true;
                 CompletePending(slot);
                 return false;
@@ -237,6 +251,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             ModelSlot? previous = _activeModel;
             _activeModel = slot;
             slot.SetVisible(true);
+            if (_skin is { State: SkinState.Ready, Textures: { Count: > 0 } textures }) slot.ApplySkin(textures);
             if (_lastState != null) slot.ApplyLights(_lastState.Lights);
             ActiveDisplay = (DisplayLod)slot.Lod;
             previous?.Dispose(_work);
@@ -250,9 +265,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             _pendingModel = null;
         }
 
-        void AddPart(ModelSlot slot, PuppetAssets assets, VisualPart part)
+        void AddPart(ModelSlot slot, PuppetAssets assets, VisualPart part, IReadOnlyDictionary<int, int> wiperRestFrames)
         {
             if (part.Section >= slot.Containers.Count) return;
+            // Oculta camadas de chuva e quadros extras de limpador também em pacotes já exportados antes da correção.
+            if (ClassicBusParts.ShouldHideOnPuppet(part.Name, wiperRestFrames)) return;
             var go = new GameObject(part.Name);
             go.transform.SetParent(slot.Containers[part.Section].transform, false);
             if (!ApplyMatrix(go.transform, part.Matrix))
@@ -265,13 +282,24 @@ namespace PBSLoaderCommonMultiplayer.Client
             var materials = new Material[part.Materials.Length];
             for (int i = 0; i < materials.Length; i++) materials[i] = assets.Materials[part.Materials[i]];
             renderer.sharedMaterials = materials;
+
+            string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
+            if (skinSlot != null)
+            {
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    bool hasBaseColor = materials[i] != null && materials[i].HasProperty("_baseColorTexture");
+                    slot.Skins.Add((renderer, i, skinSlot, hasBaseColor));
+                }
+            }
+
             if (part.Light == null) return;
             LightFlags flag = ClassicBusLights.FlagOf(part.Light);
             if (flag == LightFlags.None) return;
             for (int i = 0; i < part.Materials.Length; i++)
             {
                 Texture2D? lit = assets.LitTexture(part.Materials[i]);
-                if (lit != null) slot.Lights.Add((renderer, i, flag, lit));
+                if (lit != null) slot.AddLight(renderer, i, flag, lit);
             }
         }
 
@@ -355,6 +383,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         sealed class ModelSlot
         {
             readonly VisualEntry _entry;
+            readonly Dictionary<(IntPtr Pointer, int Slot), (Texture2D Texture, bool HasBaseColor)> _appliedSkins = new();
+            readonly Dictionary<(IntPtr Pointer, int Slot), LightFlags> _lightSlots = new();
             LightFlags _appliedLights;
             bool _lightsApplied;
 
@@ -374,9 +404,17 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal int Lod => _entry.Lod;
             internal bool Visible { get; private set; }
             internal bool Disposed { get; private set; }
+            internal bool SkinApplied { get; private set; }
             internal Func<bool>? Job { get; set; }
             internal List<GameObject> Containers { get; } = new();
             internal List<(Renderer Renderer, int Slot, LightFlags Flag, Texture2D Lit)> Lights { get; } = new();
+            internal List<(Renderer Renderer, int Slot, string SkinSlot, bool HasBaseColor)> Skins { get; } = new();
+
+            internal void AddLight(Renderer renderer, int slot, LightFlags flag, Texture2D lit)
+            {
+                Lights.Add((renderer, slot, flag, lit));
+                _lightSlots[(renderer.Pointer, slot)] = flag;
+            }
 
             internal void SetVisible(bool visible)
             {
@@ -384,6 +422,20 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Visible = visible;
                 foreach (GameObject container in Containers)
                     if (container != null && !container.WasCollected) container.SetActive(visible);
+            }
+
+            internal void ApplySkin(IReadOnlyDictionary<string, Texture2D> textures)
+            {
+                SkinApplied = true;
+                foreach ((Renderer renderer, int slot, string skinSlot, bool hasBaseColor) in Skins)
+                {
+                    if (renderer == null || renderer.WasCollected) continue;
+                    if (!textures.TryGetValue(skinSlot, out Texture2D? texture) || texture == null || texture.WasCollected) continue;
+                    (IntPtr, int) key = (renderer.Pointer, slot);
+                    _appliedSkins[key] = (texture, hasBaseColor);
+                    if (_lightsApplied && _lightSlots.TryGetValue(key, out LightFlags flag) && (_appliedLights & flag) != 0) continue;
+                    ApplySkinBlock(renderer, slot, texture, hasBaseColor);
+                }
             }
 
             internal void ApplyLights(LightFlags lights)
@@ -395,12 +447,32 @@ namespace PBSLoaderCommonMultiplayer.Client
                     bool on = (lights & flag) != 0;
                     bool was = _lightsApplied && (_appliedLights & flag) != 0;
                     if (on == was) continue;
-                    var block = new MaterialPropertyBlock();
-                    if (on) block.SetTexture("_MainTex", lit);
-                    renderer.SetPropertyBlock(block, slot);
+                    if (on)
+                    {
+                        var block = new MaterialPropertyBlock();
+                        block.SetTexture("_MainTex", lit);
+                        renderer.SetPropertyBlock(block, slot);
+                    }
+                    else if (_appliedSkins.TryGetValue((renderer.Pointer, slot), out (Texture2D Texture, bool HasBaseColor) skin)
+                        && skin.Texture != null && !skin.Texture.WasCollected)
+                    {
+                        ApplySkinBlock(renderer, slot, skin.Texture, skin.HasBaseColor);
+                    }
+                    else
+                    {
+                        renderer.SetPropertyBlock(new MaterialPropertyBlock(), slot);
+                    }
                 }
                 _appliedLights = lights;
                 _lightsApplied = true;
+            }
+
+            static void ApplySkinBlock(Renderer renderer, int slot, Texture2D texture, bool hasBaseColor)
+            {
+                var block = new MaterialPropertyBlock();
+                block.SetTexture("_MainTex", texture);
+                if (hasBaseColor) block.SetTexture("_baseColorTexture", texture);
+                renderer.SetPropertyBlock(block, slot);
             }
 
             internal void Dispose(FrameBudgetQueue work)
@@ -413,6 +485,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                     if (container != null && !container.WasCollected) UnityEngine.Object.Destroy(container);
                 Containers.Clear();
                 Lights.Clear();
+                Skins.Clear();
+                _appliedSkins.Clear();
+                _lightSlots.Clear();
                 _entry.ActiveUsers = Math.Max(0, _entry.ActiveUsers - 1);
             }
         }

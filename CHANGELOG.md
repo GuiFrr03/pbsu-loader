@@ -2,6 +2,15 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.2.1 (2026-12-12)
+
+Correções visuais nos fantoches remotos (compatíveis com servidores já publicados, sem exigir reexportação):
+
+- **Pintura (skin) dos outros jogadores (`VisualSkinLibrary` / `VehicleSkin` / `RemotePuppet`):** aplica automaticamente nos fantoches remotos as texturas da pintura escolhida por cada jogador (`skin001`..`skin010`), lendo da pasta local quando o ônibus já está instalado ou baixando sob demanda só o `.txt` e as imagens da skin a partir do manifesto do servidor (com validação de hash, tamanho e dimensões). Cada jogador exibe sua própria pintura via `MaterialPropertyBlock`, preservando luzes e sem duplicar materiais/malhas.
+- **Filtro de vidro molhado e limpadores duplicados (`ClassicBusParts`):** oculta nos fantoches camadas de chuva (`windows_wet`, `_wet_window_`, `_windows_wetorclear1_`/`2_`, `_ztwn`, `_ztwc`) e quadros excedentes de animação dos limpadores (`_wipers1_`/`_wipers2_`/`_awip` acima do quadro de repouso, preservando botões de painel como `_btwipers*` e `mwiper`). O filtro roda tanto em tempo real no cliente quanto na exportação (`BusCapture`) e na geração de LOD1/LOD2 (`VisualLodBuilder`, que também preserva os slots `_skinNNN_` ao mesclar LOD2).
+- **Prévia de pinturas em pastas customizadas (`ContentSession`):** a tela de seleção de pintura agora respeita `[folders] skins=` do `.ini` (ex.: `Pinturas`, `textures/skins`).
+- **Desligamento do servidor (`GameSession`):** evita exceção `ObjectDisposedException` se uma consulta de lista chegar durante o encerramento do servidor.
+
 ## PBSLoaderCommonMultiplayer 0.2.0 (2026-12-12)
 
 Novidades de jogabilidade e qualidade de vida (requer `PBSLoaderCommonInterface 0.11.0`):
