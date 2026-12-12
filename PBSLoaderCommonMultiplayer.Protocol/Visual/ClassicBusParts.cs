@@ -7,9 +7,12 @@ using PBSLoaderCommonMultiplayer.Protocol.Content;
 
 namespace PBSLoaderCommonMultiplayer.Protocol.Visual
 {
+    /// <summary>Peça de sanfona de um articulado/biarticulado, ligando duas seções adjacentes.</summary>
+    public readonly record struct ArticulationPart(int FrontSection, int RearSection, bool IsMiddle);
+
     /// <summary>
     /// Regras de peças do mod clássico para fantoches: filtra camadas de chuva e quadros extras de animação de limpadores
-    /// (que podem ficar ativos na exportação) e reconhece slots de pintura (<c>skin001</c>..) e seus arquivos <c>.txt</c>.
+    /// (que podem ficar ativos na exportação), reconhece slots de pintura (<c>skin001</c>..) e peças de sanfona.
     /// </summary>
     public static class ClassicBusParts
     {
@@ -26,6 +29,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         static readonly Regex SkinSlotPattern = new(@"skin(?<num>\d{3})(?!\d)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly Regex ArticulationPattern = new(@"_articulation(?<n>[12])_",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         /// <summary>
@@ -140,6 +146,64 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 result[key] = normalized;
             }
             return result;
+        }
+
+        /// <summary>
+        /// Identifica se a peça faz parte da sanfona (<c>_articulation1_</c> entre seções 0 e 1, ou <c>_articulation2_</c>
+        /// entre seções 1 e 2) e se é o anel central (<c>middle</c>).
+        /// </summary>
+        public static ArticulationPart? ArticulationOf(string? partName)
+        {
+            if (string.IsNullOrEmpty(partName)) return null;
+            Match match = ArticulationPattern.Match(partName);
+            if (!match.Success) return null;
+            int front = match.Groups["n"].Value == "2" ? 1 : 0;
+            bool middle = partName.Contains("middle", StringComparison.OrdinalIgnoreCase);
+            return new ArticulationPart(front, front + 1, middle);
+        }
+
+        /// <summary>
+        /// Calcula pesos de skinning (osso 0 = seção da frente, osso 1 = seção de trás) ao longo do eixo Z da seção da
+        /// frente: vértices na borda dianteira (+Z) acompanham 100% a frente, vértices na borda traseira (-Z) acompanham
+        /// 100% a traseira, e peças <paramref name="isMiddle"/> ficam exatamente no meio (50% / 50%).
+        /// </summary>
+        public static (float FrontWeight, float RearWeight)[] ComputeArticulationWeights(float[] positions, float[] partToFrontMatrix, bool isMiddle)
+        {
+            int count = positions.Length / 3;
+            var weights = new (float FrontWeight, float RearWeight)[count];
+            if (count == 0) return weights;
+            if (isMiddle)
+            {
+                for (int i = 0; i < count; i++) weights[i] = (0.5f, 0.5f);
+                return weights;
+            }
+
+            float[] m = partToFrontMatrix;
+            var zValues = new float[count];
+            float minZ = float.PositiveInfinity, maxZ = float.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                float x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+                // Terceira linha da matriz coluna-maior (m[2], m[6], m[10], m[14]) dá o Z no espaço da seção da frente.
+                float fz = m[2] * x + m[6] * y + m[10] * z + m[14];
+                zValues[i] = fz;
+                if (fz < minZ) minZ = fz;
+                if (fz > maxZ) maxZ = fz;
+            }
+
+            float span = maxZ - minZ;
+            if (!float.IsFinite(span) || span < 1e-4f)
+            {
+                for (int i = 0; i < count; i++) weights[i] = (0.5f, 0.5f);
+                return weights;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                float front = Math.Clamp((zValues[i] - minZ) / span, 0f, 1f);
+                weights[i] = (front, 1f - front);
+            }
+            return weights;
         }
     }
 }

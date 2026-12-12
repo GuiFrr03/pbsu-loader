@@ -131,5 +131,50 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             Assert.Contains("Metrópole Paulista.png", ClassicBusParts.DecodeText(utf8));
             Assert.Contains("Metrópole Paulista.png", ClassicBusParts.DecodeText(latin1));
         }
+
+        [Theory]
+        [InlineData("_articulation1_ref007_", 0, 1, false)]
+        [InlineData("_articulation1_middle_ref007_", 0, 1, true)]
+        [InlineData("_articulation1_ middle_.001", 0, 1, true)]
+        [InlineData("sanfona-sanfona-ext-2-Sanfona_articulation2_nolight_", 1, 2, false)]
+        [InlineData("_articulation2_middle_", 1, 2, true)]
+        public void ArticulationPartsAreDetected(string partName, int front, int rear, bool isMiddle)
+        {
+            ArticulationPart? parsed = ClassicBusParts.ArticulationOf(partName);
+            Assert.Equal(new ArticulationPart(front, rear, isMiddle), parsed);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("Gelenk_Piso")]
+        [InlineData("_skin001_")]
+        public void RegularPartsAreNotArticulation(string? partName) =>
+            Assert.Null(ClassicBusParts.ArticulationOf(partName));
+
+        [Fact]
+        public void ComputeArticulationWeightsBlendsAlongZAndCentersMiddle()
+        {
+            float[] identity = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+            float[] positions =
+            {
+                0f, 0f, -6f, // borda traseira (seção 1)
+                0f, 1f, -5f, // meio
+                0f, 2f, -4f, // borda dianteira (seção 0)
+            };
+
+            (float FrontWeight, float RearWeight)[] bellows = ClassicBusParts.ComputeArticulationWeights(positions, identity, isMiddle: false);
+            Assert.Equal((0f, 1f), bellows[0]);
+            Assert.Equal((0.5f, 0.5f), bellows[1]);
+            Assert.Equal((1f, 0f), bellows[2]);
+
+            (float FrontWeight, float RearWeight)[] middle = ClassicBusParts.ComputeArticulationWeights(positions, identity, isMiddle: true);
+            Assert.All(middle, w => Assert.Equal((0.5f, 0.5f), w));
+
+            // Malha achatada (span ~ 0) também divide 50/50 sem NaN.
+            float[] flat = { 0f, 0f, -5f, 1f, 0f, -5f };
+            Assert.All(ClassicBusParts.ComputeArticulationWeights(flat, identity, isMiddle: false), w => Assert.Equal((0.5f, 0.5f), w));
+            Assert.Empty(ClassicBusParts.ComputeArticulationWeights(System.Array.Empty<float>(), identity, isMiddle: false));
+        }
     }
 }

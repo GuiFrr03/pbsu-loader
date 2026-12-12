@@ -2,6 +2,13 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.2.2 (2026-12-12)
+
+Correções de articulação (sanfona) e luzes/setas nos fantoches remotos (compatíveis com servidores já publicados, sem precisar reexportar):
+
+- **Sanfona articulada e biarticulada em tempo real (`ClassicBusParts` / `PuppetAssets` / `RemotePuppet`):** peças marcadas com `_articulation1_` (entre seções 0 e 1) e `_articulation2_` (entre seções 1 e 2), incluindo o anel central (`middle`), agora viram `SkinnedMeshRenderer` de 2 ossos presos às seções adjacentes do fantoche, com pesos suaves ao longo do eixo Z (e 50%/50% no miolo). A sanfona acompanha a curva suavemente sem ficar travada reta nem abrir fresta com o reboque. `VisualLodBuilder` também passa a preservar grupos de sanfona separados no LOD2.
+- **Setas, freio, ré, faróis e luzes internas (`PuppetAssets` / `RemotePuppet`):** corrige as luzes que não acendiam nos mods clássicos cujo shader é `Piglet/MetallicRoughnessOpaque` (que ignorava `_MainTex` via `MaterialPropertyBlock`). Cada material com textura acesa agora ganha uma variante emissiva compartilhada (`Unlit/Texture` com fallback) trocada instantaneamente quando cada luz ou seta liga/desliga, brilhando de dia e de noite.
+
 ## PBSLoaderCommonMultiplayer 0.2.1 (2026-12-12)
 
 Correções visuais nos fantoches remotos (compatíveis com servidores já publicados, sem exigir reexportação):

@@ -49,6 +49,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             "UI/Default",
         };
 
+        static readonly string[] LitShaders =
+        {
+            "Unlit/Texture",
+            "Legacy Shaders/Self-Illumin/Diffuse",
+            "Standard",
+        };
+
         static readonly Dictionary<string, Shader> FoundShaders = new(StringComparer.Ordinal);
         static readonly HashSet<string> LoggedMissingShaders = new(StringComparer.Ordinal);
 
@@ -56,6 +63,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly int _lod;
         readonly List<UnityEngine.Object> _owned = new();
         readonly Texture2D?[] _textures;
+        readonly Material?[] _litMaterials;
+        readonly List<(int PartIndex, ArticulationPart Info)> _articulationJobs = new();
+        readonly Dictionary<int, (Mesh Mesh, ArticulationPart Info)> _articulationMeshes = new();
         int _next;
         bool _destroyed;
 
@@ -66,7 +76,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             Package = loaded.Package;
             _textures = new Texture2D?[Package.Textures.Count];
             Materials = new Material[Package.Materials.Count];
+            _litMaterials = new Material?[Package.Materials.Count];
             Meshes = new Mesh[Package.Meshes.Count];
+            for (int i = 0; i < Package.Parts.Count; i++)
+            {
+                if (ClassicBusParts.ArticulationOf(Package.Parts[i].Name) is { } art && art.RearSection < Package.Sections.Count)
+                    _articulationJobs.Add((i, art));
+            }
         }
 
         internal VisualPackage Package { get; }
@@ -75,12 +91,12 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal Mesh[] Meshes { get; }
 
-        /// <summary>Textura acesa do material, ou null.</summary>
-        internal Texture2D? LitTexture(int material)
-        {
-            int index = Package.Materials[material].LitTexture;
-            return index >= 0 ? _textures[index] : null;
-        }
+        /// <summary>Material aceso (emissivo/unlit com a textura acesa), ou null quando o material não tem textura acesa.</summary>
+        internal Material? LitMaterial(int material) => _litMaterials[material];
+
+        /// <summary>Malha com pesos de 2 ossos para peça de sanfona, ou null se a peça for rígida.</summary>
+        internal (Mesh Mesh, ArticulationPart Info)? ArticulationMesh(int partIndex) =>
+            _articulationMeshes.TryGetValue(partIndex, out (Mesh Mesh, ArticulationPart Info) found) ? found : null;
 
         /// <summary>Passo da fila: um recurso por chamada; chama <paramref name="ready"/> no fim ou <paramref name="failed"/> se der erro.</summary>
         internal Func<bool> BuildStep(Action ready, Action failed) => () =>
@@ -115,14 +131,24 @@ namespace PBSLoaderCommonMultiplayer.Client
             at -= _textures.Length;
             if (at < Materials.Length)
             {
-                Materials[at] = BuildMaterial(Package.Materials[at]);
+                VisualMaterial info = Package.Materials[at];
+                Materials[at] = BuildMaterial(info);
+                if (info.LitTexture >= 0 && _textures[info.LitTexture] is { } litTexture)
+                    _litMaterials[at] = BuildLitMaterial(info, litTexture);
                 return true;
             }
             at -= Materials.Length;
             if (at < Meshes.Length)
             {
                 Meshes[at] = BuildMesh(loaded.Meshes[at]);
-                return at + 1 < Meshes.Length;
+                return at + 1 < Meshes.Length || _articulationJobs.Count > 0;
+            }
+            at -= Meshes.Length;
+            if (at < _articulationJobs.Count)
+            {
+                (int partIndex, ArticulationPart art) = _articulationJobs[at];
+                _articulationMeshes[partIndex] = (BuildArticulationMesh(loaded, Package.Parts[partIndex], art), art);
+                return at + 1 < _articulationJobs.Count;
             }
             return false;
         }
@@ -173,6 +199,95 @@ namespace PBSLoaderCommonMultiplayer.Client
                 material.SetTextureOffset(targetProp, new Vector2(slot.ScaleOffset[2], slot.ScaleOffset[3]));
             }
             return material;
+        }
+
+        // Luzes e setas dos mods clássicos usam shader Piglet (que ignora _MainTex); um material próprio com Unlit/Texture
+        // garante brilho nítido de dia e de noite independente do shader original.
+        Material BuildLitMaterial(VisualMaterial info, Texture2D litTexture)
+        {
+            Shader shader = ShaderForLit();
+            var material = Own(new Material(shader));
+            if (material.HasProperty("_Color")) material.color = Color.white;
+            if (info.RenderQueue >= 2450) material.renderQueue = info.RenderQueue;
+            VisualTextureSlot? primary = null;
+            foreach (VisualTextureSlot slot in info.Textures)
+            {
+                if (slot.Property == MainTexture || slot.Property == "_baseColorTexture")
+                {
+                    primary = slot;
+                    break;
+                }
+            }
+            Vector2 scale = primary != null ? new Vector2(primary.ScaleOffset[0], primary.ScaleOffset[1]) : Vector2.one;
+            Vector2 offset = primary != null ? new Vector2(primary.ScaleOffset[2], primary.ScaleOffset[3]) : Vector2.zero;
+            if (material.HasProperty(MainTexture))
+            {
+                material.SetTexture(MainTexture, litTexture);
+                material.SetTextureScale(MainTexture, scale);
+                material.SetTextureOffset(MainTexture, offset);
+            }
+            if (material.HasProperty("_EmissionMap"))
+            {
+                material.EnableKeyword("_EMISSION");
+                material.SetTexture("_EmissionMap", litTexture);
+                if (material.HasProperty("_EmissionColor")) material.SetColor("_EmissionColor", Color.white);
+            }
+            return material;
+        }
+
+        static Shader ShaderForLit()
+        {
+            foreach (string candidate in LitShaders)
+            {
+                Shader? found = FindLiveShader(candidate);
+                if (IsAlive(found)) return found!;
+            }
+            return ShaderFor("Standard");
+        }
+
+        Mesh BuildArticulationMesh(LoadedVisualPackage loaded, VisualPart part, ArticulationPart art)
+        {
+            MeshData data = loaded.Meshes[part.Mesh];
+            Mesh mesh = BuildMeshData(data);
+
+            Matrix4x4 ownerRest = ToMatrix(Package.Sections[part.Section].RestMatrix);
+            Matrix4x4 frontRest = ToMatrix(Package.Sections[art.FrontSection].RestMatrix);
+            Matrix4x4 rearRest = ToMatrix(Package.Sections[art.RearSection].RestMatrix);
+            Matrix4x4 partInRoot = ownerRest * ToMatrix(part.Matrix);
+            Matrix4x4 bindFront = frontRest.inverse * partInRoot;
+            Matrix4x4 bindRear = rearRest.inverse * partInRoot;
+
+            (float FrontWeight, float RearWeight)[] weights = ClassicBusParts.ComputeArticulationWeights(
+                data.Positions, ToArray(bindFront), art.IsMiddle);
+            var boneWeights = new BoneWeight[weights.Length];
+            for (int i = 0; i < weights.Length; i++)
+            {
+                boneWeights[i] = new BoneWeight
+                {
+                    boneIndex0 = 0,
+                    weight0 = weights[i].FrontWeight,
+                    boneIndex1 = 1,
+                    weight1 = weights[i].RearWeight,
+                };
+            }
+            mesh.boneWeights = boneWeights;
+            mesh.bindposes = new[] { bindFront, bindRear };
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        static Matrix4x4 ToMatrix(float[] values)
+        {
+            var m = new Matrix4x4();
+            for (int k = 0; k < 16; k++) m[k] = values[k];
+            return m;
+        }
+
+        static float[] ToArray(Matrix4x4 m)
+        {
+            var values = new float[16];
+            for (int k = 0; k < 16; k++) values[k] = m[k];
+            return values;
         }
 
         static string? ResolveTextureProperty(Material material, string property)
@@ -239,6 +354,13 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         Mesh BuildMesh(MeshData data)
         {
+            Mesh mesh = BuildMeshData(data);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        Mesh BuildMeshData(MeshData data)
+        {
             var mesh = Own(new Mesh());
             int vertices = data.VertexCount;
             if (vertices > 65535) mesh.indexFormat = IndexFormat.UInt32;
@@ -254,7 +376,6 @@ namespace PBSLoaderCommonMultiplayer.Client
             for (int s = 0; s < data.SubMeshes.Count; s++) mesh.SetTriangles(data.SubMeshes[s], s);
             if (data.Normals == null) mesh.RecalculateNormals();
             mesh.RecalculateBounds();
-            mesh.UploadMeshData(true);
             return mesh;
         }
 

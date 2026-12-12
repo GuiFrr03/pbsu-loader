@@ -17,7 +17,6 @@
       "pbsloadercommonmultiplayer.protocol": {
         "type": "Project"
       }
-    },
-    "net8.0/win-x64": {}
+    }
   }
 }

@@ -105,17 +105,18 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             var rawMeshes = new Dictionary<int, MeshData>();
             foreach (int id in kept.Select(p => p.Mesh).Distinct()) rawMeshes[id] = ReadMesh(rawFolder, id);
 
-            // Agrupa por (seção, material, luz, slot de pintura) mantendo a ordem de aparição para a saída ser determinística.
-            var groups = new List<((int Section, int Material, string? Light, string? SkinSlot) Key, List<(string Name, SubMeshPiece Piece)> Items)>();
-            var groupIndex = new Dictionary<(int, int, string?, string?), int>();
+            // Agrupa por (seção, material, luz, slot de pintura, sanfona) mantendo a ordem de aparição para a saída ser determinística.
+            var groups = new List<((int Section, int Material, string? Light, string? SkinSlot, ArticulationPart? Articulation) Key, List<(string Name, SubMeshPiece Piece)> Items)>();
+            var groupIndex = new Dictionary<(int, int, string?, string?, ArticulationPart?), int>();
             foreach (VisualPart part in kept)
             {
                 MeshData mesh = rawMeshes[part.Mesh];
                 string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
+                ArticulationPart? articulation = ClassicBusParts.ArticulationOf(part.Name);
                 for (int sub = 0; sub < part.Materials.Length; sub++)
                 {
                     if (mesh.SubMeshes[sub].Length == 0) continue;
-                    var key = (part.Section, part.Materials[sub], part.Light, skinSlot);
+                    var key = (part.Section, part.Materials[sub], part.Light, skinSlot, articulation);
                     if (!groupIndex.TryGetValue(key, out int at))
                     {
                         at = groups.Count;
@@ -128,9 +129,12 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
 
             var parts = new List<VisualPart>();
             var meshes = new List<VisualMeshInfo>();
-            foreach (((int section, int material, string? light, string? skinSlot), List<(string Name, SubMeshPiece Piece)> items) in groups)
+            foreach (((int section, int material, string? light, string? skinSlot, ArticulationPart? articulation), List<(string Name, SubMeshPiece Piece)> items) in groups)
             {
                 IReadOnlyList<MeshData> merged = MeshMerger.Merge(items.Select(i => i.Piece).ToList());
+                string artTag = articulation is { } a
+                    ? $"_articulation{a.FrontSection + 1}_{(a.IsMiddle ? "middle_" : "")}"
+                    : "";
                 for (int b = 0; b < merged.Count; b++)
                 {
                     MeshData simple = MeshSimplifier.Simplify(merged[b], meshRatio);
@@ -140,7 +144,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
                     meshes.Add(new VisualMeshInfo(simple.VertexCount, simple.TriangleCount));
                     string name = items.Count == 1 && merged.Count == 1
                         ? items[0].Name
-                        : $"s{section}_m{material}{(light == null ? "" : "_" + light)}{(skinSlot == null ? "" : "_" + skinSlot + "_")}{(merged.Count == 1 ? "" : "_" + b)}";
+                        : $"s{section}_m{material}{(light == null ? "" : "_" + light)}{(skinSlot == null ? "" : "_" + skinSlot + "_")}{artTag}{(merged.Count == 1 ? "" : "_" + b)}";
                     parts.Add(new VisualPart(name, section, meshId, new[] { material }, MeshMerger.Identity, light));
                 }
             }

@@ -240,6 +240,29 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         }
 
         [Fact]
+        public void Lod2KeepsArticulationPartsSeparateFromRigidBody()
+        {
+            using var folder = new TempFolder();
+            VisualPackage package = RawPackage.Package() with
+            {
+                Parts = new[]
+                {
+                    new VisualPart("carroceria", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 0f), null),
+                    new VisualPart("_articulation1_ext", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 2f), null),
+                    new VisualPart("_articulation1_int", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 2.5f), null),
+                    new VisualPart("_articulation1_middle_a", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 3f), null),
+                    new VisualPart("_articulation1_middle_b", 0, 0, new[] { 0 }, RawPackage.Scaled(1f, 3.5f), null),
+                },
+            };
+            string raw = RawPackage.Write(folder.Sub("bruto"), package);
+            VisualLodBuilder.WriteLevel(VisualLodBuilder.ReadRaw(raw), raw, 2, folder.Sub("lod2"));
+            VisualPackage lod2 = VisualLodBuilder.ReadLevel(folder.Sub("lod2"));
+            Assert.Contains(lod2.Parts, p => ClassicBusParts.ArticulationOf(p.Name) == null);
+            Assert.Contains(lod2.Parts, p => ClassicBusParts.ArticulationOf(p.Name) == new ArticulationPart(0, 1, false));
+            Assert.Contains(lod2.Parts, p => ClassicBusParts.ArticulationOf(p.Name) == new ArticulationPart(0, 1, true));
+        }
+
+        [Fact]
         public void VisualKindHasItsOwnName()
         {
             Assert.Equal("visual", ManifestJson.KindName(ContentKind.Visual));

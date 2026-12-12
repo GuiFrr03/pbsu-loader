@@ -231,7 +231,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     return false;
                 }
                 for (int end = Math.Min(parts.Count, next + PartsPerStep); next < end; next++)
-                    AddPart(slot, assets, parts[next], wiperRestFrames);
+                    AddPart(slot, assets, next, parts[next], wiperRestFrames);
                 if (next < parts.Count) return true;
                 CompletePending(slot);
                 return false;
@@ -265,23 +265,43 @@ namespace PBSLoaderCommonMultiplayer.Client
             _pendingModel = null;
         }
 
-        void AddPart(ModelSlot slot, PuppetAssets assets, VisualPart part, IReadOnlyDictionary<int, int> wiperRestFrames)
+        void AddPart(ModelSlot slot, PuppetAssets assets, int partIndex, VisualPart part, IReadOnlyDictionary<int, int> wiperRestFrames)
         {
             if (part.Section >= slot.Containers.Count) return;
             // Oculta camadas de chuva e quadros extras de limpador também em pacotes já exportados antes da correção.
             if (ClassicBusParts.ShouldHideOnPuppet(part.Name, wiperRestFrames)) return;
-            var go = new GameObject(part.Name);
-            go.transform.SetParent(slot.Containers[part.Section].transform, false);
-            if (!ApplyMatrix(go.transform, part.Matrix))
-            {
-                UnityEngine.Object.Destroy(go);
-                return;
-            }
-            go.AddComponent<MeshFilter>().sharedMesh = assets.Meshes[part.Mesh];
-            var renderer = go.AddComponent<MeshRenderer>();
+
             var materials = new Material[part.Materials.Length];
             for (int i = 0; i < materials.Length; i++) materials[i] = assets.Materials[part.Materials[i]];
-            renderer.sharedMaterials = materials;
+
+            Renderer renderer;
+            if (assets.ArticulationMesh(partIndex) is { } art && art.Info.RearSection < _sections.Count)
+            {
+                var go = new GameObject(part.Name);
+                go.transform.SetParent(slot.Containers[art.Info.FrontSection].transform, false);
+                SkinnedMeshRenderer skinned = go.AddComponent<SkinnedMeshRenderer>();
+                skinned.sharedMesh = art.Mesh;
+                skinned.sharedMaterials = materials;
+                skinned.bones = new[] { _sections[art.Info.FrontSection].transform, _sections[art.Info.RearSection].transform };
+                skinned.rootBone = _sections[art.Info.FrontSection].transform;
+                skinned.quality = SkinQuality.Bone2;
+                skinned.updateWhenOffscreen = true;
+                renderer = skinned;
+            }
+            else
+            {
+                var go = new GameObject(part.Name);
+                go.transform.SetParent(slot.Containers[part.Section].transform, false);
+                if (!ApplyMatrix(go.transform, part.Matrix))
+                {
+                    UnityEngine.Object.Destroy(go);
+                    return;
+                }
+                go.AddComponent<MeshFilter>().sharedMesh = assets.Meshes[part.Mesh];
+                MeshRenderer meshRenderer = go.AddComponent<MeshRenderer>();
+                meshRenderer.sharedMaterials = materials;
+                renderer = meshRenderer;
+            }
 
             string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
             if (skinSlot != null)
@@ -298,8 +318,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (flag == LightFlags.None) return;
             for (int i = 0; i < part.Materials.Length; i++)
             {
-                Texture2D? lit = assets.LitTexture(part.Materials[i]);
-                if (lit != null) slot.AddLight(renderer, i, flag, lit);
+                Material? lit = assets.LitMaterial(part.Materials[i]);
+                if (lit != null) slot.AddLight(renderer, i, flag, materials[i], lit);
             }
         }
 
@@ -407,12 +427,12 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal bool SkinApplied { get; private set; }
             internal Func<bool>? Job { get; set; }
             internal List<GameObject> Containers { get; } = new();
-            internal List<(Renderer Renderer, int Slot, LightFlags Flag, Texture2D Lit)> Lights { get; } = new();
+            internal List<(Renderer Renderer, int Slot, LightFlags Flag, Material Unlit, Material Lit)> Lights { get; } = new();
             internal List<(Renderer Renderer, int Slot, string SkinSlot, bool HasBaseColor)> Skins { get; } = new();
 
-            internal void AddLight(Renderer renderer, int slot, LightFlags flag, Texture2D lit)
+            internal void AddLight(Renderer renderer, int slot, LightFlags flag, Material unlit, Material lit)
             {
-                Lights.Add((renderer, slot, flag, lit));
+                Lights.Add((renderer, slot, flag, unlit, lit));
                 _lightSlots[(renderer.Pointer, slot)] = flag;
             }
 
@@ -441,26 +461,27 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal void ApplyLights(LightFlags lights)
             {
                 if (_lightsApplied && lights == _appliedLights) return;
-                foreach ((Renderer renderer, int slot, LightFlags flag, Texture2D lit) in Lights)
+                foreach ((Renderer renderer, int slot, LightFlags flag, Material unlit, Material lit) in Lights)
                 {
                     if (renderer == null || renderer.WasCollected) continue;
                     bool on = (lights & flag) != 0;
                     bool was = _lightsApplied && (_appliedLights & flag) != 0;
                     if (on == was) continue;
+                    Material[] mats = renderer.sharedMaterials;
+                    if (slot < mats.Length)
+                    {
+                        mats[slot] = on ? lit : unlit;
+                        renderer.sharedMaterials = mats;
+                    }
                     if (on)
                     {
-                        var block = new MaterialPropertyBlock();
-                        block.SetTexture("_MainTex", lit);
-                        renderer.SetPropertyBlock(block, slot);
+                        if (_appliedSkins.ContainsKey((renderer.Pointer, slot)))
+                            renderer.SetPropertyBlock(new MaterialPropertyBlock(), slot);
                     }
                     else if (_appliedSkins.TryGetValue((renderer.Pointer, slot), out (Texture2D Texture, bool HasBaseColor) skin)
                         && skin.Texture != null && !skin.Texture.WasCollected)
                     {
                         ApplySkinBlock(renderer, slot, skin.Texture, skin.HasBaseColor);
-                    }
-                    else
-                    {
-                        renderer.SetPropertyBlock(new MaterialPropertyBlock(), slot);
                     }
                 }
                 _appliedLights = lights;
