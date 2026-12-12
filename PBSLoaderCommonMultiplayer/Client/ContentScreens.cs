@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using PBSLoaderCommonInterface;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
@@ -15,119 +16,143 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal const long ConfirmAboveBytes = 100L << 20;
 
         readonly Func<ContentSession?> _session;
-        readonly Func<ContentRow, string?> _enterLine;
+        readonly Func<ContentRow, string?, string?> _enterLine;
         string? _enterError;
         ContentCatalog? _rowsOf;
-        IReadOnlyList<ContentRow> _rows = Array.Empty<ContentRow>();
+        ContentRow? _mapRow;
+        IReadOnlyList<ContentRow> _vehicleRows = Array.Empty<ContentRow>();
 
-        /// <summary><paramref name="enterLine"/> leva o ônibus instalado para a tela de linha; devolve o motivo se não der.</summary>
-        internal ContentScreens(Func<ContentSession?> session, Action back, Func<ContentRow, string?> enterLine)
+        /// <summary><paramref name="enterLine"/> leva o ônibus e a pintura escolhidos para a tela de linha; devolve o motivo se não der.</summary>
+        internal ContentScreens(Func<ContentSession?> session, Action backToServers, Func<ContentRow, string?, string?> enterLine)
         {
             _session = session;
             _enterLine = enterLine;
-            Content = BuildContent(back);
-            Vehicles = BuildVehicles();
+            Vehicles = BuildVehicles(backToServers);
+            Skins = BuildSkins();
         }
-
-        internal TelaCheia Content { get; }
 
         internal TelaCheia Vehicles { get; }
 
-        internal ContentRow? SelectedContent { get; set; }
+        internal TelaCheia Skins { get; }
 
         internal ContentRow? SelectedVehicle { get; set; }
 
+        internal string? SelectedSkin { get; set; }
+
         ContentSession? Session => _session();
 
-        internal IReadOnlyList<ContentRow> Rows()
+        internal ContentRow? MapRow
+        {
+            get
+            {
+                SyncCatalog();
+                return _mapRow;
+            }
+        }
+
+        internal IReadOnlyList<ContentRow> VehicleRows()
+        {
+            SyncCatalog();
+            return _vehicleRows;
+        }
+
+        internal IReadOnlyList<string> SkinRows() =>
+            SelectedVehicle?.Vehicle?.Skins ?? (IReadOnlyList<string>)Array.Empty<string>();
+
+        void SyncCatalog()
         {
             ContentCatalog? catalog = Session?.Catalog;
-            if (catalog == _rowsOf) return _rows;
+            if (catalog == _rowsOf) return;
             _rowsOf = catalog;
-            _rows = catalog == null ? Array.Empty<ContentRow>()
-                : new[] { new ContentRow(ContentKind.Map, catalog.Map.Name, catalog.Map.Name, catalog.Map.ManifestSha256, catalog.Map.TotalBytes, null) }
-                    .Concat(catalog.Vehicles.Select(v => new ContentRow(ContentKind.Bus, v.DisplayName, v.Folder, v.ManifestSha256, v.TotalBytes, v)))
-                    .ToList();
-            SelectedContent = _rows.Count > 0 ? _rows[0] : null;
+            if (catalog == null)
+            {
+                _mapRow = null;
+                _vehicleRows = Array.Empty<ContentRow>();
+                SelectedVehicle = null;
+                SelectedSkin = null;
+                return;
+            }
+            _mapRow = new ContentRow(ContentKind.Map, catalog.Map.Name, catalog.Map.Name, catalog.Map.ManifestSha256, catalog.Map.TotalBytes, null);
+            _vehicleRows = catalog.Vehicles
+                .Select(v => new ContentRow(ContentKind.Bus, v.DisplayName, v.Folder, v.ManifestSha256, v.TotalBytes, v))
+                .ToList();
             SelectedVehicle = null;
-            return _rows;
+            SelectedSkin = null;
+            if (_vehicleRows.Count > 0) SelectVehicle(_vehicleRows[0]);
         }
 
-        internal IReadOnlyList<ContentRow> VehicleRows() => Rows().Where(r => r.Kind == ContentKind.Bus).ToList();
-
-        internal ContentRow? MapRow => Rows().FirstOrDefault(r => r.Kind == ContentKind.Map);
-
-        internal void Select(ContentRow row, bool vehicle)
+        internal void SelectVehicle(ContentRow row)
         {
-            if (vehicle) SelectedVehicle = row;
-            else SelectedContent = row;
+            SelectedVehicle = row;
             _enterError = null;
-            Session?.Plan(row.Kind, row.ManifestSha256, row.ItemName);
-            if (row.Vehicle != null) Session?.Preview(row.Vehicle);
+            if (row.Vehicle != null)
+            {
+                SelectedSkin = row.Vehicle.Skins.Count > 0 ? row.Vehicle.Skins[0] : null;
+                Session?.Plan(row.Kind, row.ManifestSha256, row.ItemName);
+                Session?.Preview(row.Vehicle);
+            }
+            else
+            {
+                SelectedSkin = null;
+            }
         }
 
-        TelaCheia BuildContent(Action back)
+        internal void SelectSkin(string skin)
         {
-            TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "conteudo", "Conteúdo do servidor");
-            screen.Trilha = "Multiplayer";
-            screen.Etapas = ServerScreen.Steps;
-            screen.Etapa = 1;
-            screen.Lista(Rows, r => r.Name, r => Select(r, false), r => r == SelectedContent, r => ContentListSummary(r),
-                    "O servidor não oferece nada.")
-                .Situacao(() => Session?.LoadingCatalog == true ? "Lendo o conteúdo do servidor…" : null, () => Session?.CatalogError,
-                    () => Session?.LoadCatalog())
-                .Previa(() => PreviewOf(SelectedContent), () => PreviewNote(SelectedContent))
-                .Resumo(() => BuildContentHero(SelectedContent), "Visão geral")
-                .Voltar(back)
-                .Avancar(() => MapActionLabel(), () => MapActionEnabled(), MapAction)
-                .Status(() => MapStatus());
-            BuildContentDetails(screen.Detalhes);
-            return screen;
+            SelectedSkin = skin;
+            _enterError = null;
+            if (SelectedVehicle?.Vehicle != null) Session?.SkinPreview(SelectedVehicle.Vehicle, skin);
         }
 
-        TelaCheia BuildVehicles()
+        TelaCheia BuildVehicles(Action backToServers)
         {
             TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "veiculo", "Escolha o ônibus");
             screen.Trilha = "Multiplayer";
             screen.Etapas = ServerScreen.Steps;
-            screen.Etapa = 2;
-            screen.Lista(VehicleRows, r => r.Name, r => Select(r, true), r => r == SelectedVehicle, r => RowSummary(r),
+            screen.Etapa = 1;
+            screen.Lista(VehicleRows, r => r.Name, SelectVehicle, r => r == SelectedVehicle, RowSummary,
                     "O servidor não oferece ônibus.", busca: true)
+                .Situacao(() => Session?.LoadingCatalog == true ? "Lendo o conteúdo do servidor…" : null, () => Session?.CatalogError,
+                    () => Session?.LoadCatalog())
                 .Previa(() => PreviewOf(SelectedVehicle), () => PreviewNote(SelectedVehicle))
-                .Resumo(() => BuildContentHero(SelectedVehicle), "Prévia")
-                .Voltar(() => Content.Abrir())
-                .Avancar(() => VehicleActionLabel(), () => VehicleActionEnabled(), VehicleAction)
-                .Status(() => VehicleStatus());
+                .Resumo(() => BuildVehicleHero(SelectedVehicle), "Prévia")
+                .Voltar(backToServers)
+                .Avancar(VehicleActionLabel, VehicleActionEnabled, VehicleAction)
+                .Status(VehicleStatus);
             BuildVehicleDetails(screen.Detalhes);
             return screen;
         }
 
-        void BuildContentDetails(Painel details)
+        TelaCheia BuildSkins()
         {
-            details.Se(() => Session?.Catalog != null)
-                .Secao("Servidor")
-                .Valor("Nome", () => Session!.Catalog!.ServerName)
-                .Valor("Mapa", () => Session!.Catalog!.Map.Name)
-                .Valor("Ônibus", () => Session!.Catalog!.Vehicles.Count.ToString(CultureInfo.InvariantCulture))
-                .FimSe()
-                .Se(() => SelectedContent != null && Session != null)
-                .Secao("Selecionado")
-                .Valor("Tipo", () => SelectedContent!.Kind == ContentKind.Map ? "Mapa obrigatório" : "Ônibus")
-                .Valor("Tamanho", () => Bytes(SelectedContent!.TotalBytes))
-                .Valor("Situação", () => RowSummary(SelectedContent!))
-                .FimSe()
-                .Se(() => SelectedContent?.Vehicle != null)
-                .Valor("Pinturas", () => SelectedContent!.Vehicle!.Skins.Count.ToString(CultureInfo.InvariantCulture))
-                .FimSe()
-                .Se(() => !string.IsNullOrWhiteSpace(SelectedContent?.Vehicle?.AuthorUrl))
-                .Valor("Autor", () => SelectedContent!.Vehicle!.AuthorUrl!)
-                .FimSe();
-            BuildDownloadSection(details, () => SelectedContent);
+            TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "pintura", "Escolha a pintura");
+            screen.Trilha = "Multiplayer";
+            screen.Etapas = ServerScreen.Steps;
+            screen.Etapa = 2;
+            screen.Lista(SkinRows, SkinDisplayName, SelectSkin, s => s == SelectedSkin, SkinDetail,
+                    "Este ônibus não tem pinturas cadastradas.", busca: true)
+                .Previa(SkinPreviewTexture, () => PreviewNote(SelectedVehicle))
+                .Resumo(BuildSkinHero, "Pintura")
+                .Voltar(() => Vehicles.Abrir())
+                .Avancar(() => "Escolher linha", () => SelectedVehicle != null && SelectedSkin != null, SkinAction)
+                .Status(SkinStatus);
+            BuildSkinDetails(screen.Detalhes);
+            return screen;
         }
 
         void BuildVehicleDetails(Painel details)
         {
-            details.Se(() => SelectedVehicle != null && Session != null)
+            details.Se(() => Session?.Catalog != null)
+                .Secao("Servidor e mapa")
+                .Valor("Servidor", () => Session!.Catalog!.ServerName)
+                .Valor("Mapa", () => Session!.Catalog!.Map.Name)
+                .Valor("Situação", () => MapRow != null ? RowSummary(MapRow) : "—")
+                .FimSe()
+                .Se(() => MapRow != null && StateOf(MapRow)?.Downloading == true)
+                .Barra("Progresso do mapa", () => StateOf(MapRow!)!.Progress, () => Progress(StateOf(MapRow!)!))
+                .Botoes(("Cancelar download do mapa", () => ContentSession.CancelDownload(StateOf(MapRow!)!)))
+                .FimSe()
+                .Se(() => SelectedVehicle != null && Session != null)
                 .Secao("Ônibus selecionado")
                 .Valor("Nome", () => SelectedVehicle!.Name)
                 .Valor("Tamanho", () => Bytes(SelectedVehicle!.TotalBytes))
@@ -136,35 +161,35 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .FimSe()
                 .Se(() => !string.IsNullOrWhiteSpace(SelectedVehicle?.Vehicle?.AuthorUrl))
                 .Valor("Autor", () => SelectedVehicle!.Vehicle!.AuthorUrl!)
+                .FimSe()
+                .Se(() => SelectedVehicle != null && StateOf(SelectedVehicle)?.Downloading == true)
+                .Secao("Download do ônibus")
+                .Barra("Progresso", () => StateOf(SelectedVehicle!)!.Progress, () => Progress(StateOf(SelectedVehicle!)!))
+                .Botoes(("Cancelar download", () => ContentSession.CancelDownload(StateOf(SelectedVehicle!)!)))
                 .FimSe();
-            BuildDownloadSection(details, () => SelectedVehicle);
         }
 
-        void BuildDownloadSection(Painel details, Func<ContentRow?> row)
+        void BuildSkinDetails(Painel details)
         {
-            details.Se(() => row() != null && StateOf(row()!)?.Downloading == true)
-                .Secao("Download")
-                .Barra("Progresso", () => StateOf(row()!)!.Progress, () => Progress(StateOf(row()!)!))
-                .Botoes(("Cancelar download", () => ContentSession.CancelDownload(StateOf(row()!)!)))
+            details.Se(() => SelectedVehicle != null && Session?.Catalog != null)
+                .Secao("Seleção")
+                .Valor("Servidor", () => Session!.Catalog!.ServerName)
+                .Valor("Mapa", () => Session!.Catalog!.Map.Name)
+                .Valor("Ônibus", () => SelectedVehicle!.Name)
+                .Valor("Pintura", () => SelectedSkin != null ? SkinDisplayName(SelectedSkin) : "—")
                 .FimSe();
         }
 
-        ResumoCentral? BuildContentHero(ContentRow? row)
+        ResumoCentral? BuildVehicleHero(ContentRow? row)
         {
             if (row == null) return null;
             ItemState? state = StateOf(row);
-            string kind = row.Kind == ContentKind.Map ? "Mapa obrigatório" : "Ônibus do servidor";
             string subtitle = Session?.Catalog != null ? $"Servidor: {Session.Catalog.ServerName}" : "";
-            string thirdLabel = row.Kind == ContentKind.Map ? "Ônibus" : "Pinturas";
-            string thirdValue = row.Kind == ContentKind.Map
-                ? Session?.Catalog?.Vehicles.Count.ToString(CultureInfo.InvariantCulture) ?? "—"
-                : row.Vehicle?.Skins.Count.ToString(CultureInfo.InvariantCulture) ?? "—";
-
             (string, string)[] metrics =
             {
                 ("Tamanho", Bytes(row.TotalBytes)),
-                ("Situação", ShortState(row, state)),
-                (thirdLabel, thirdValue),
+                ("Situação", ShortState(state)),
+                ("Pinturas", row.Vehicle?.Skins.Count.ToString(CultureInfo.InvariantCulture) ?? "—"),
             };
 
             string? highlight;
@@ -174,37 +199,26 @@ namespace PBSLoaderCommonMultiplayer.Client
                 alert = true;
                 highlight = state.Error;
             }
-            else if (row.Kind == ContentKind.Map)
-            {
-                highlight = state?.Installed == true
-                    ? "Mapa instalado na pasta do multiplayer. Avance para escolher o ônibus."
-                    : "O mapa do servidor é obrigatório para entrar. Os arquivos ficam isolados em UserData e não alteram seus mods.";
-            }
             else
             {
                 string note = PreviewNote(row);
                 highlight = string.IsNullOrWhiteSpace(note) ? RowSummary(row) : note;
             }
-
-            return new ResumoCentral(kind, row.Name, subtitle, metrics, highlight, alert);
+            return new ResumoCentral("Ônibus do servidor", row.Name, subtitle, metrics, highlight, alert);
         }
 
-        string ContentListSummary(ContentRow row)
+        ResumoCentral? BuildSkinHero()
         {
-            string kind = row.Kind == ContentKind.Map ? "Mapa" : "Ônibus";
-            return $"{kind} · {RowSummary(row)}";
-        }
-
-        static string ShortState(ContentRow row, ItemState? state)
-        {
-            if (state == null) return "Disponível";
-            if (state.Downloading) return $"{(int)(state.Progress * 100)}%";
-            if (state.Error != null) return "Erro";
-            if (state.Installed) return "Instalado";
-            if (state.Planning) return "Conferindo…";
-            if (state.Plan == null) return "Pendente";
-            long download = state.Plan.Fetch.BytesToDownload;
-            return download == 0 ? "Pronto" : "Baixar " + Bytes(download);
+            if (SelectedVehicle == null) return null;
+            string skinName = SelectedSkin != null ? SkinDisplayName(SelectedSkin) : "Sem pintura";
+            (string, string)[] metrics =
+            {
+                ("Ônibus", SelectedVehicle.Name),
+                ("Mapa", Session?.Catalog?.Map.Name ?? "—"),
+                ("Pinturas", SelectedVehicle.Vehicle?.Skins.Count.ToString(CultureInfo.InvariantCulture) ?? "—"),
+            };
+            return new ResumoCentral("Pintura selecionada", skinName, SelectedVehicle.Name, metrics,
+                "Avance para escolher a linha e entrar na partida.");
         }
 
         ItemState? StateOf(ContentRow row) => Session?.State(row.ManifestSha256);
@@ -228,61 +242,122 @@ namespace PBSLoaderCommonMultiplayer.Client
             return download == 0 ? "Pronto para instalar (copiado dos seus mods)" : "Falta baixar " + Bytes(download);
         }
 
+        static string ShortState(ItemState? state)
+        {
+            if (state == null) return "Disponível";
+            if (state.Downloading) return $"{(int)(state.Progress * 100)}%";
+            if (state.Error != null) return "Erro";
+            if (state.Installed) return "Instalado";
+            if (state.Planning) return "Conferindo…";
+            if (state.Plan == null) return "Pendente";
+            long download = state.Plan.Fetch.BytesToDownload;
+            return download == 0 ? "Pronto" : "Baixar " + Bytes(download);
+        }
+
+        static string SkinDisplayName(string skinFile)
+        {
+            string stem = Path.GetFileNameWithoutExtension(skinFile);
+            return string.IsNullOrWhiteSpace(stem) ? skinFile : stem;
+        }
+
+        string SkinDetail(string skinFile)
+        {
+            IReadOnlyList<string> all = SkinRows();
+            return all.Count > 0 && all[0] == skinFile ? "Pintura padrão" : "Pintura";
+        }
+
         UnityEngine.Texture? PreviewOf(ContentRow? row) =>
             row?.Vehicle == null || Session == null ? null : Session.Preview(row.Vehicle).Texture;
 
+        UnityEngine.Texture? SkinPreviewTexture()
+        {
+            if (SelectedVehicle?.Vehicle == null || Session == null) return null;
+            if (SelectedSkin != null)
+            {
+                PreviewImage? skinPreview = Session.SkinPreview(SelectedVehicle.Vehicle, SelectedSkin);
+                if (skinPreview?.Texture != null) return skinPreview.Texture;
+            }
+            return Session.Preview(SelectedVehicle.Vehicle).Texture;
+        }
+
         string PreviewNote(ContentRow? row)
         {
-            if (row == null) return "Escolha um item";
+            if (row == null) return "Escolha um ônibus";
             if (row.Vehicle == null) return "Mapa " + row.Name;
             return Session?.Preview(row.Vehicle).Note ?? "";
-        }
-
-        string MapActionLabel() => ActionLabel(MapRow, "Escolher ônibus", "mapa");
-
-        bool MapActionEnabled() => ActionEnabled(MapRow, installedAction: true);
-
-        internal void MapAction()
-        {
-            ContentRow? map = MapRow;
-            if (map == null) return;
-            if (StateOf(map)?.Installed == true) Vehicles.Abrir();
-            else Download(map);
-        }
-
-        string MapStatus()
-        {
-            ContentRow? map = MapRow;
-            if (map == null) return Session?.CatalogError ?? "Lendo o conteúdo do servidor…";
-            ItemState? state = StateOf(map);
-            if (state?.Installed == true) return "Mapa pronto. Escolha o ônibus que vai dirigir.";
-            return "O mapa do servidor é obrigatório para entrar: " + RowSummary(map);
         }
 
         /// <summary>Por que o último "Escolher linha" não abriu a tela de linha; null se abriu.</summary>
         internal string? EnterError => _enterError;
 
-        string VehicleActionLabel() => ActionLabel(SelectedVehicle, "Escolher linha", "ônibus");
+        string VehicleActionLabel()
+        {
+            ContentRow? map = MapRow;
+            if (map == null) return "Carregando…";
+            if (StateOf(map)?.Installed != true) return ActionLabel(map, "Continuar", "mapa");
+            return ActionLabel(SelectedVehicle, "Escolher pintura", "ônibus");
+        }
 
-        bool VehicleActionEnabled() => ActionEnabled(SelectedVehicle, installedAction: true);
+        bool VehicleActionEnabled()
+        {
+            ContentRow? map = MapRow;
+            if (map == null) return false;
+            if (StateOf(map)?.Installed != true) return ActionEnabled(map, installedAction: false);
+            return ActionEnabled(SelectedVehicle, installedAction: true);
+        }
 
         internal void VehicleAction()
         {
+            ContentRow? map = MapRow;
+            if (map == null) return;
+            if (StateOf(map)?.Installed != true)
+            {
+                Download(map);
+                return;
+            }
             if (SelectedVehicle == null) return;
             if (StateOf(SelectedVehicle)?.Installed != true)
             {
                 Download(SelectedVehicle);
                 return;
             }
-            _enterError = _enterLine(SelectedVehicle);
+            OpenSkins();
+        }
+
+        internal void OpenSkins()
+        {
+            if (SelectedVehicle?.Vehicle == null) return;
+            IReadOnlyList<string> skins = SelectedVehicle.Vehicle.Skins;
+            if (SelectedSkin == null || !skins.Contains(SelectedSkin, StringComparer.Ordinal))
+                SelectedSkin = skins.Count > 0 ? skins[0] : null;
+            if (SelectedSkin != null) Session?.SkinPreview(SelectedVehicle.Vehicle, SelectedSkin);
+            _enterError = null;
+            Skins.Abrir();
+        }
+
+        internal void SkinAction()
+        {
+            if (SelectedVehicle == null || SelectedSkin == null) return;
+            _enterError = _enterLine(SelectedVehicle, SelectedSkin);
         }
 
         string VehicleStatus()
         {
+            ContentRow? map = MapRow;
+            if (map == null) return Session?.CatalogError ?? "Lendo o conteúdo do servidor…";
+            ItemState? mapState = StateOf(map);
+            if (mapState?.Installed != true) return "O mapa do servidor é obrigatório para entrar: " + RowSummary(map);
             if (SelectedVehicle == null) return "Escolha o ônibus que vai dirigir.";
-            if (_enterError != null) return _enterError;
-            if (StateOf(SelectedVehicle)?.Installed == true) return "Ônibus pronto. Escolha a linha e entre no servidor.";
+            if (StateOf(SelectedVehicle)?.Installed == true) return "Mapa e ônibus prontos. Avance para escolher a pintura.";
             return RowSummary(SelectedVehicle);
+        }
+
+        string SkinStatus()
+        {
+            if (SelectedVehicle == null) return "Volte e escolha um ônibus.";
+            if (_enterError != null) return _enterError;
+            if (SelectedSkin == null) return "Escolha a pintura do ônibus.";
+            return $"Pintura \"{SkinDisplayName(SelectedSkin)}\" pronta. Avance para escolher a linha.";
         }
 
         string ActionLabel(ContentRow? row, string whenInstalled, string what)

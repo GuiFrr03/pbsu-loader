@@ -2,6 +2,16 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.1.1 (2026-12-11)
+
+Correções encontradas no primeiro teste real entre dois jogadores:
+
+- **Fluxo de telas e seleção de pintura (skin):** unifica o fluxo em 4 etapas sem repetir a lista de ônibus (`01 Servidor → 02 Veículo → 03 Pintura → 04 Linha`), adiciona a tela **Escolha a pintura** com prévia local da skin e passa a pintura selecionada para `skinDoMod` e para o anúncio na rede.
+- **Shaders e texturas nos fantoches remotos (`PuppetAssets` / `Hologram`):**
+  - Corrige falha `ArgumentNullException: Parameter name: shader` que impedia os três níveis de LOD de montarem após voltar ao menu e entrar numa segunda partida (cache estático guardava shaders descarregados pelo Unity).
+  - Adiciona suporte aos shaders `Piglet/MetallicRoughnessOpaque`, `Piglet/MetallicRoughnessBlend`, `Piglet/MetallicRoughnessMask`, `Glass Reflective` e `Mobile/Particles/Additive`, além de fallback automático de `_baseColorTexture` → `_MainTex` e `_baseColorFactor` → `_Color`.
+- **Exportação visual em lote (`VisualExportRun`):** deixa de destruir texturas em cache do `BetterLoading` entre variantes da mesma pasta, evitando que a segunda variante do mesmo ônibus (ex.: `SUL`, `Letreiro Original`) fosse exportada sem texturas.
+
 ## PBSLoaderCommonMultiplayer 0.1.0 (2026-12-11)
 
 Primeira versão pública (v1) do **Multiplayer** dedicado para o Proton Bus Simulator (versão 307 + MelonLoader 0.7.3):

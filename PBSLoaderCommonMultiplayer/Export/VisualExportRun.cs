@@ -226,9 +226,8 @@ namespace PBSLoaderCommonMultiplayer.Export
             CleanUpPuppet();
         }
 
-        // Malhas e texturas criadas pelo carregamento não somem com o GameObject e se acumulariam ao longo do lote; o
-        // UnloadUnusedAssets não serve porque apaga o material dos vidros do jogador (ADR-MP0). Só sai o que foi criado em
-        // tempo de execução (id negativo) e não é usado pelo ônibus do jogador. Materiais ficam: podem ser do jogo.
+        // Malhas criadas pelo carregamento não somem com o GameObject e se acumulariam ao longo do lote; texturas e
+        // materiais ficam intactos porque o jogo e o BetterLoading reaproveitam texturas em cache entre variantes da mesma pasta.
         void CleanUpPuppet()
         {
             GameObject? puppet = _puppet, loaderObject = _loaderObject;
@@ -238,7 +237,7 @@ namespace PBSLoaderCommonMultiplayer.Export
             int released = 0;
             if (puppet != null)
             {
-                foreach (UnityEngine.Object asset in AssetsOf(puppet).Where(a => a.TryCast<Material>() == null))
+                foreach (UnityEngine.Object asset in AssetsOf(puppet).Where(a => a.TryCast<Mesh>() != null))
                 {
                     if (asset.GetInstanceID() >= 0 || _playerAssets.Contains(asset.Pointer)) continue;
                     UnityEngine.Object.Destroy(asset);
@@ -247,7 +246,7 @@ namespace PBSLoaderCommonMultiplayer.Export
                 UnityEngine.Object.Destroy(puppet);
             }
             if (loaderObject != null) UnityEngine.Object.Destroy(loaderObject);
-            if (released > 0) Log($"  {released} malhas e texturas liberadas");
+            if (released > 0) Log($"  {released} malhas liberadas");
         }
 
         static IEnumerable<UnityEngine.Object> AssetsOf(GameObject root)

@@ -24,7 +24,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Trust = new ServerTrustStore(modRoot);
             Servers = new ServerScreen(Trust, OpenContent);
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
-            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Vehicles.Abrir());
+            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Skins.Abrir());
             MelonPreferences_Category preferences = MelonPreferences.CreateCategory(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer");
             _animateLoading = preferences.CreateEntry("AnimarCarregamento", true, "Animar o carregamento dos ônibus",
                 "O anel do contorno sobe e desce enquanto o ônibus de outro jogador carrega. Desligado, ele fica parado.");
@@ -65,14 +65,14 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };
         }
 
-        string? EnterLine(ContentRow vehicle)
+        string? EnterLine(ContentRow vehicle, string? skin)
         {
             if (_session == null) return "O conteúdo do servidor ainda não foi lido.";
-            string? error = Join.OpenLineScreen(_session, vehicle);
+            string? error = Join.OpenLineScreen(_session, vehicle, skin);
             if (error == null)
             {
+                Content.Skins.Fechar();
                 Content.Vehicles.Fechar();
-                Content.Content.Fechar();
                 Servers.Screen.Fechar();
             }
             return error;
@@ -94,7 +94,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _session = new ContentSession(server, ContentRoot, CopyFromPlayerMods ? PlayerModFolders() : Array.Empty<string>());
                 _session.LoadCatalog();
             }
-            Content.Content.Abrir();
+            Content.Vehicles.Abrir();
         }
 
         // O índice local copia em vez de baixar o que o jogador já tem; as pastas do jogo só são lidas.

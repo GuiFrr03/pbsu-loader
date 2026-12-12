@@ -47,6 +47,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly CancellationTokenSource _closed = new();
         readonly Dictionary<string, ItemState> _items = new();
         readonly Dictionary<string, PreviewImage> _previews = new();
+        readonly Dictionary<string, PreviewImage> _skinPreviews = new(StringComparer.OrdinalIgnoreCase);
         bool _scanned;
 
         internal ContentSession(ServerEntry server, string contentRoot, IReadOnlyList<string> playerModFolders)
@@ -197,6 +198,61 @@ namespace PBSLoaderCommonMultiplayer.Client
             return preview;
         }
 
+        /// <summary>Prévia da pintura lida da pasta instalada do ônibus, ou null se não houver imagem própria.</summary>
+        internal PreviewImage? SkinPreview(CatalogVehicle vehicle, string skinFile)
+        {
+            string key = vehicle.ManifestSha256 + "|" + skinFile;
+            if (_skinPreviews.TryGetValue(key, out PreviewImage? existing)) return existing;
+            string? path = FindLocalSkinImage(vehicle, skinFile);
+            if (path == null) return null;
+            var preview = new PreviewImage();
+            _skinPreviews[key] = preview;
+            Run(async token =>
+            {
+                byte[] bytes = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
+                return () => preview.Load(bytes);
+            }, error => preview.Failed(error, Environment.TickCount64));
+            return preview;
+        }
+
+        string? FindLocalSkinImage(CatalogVehicle vehicle, string skinFile)
+        {
+            try
+            {
+                string busRoot = ItemRoot(ContentKind.Bus, vehicle.Folder);
+                string busDir = Path.Combine(busRoot, vehicle.Folder);
+                if (!Directory.Exists(busDir)) return null;
+                string? skinsDir = new[] { "skins", "skin", "Skins", "Skin" }
+                    .Select(name => Path.Combine(busDir, name))
+                    .FirstOrDefault(Directory.Exists);
+                if (skinsDir == null) return null;
+                string stem = Path.GetFileNameWithoutExtension(skinFile);
+                foreach (string ext in new[] { ".png", ".jpg", ".jpeg" })
+                {
+                    string direct = Path.Combine(skinsDir, stem + ext);
+                    if (File.Exists(direct)) return direct;
+                }
+                string txtPath = Path.Combine(skinsDir, skinFile);
+                if (!File.Exists(txtPath)) return null;
+                foreach (string line in File.ReadLines(txtPath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    if (!k.StartsWith("skin", StringComparison.OrdinalIgnoreCase)) continue;
+                    string candidate = line.Substring(eq + 1).Trim();
+                    if (!Protocol.Validation.TextRules.IsSafeFileName(candidate)) continue;
+                    string imagePath = Path.Combine(skinsDir, candidate);
+                    if (File.Exists(imagePath)) return imagePath;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Falha ao procurar imagem local da pintura cai silenciosamente na prévia do ônibus.
+            }
+            return null;
+        }
+
         async Task<ItemPlan> PlanNowAsync(ContentKind kind, string manifestSha256, string itemName, CancellationToken token)
         {
             if (!_scanned)
@@ -307,6 +363,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _closed.Cancel();
             foreach (ItemState state in _items.Values) state.Cancel?.Cancel();
             foreach (PreviewImage preview in _previews.Values) preview.Dispose();
+            foreach (PreviewImage preview in _skinPreviews.Values) preview.Dispose();
             _client.Dispose();
         }
 

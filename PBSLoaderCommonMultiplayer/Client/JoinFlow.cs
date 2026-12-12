@@ -53,8 +53,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Último motivo de recusa ou queda, em português.</summary>
         internal string? LastMessage { get; private set; }
 
-        /// <summary>Leva o ônibus instalado à tela de linha do jogo; devolve o motivo se não der.</summary>
-        internal string? OpenLineScreen(ContentSession session, ContentRow vehicleRow)
+        /// <summary>Leva o ônibus e a pintura instalados à tela de linha do jogo; devolve o motivo se não der.</summary>
+        internal string? OpenLineScreen(ContentSession session, ContentRow vehicleRow, string? skinName = null)
         {
             if (session.Catalog == null || vehicleRow.Vehicle == null) return "O conteúdo do servidor ainda não foi lido.";
             CatalogMap map = session.Catalog.Map;
@@ -63,7 +63,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             GameSelection selection;
             try
             {
-                selection = GameSelection.Create(map, vehicleRow.Vehicle, null, mapRoot, busRoot);
+                selection = GameSelection.Create(map, vehicleRow.Vehicle, skinName, mapRoot, busRoot);
             }
             catch (ContentRejectedException e)
             {

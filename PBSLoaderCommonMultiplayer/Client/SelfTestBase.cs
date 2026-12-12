@@ -120,7 +120,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Note($"info: {server.Info!.ServerName}, mapa {server.Info.MapName}, {server.PingMs} ms");
             Flow.Servers.Screen.Fechar();
             Flow.OpenContent(server);
-            Check(Flow.Content.Content.Aberta, "tela de conteúdo aberta");
+            Check(Flow.Content.Vehicles.Aberta, "tela de veículo aberta");
             Next();
         }
 

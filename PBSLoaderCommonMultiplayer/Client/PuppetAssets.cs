@@ -34,19 +34,35 @@ namespace PBSLoaderCommonMultiplayer.Client
             "Unlit/Color",
             "Unlit/Transparent",
             "Unlit/Transparent Cutout",
+            "Piglet/MetallicRoughnessOpaque",
+            "Piglet/MetallicRoughnessBlend",
+            "Piglet/MetallicRoughnessMask",
+            "Glass Reflective",
+            "Mobile/Particles/Additive",
         };
 
-        static readonly Dictionary<string, Shader?> FoundShaders = new(StringComparer.Ordinal);
+        static readonly string[] FallbackShaders =
+        {
+            "Standard",
+            "Legacy Shaders/Diffuse",
+            "Sprites/Default",
+            "UI/Default",
+        };
+
+        static readonly Dictionary<string, Shader> FoundShaders = new(StringComparer.Ordinal);
+        static readonly HashSet<string> LoggedMissingShaders = new(StringComparer.Ordinal);
 
         LoadedVisualPackage? _loaded;
+        readonly int _lod;
         readonly List<UnityEngine.Object> _owned = new();
         readonly Texture2D?[] _textures;
         int _next;
         bool _destroyed;
 
-        internal PuppetAssets(LoadedVisualPackage loaded)
+        internal PuppetAssets(LoadedVisualPackage loaded, int lod = 0)
         {
             _loaded = loaded;
+            _lod = lod;
             Package = loaded.Package;
             _textures = new Texture2D?[Package.Textures.Count];
             Materials = new Material[Package.Materials.Count];
@@ -76,7 +92,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                MelonLogger.Warning($"[Multiplayer] montagem do LOD2 falhou: {e.GetType().Name}: {e.Message}");
+                MelonLogger.Warning($"[Multiplayer] montagem do LOD{_lod} falhou: {e.GetType().Name}: {e.Message}");
                 Destroy();
                 failed();
                 return false;
@@ -138,31 +154,88 @@ namespace PBSLoaderCommonMultiplayer.Client
             foreach (KeyValuePair<string, float> property in info.Floats)
                 if (material.HasProperty(property.Key)) material.SetFloat(property.Key, property.Value);
             foreach (KeyValuePair<string, float[]> property in info.Vectors)
-                if (material.HasProperty(property.Key)) material.SetVector(property.Key, new Vector4(property.Value[0], property.Value[1], property.Value[2], property.Value[3]));
+            {
+                if (material.HasProperty(property.Key))
+                    material.SetVector(property.Key, new Vector4(property.Value[0], property.Value[1], property.Value[2], property.Value[3]));
+                else if (property.Key == "_baseColorFactor" && material.HasProperty("_Color"))
+                    material.color = new Color(property.Value[0], property.Value[1], property.Value[2], property.Value[3]);
+            }
             foreach (string keyword in info.Keywords) material.EnableKeyword(keyword);
             material.renderQueue = info.RenderQueue;
             foreach (VisualTextureSlot slot in info.Textures)
             {
                 Texture2D? texture = _textures[slot.Texture];
-                if (texture == null || !material.HasProperty(slot.Property)) continue;
-                material.SetTexture(slot.Property, texture);
-                material.SetTextureScale(slot.Property, new Vector2(slot.ScaleOffset[0], slot.ScaleOffset[1]));
-                material.SetTextureOffset(slot.Property, new Vector2(slot.ScaleOffset[2], slot.ScaleOffset[3]));
+                if (texture == null) continue;
+                string? targetProp = ResolveTextureProperty(material, slot.Property);
+                if (targetProp == null) continue;
+                material.SetTexture(targetProp, texture);
+                material.SetTextureScale(targetProp, new Vector2(slot.ScaleOffset[0], slot.ScaleOffset[1]));
+                material.SetTextureOffset(targetProp, new Vector2(slot.ScaleOffset[2], slot.ScaleOffset[3]));
             }
             return material;
+        }
+
+        static string? ResolveTextureProperty(Material material, string property)
+        {
+            if (material.HasProperty(property)) return property;
+            // Quando um shader Piglet (glTF) cai no Standard, reaproveita as texturas nos slots equivalentes.
+            string? fallback = property switch
+            {
+                "_baseColorTexture" => MainTexture,
+                "_emissiveTexture" => "_EmissionMap",
+                "_normalTexture" => "_BumpMap",
+                _ => null,
+            };
+            return fallback != null && material.HasProperty(fallback) ? fallback : null;
         }
 
         static Shader ShaderFor(string name)
         {
             string wanted = AllowedShaders.Contains(name) ? name : "Standard";
-            if (!FoundShaders.TryGetValue(wanted, out Shader? shader))
+            Shader? found = FindLiveShader(wanted);
+            if (IsAlive(found)) return found!;
+            if (LoggedMissingShaders.Add(wanted))
+                MelonLogger.Warning($"[Multiplayer] shader {wanted} não encontrado na cena; usando substituto");
+            foreach (string candidate in FallbackShaders)
             {
-                shader = Shader.Find(wanted);
-                FoundShaders[wanted] = shader;
-                if (shader == null) MelonLogger.Warning($"[Multiplayer] shader {wanted} não existe no jogo; usando Standard");
+                if (candidate == wanted) continue;
+                Shader? fallback = FindLiveShader(candidate);
+                if (IsAlive(fallback)) return fallback!;
             }
-            return shader ?? Shader.Find("Standard");
+            foreach (Shader? loaded in Resources.FindObjectsOfTypeAll<Shader>())
+                if (IsAlive(loaded)) return loaded!;
+            throw new InvalidOperationException($"nenhum shader disponível para {wanted}");
         }
+
+        // Trocas de cena podem descarregar shaders guardados em cache estático; sempre conferir se o objeto nativo segue vivo.
+        static Shader? FindLiveShader(string name)
+        {
+            if (FoundShaders.TryGetValue(name, out Shader? cached))
+            {
+                if (IsAlive(cached)) return cached;
+                FoundShaders.Remove(name);
+            }
+            Shader? shader = Shader.Find(name);
+            if (!IsAlive(shader))
+            {
+                foreach (Shader? candidate in Resources.FindObjectsOfTypeAll<Shader>())
+                {
+                    if (IsAlive(candidate) && candidate!.name == name)
+                    {
+                        shader = candidate;
+                        break;
+                    }
+                }
+            }
+            if (IsAlive(shader))
+            {
+                FoundShaders[name] = shader!;
+                return shader;
+            }
+            return null;
+        }
+
+        static bool IsAlive(Shader? shader) => shader != null && !shader.WasCollected;
 
         Mesh BuildMesh(MeshData data)
         {

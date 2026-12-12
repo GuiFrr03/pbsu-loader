@@ -158,7 +158,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 (LoadedVisualPackage loaded, IReadOnlyList<SectionBox> bounds) = fetch.Result;
                 entry.Bounds = bounds;
                 entry.State = VisualState.Building;
-                var assets = new PuppetAssets(loaded);
+                var assets = new PuppetAssets(loaded, entry.Lod);
                 entry.Assets = assets;
                 _work.Add(assets.BuildStep(() =>
                 {

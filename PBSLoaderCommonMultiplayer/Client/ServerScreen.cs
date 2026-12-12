@@ -16,7 +16,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 {
     internal sealed class ServerScreen : IDisposable
     {
-        internal static readonly string[] Steps = { "Servidor", "Conteúdo", "Veículo", "Linha" };
+        internal static readonly string[] Steps = { "Servidor", "Veículo", "Pintura", "Linha" };
         const string FavoritesKey = "favoritos";
         const string NameKey = "nome";
         const string DefaultName = "Jogador";
@@ -200,7 +200,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Previa(() => null, () => "Escolha um servidor na lista ou clique em Adicionar")
                 .Resumo(BuildServerHero, "Servidor")
                 .Voltar(() => screen.Fechar())
-                .Avancar(() => "Ver conteúdo", () => Blocker() == null, OpenSelectedContent)
+                .Avancar(() => "Escolher ônibus", () => Blocker() == null, OpenSelectedContent)
                 .Status(() => Blocker() ?? $"{Selected!.Info!.ServerName}: {Selected.Info.Players}/{Selected.Info.MaxPlayers} jogadores");
             BuildDetails(screen.Detalhes);
             return screen;

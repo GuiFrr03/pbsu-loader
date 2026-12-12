@@ -31,14 +31,15 @@ namespace PBSLoaderCommonMultiplayer.Client
                 case 0: AddServer(); break;
                 case 1: WaitFor(() => Flow.Servers.Selected?.State == ServerState.Online && Settled(), 10, "servidor respondeu à consulta", OpenAddModal, "mp_servidores"); break;
                 case 2: WaitFor(Settled, 5, "modal de adicionar servidor aberto", CloseModalAndOpenContent, "mp_modal_adicionar"); break;
-                case 3: WaitFor(() => (MapState()?.Plan != null || MapState()?.Error != null) && Settled(), 60, "catálogo lido e mapa conferido", InstallMap, "mp_conteudo"); break;
-                case 4: WaitFor(() => MapState()?.Installed == true, 180, "mapa instalado", OpenVehicles, null); break;
+                case 3: WaitFor(() => (MapState()?.Plan != null || MapState()?.Error != null) && Settled(), 60, "catálogo lido e mapa conferido", InstallMap, null); break;
+                case 4: WaitFor(() => MapState()?.Installed == true, 180, "mapa instalado", SelectSmallestVehicle, null); break;
                 case 5: WaitFor(() => VehicleReady() && Settled(), 60, "ônibus conferido e prévia carregada", StartVehicleDownload, "mp_veiculo"); break;
                 case 6: WaitFor(() => VehicleState().Done > 0 || !VehicleState().Downloading, 60, "download do ônibus começou", CancelVehicle, "mp_baixando"); break;
                 case 7: WaitFor(() => !VehicleState().Downloading && VehicleState().Plan != null, 60, "cancelamento devolveu o plano", ResumeVehicle, null); break;
-                case 8: WaitFor(() => VehicleState().Installed, 300, "ônibus instalado depois de retomar", PickLargeVehicle, null); break;
-                case 9: WaitFor(() => VehicleReady() && Settled(), 60, "segundo ônibus conferido", AskLargeVehicle, null); break;
-                case 10: WaitFor(Settled, 5, "pedido de download grande", Finish, "mp_confirmar"); break;
+                case 8: WaitFor(() => VehicleState().Installed, 300, "ônibus instalado depois de retomar", OpenSkinsScreen, null); break;
+                case 9: WaitFor(Settled, 5, "tela de pintura aberta", PickLargeVehicle, "mp_pintura"); break;
+                case 10: WaitFor(() => VehicleReady() && Settled(), 60, "segundo ônibus conferido", AskLargeVehicle, null); break;
+                case 11: WaitFor(Settled, 5, "pedido de download grande", Finish, "mp_confirmar"); break;
             }
         }
 
@@ -60,21 +61,32 @@ namespace PBSLoaderCommonMultiplayer.Client
             ContentRow map = Flow.Content.MapRow!;
             Note("mapa: " + Flow.Content.RowSummary(map));
             Check(MapState()!.Error == null, "plano do mapa sem erro: " + (MapState()!.Error ?? "ok"));
-            Flow.Content.MapAction();
+            if (!MapState()!.Installed) Flow.Content.VehicleAction();
             Next();
         }
 
-        void OpenVehicles()
+        void SelectSmallestVehicle()
         {
             Note("mapa depois: " + Flow.Content.RowSummary(Flow.Content.MapRow!));
             string root = Flow.Session!.ItemRoot(ContentKind.Map, Flow.Content.MapRow!.ItemName);
             Check(File.Exists(Path.Combine(root, Flow.Session.Catalog!.Map.MapFile)), "arquivo do mapa na pasta do multiplayer");
             Check(File.Exists(Path.Combine(Flow.ContentRoot, InstallLog.FileName)), "instalacoes.jsonl gravado");
-            Flow.Content.MapAction();
-            Check(Flow.Content.Vehicles.Aberta, "tela de veículo aberta");
             ContentRow? smallest = Flow.Content.VehicleRows().OrderBy(r => r.TotalBytes).FirstOrDefault();
             if (!Check(smallest != null, "o servidor tem ônibus")) { Finish(); return; }
-            Flow.Content.Select(smallest!, vehicle: true);
+            Flow.Content.SelectVehicle(smallest!);
+            Next();
+        }
+
+        void OpenSkinsScreen()
+        {
+            ContentRow vehicle = Flow.Content.SelectedVehicle!;
+            string root = Flow.Session!.ItemRoot(ContentKind.Bus, vehicle.ItemName);
+            Check(File.Exists(Path.Combine(root, vehicle.Vehicle!.Id)), "ini do ônibus na pasta do multiplayer");
+            Flow.Content.OpenSkins();
+            Check(Flow.Content.Skins.Aberta, "tela de pintura aberta");
+            IReadOnlyList<string> skins = Flow.Content.SkinRows();
+            if (skins.Count > 1) Flow.Content.SelectSkin(skins[1]);
+            Note($"pintura selecionada: {Flow.Content.SelectedSkin ?? "nenhuma"} (de {skins.Count})");
             Next();
         }
 
@@ -111,9 +123,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void PickLargeVehicle()
         {
+            Flow.Content.Vehicles.Abrir();
             ContentRow vehicle = Flow.Content.SelectedVehicle!;
-            string root = Flow.Session!.ItemRoot(ContentKind.Bus, vehicle.ItemName);
-            Check(File.Exists(Path.Combine(root, vehicle.Vehicle!.Id)), "ini do ônibus na pasta do multiplayer");
             ContentRow? large = Flow.Content.VehicleRows().Where(r => r.TotalBytes > ContentScreens.ConfirmAboveBytes && r.ManifestSha256 != vehicle.ManifestSha256)
                 .OrderBy(r => r.TotalBytes).FirstOrDefault();
             if (large == null)
@@ -122,7 +133,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Finish();
                 return;
             }
-            Flow.Content.Select(large, vehicle: true);
+            Flow.Content.SelectVehicle(large);
             Next();
         }
 

@@ -51,13 +51,25 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             get
             {
-                // Shaders que o Unity sempre põe no jogo, do mais adequado (sem luz, com alfa) ao último recurso.
-                _shader ??= UnityEngine.Shader.Find("Sprites/Default") ?? UnityEngine.Shader.Find("UI/Default")
-                    ?? UnityEngine.Shader.Find("Hidden/Internal-Colored") ?? UnityEngine.Shader.Find("Standard");
-                if (!_shaderLogged)
+                // Trocas de cena podem descarregar o shader em cache; conferir objeto vivo via == do Unity, sem usar ??.
+                if (_shader == null || _shader.WasCollected)
                 {
-                    _shaderLogged = true;
-                    MelonLogger.Msg($"[Multiplayer] holograma com o shader {_shader?.name ?? "nenhum"}");
+                    string[] candidates = { "Sprites/Default", "UI/Default", "Hidden/Internal-Colored", "Standard", "Legacy Shaders/Diffuse" };
+                    _shader = null;
+                    foreach (string name in candidates)
+                    {
+                        Shader? found = UnityEngine.Shader.Find(name);
+                        if (found != null && !found.WasCollected)
+                        {
+                            _shader = found;
+                            break;
+                        }
+                    }
+                    if (!_shaderLogged)
+                    {
+                        _shaderLogged = true;
+                        MelonLogger.Msg($"[Multiplayer] holograma com o shader {(_shader != null ? _shader.name : "nenhum")}");
+                    }
                 }
                 return _shader!;
             }

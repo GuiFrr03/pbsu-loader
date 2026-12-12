@@ -75,21 +75,22 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void OpenVehicles()
         {
-            Flow.Content.MapAction();
             Check(Flow.Content.Vehicles.Aberta, "tela de veículo aberta");
             ContentRow? smallest = Flow.Content.VehicleRows().OrderBy(r => r.TotalBytes).FirstOrDefault();
             if (!Check(smallest != null, "o servidor tem ônibus")) { Finish(); return; }
-            Flow.Content.Select(smallest!, vehicle: true);
+            Flow.Content.SelectVehicle(smallest!);
             Next();
         }
 
         void OpenLine()
         {
-            Flow.Content.VehicleAction();
+            Flow.Content.OpenSkins();
+            Check(Flow.Content.Skins.Aberta, "tela de pintura aberta");
+            Flow.Content.SkinAction();
             string? error = Flow.Content.EnterError;
             if (!Check(error == null && GameRedirect.Active, "ônibus leva à tela de linha: " + (error ?? "ok"))) { Finish(); return; }
             GameSelection selection = GameRedirect.Selection!;
-            Note($"escolha: {selection.Prefs.Count} chaves, ônibus {selection.Vehicle.VehicleId}, pastas '{selection.BusesFolder}' e '{selection.MapsFolder}'");
+            Note($"escolha: {selection.Prefs.Count} chaves, ônibus {selection.Vehicle.VehicleId}, pintura {selection.Vehicle.Skin}, pastas '{selection.BusesFolder}' e '{selection.MapsFolder}'");
             Next();
         }
 

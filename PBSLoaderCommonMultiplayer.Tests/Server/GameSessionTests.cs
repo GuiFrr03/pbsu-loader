@@ -540,5 +540,32 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
             h.Session.Tick(h.Now);
             Assert.NotNull(h.Session.AnswerInfoRequest(SessionHarness.Address(1), request, h.Now));
         }
+
+        [Fact]
+        public void TwoPlayersWithSameVehicleExchangeSnapshotsInBothDirections()
+        {
+            var h = new SessionHarness();
+            int peerA = h.Join("Ana");
+            int peerB = h.Join("Beto");
+            ushort idA = h.IdOf(peerA);
+            ushort idB = h.IdOf(peerB);
+
+            Welcome welcomeB = Welcome.Decode(h.Transport.To(peerB, MessageType.Welcome).Single());
+            Assert.Equal(idA, welcomeB.Players.Single().PlayerId);
+
+            PlayerJoined joinedB = PlayerJoined.Decode(h.Transport.To(peerA, MessageType.PlayerJoined).Single());
+            Assert.Equal(idB, joinedB.Player.PlayerId);
+            Assert.Equal(welcomeB.Players.Single().Vehicle, joinedB.Player.Vehicle);
+
+            h.Transport.Clear();
+            h.Session.OnPacket(peerA, MessageTests.Snapshot(1, new Vector3(10, 0, 10)).Encode(), h.Now);
+            h.Session.OnPacket(peerB, MessageTests.Snapshot(1, new Vector3(20, 0, 10)).Encode(), h.Now);
+            h.Session.Tick(h.Now);
+
+            IReadOnlyList<RelayedSnapshot> toA = SnapshotBatch.Decode(h.Transport.To(peerA, MessageType.SnapshotBatch).Single());
+            IReadOnlyList<RelayedSnapshot> toB = SnapshotBatch.Decode(h.Transport.To(peerB, MessageType.SnapshotBatch).Single());
+            Assert.Equal(idB, toA.Single().PlayerId);
+            Assert.Equal(idA, toB.Single().PlayerId);
+        }
     }
 }
