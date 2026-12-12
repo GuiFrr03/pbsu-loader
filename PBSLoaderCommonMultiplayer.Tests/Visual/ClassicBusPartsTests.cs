@@ -176,5 +176,59 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             Assert.All(ClassicBusParts.ComputeArticulationWeights(flat, identity, isMiddle: false), w => Assert.Equal((0.5f, 0.5f), w));
             Assert.Empty(ClassicBusParts.ComputeArticulationWeights(System.Array.Empty<float>(), identity, isMiddle: false));
         }
+
+        [Theory]
+        [InlineData("PneuD_wheel_fl_ref004_", "fl", true, false)]
+        [InlineData("AroD_wheel_fr_ref003_", "fr", true, false)]
+        [InlineData("_t1_Aro1Tra?ao_wheel_rl2_ref003_", "rl2", false, false)]
+        [InlineData("_t1_Tambor_wheel_rr3_", "rr3", false, false)]
+        [InlineData("ChassiF_wheel_suspension_fl_ref005_", "fl", false, true)]
+        [InlineData("ChassiT_t1_wheel_suspension_rl2_ref005_", "rl2", false, true)]
+        public void WheelAndSuspensionPartsAreParsed(string partName, string slot, bool steers, bool isSuspension) =>
+            Assert.Equal(new WheelPart(slot, steers, isSuspension), ClassicBusParts.WheelOf(partName));
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("_steering_wheel_")]
+        [InlineData("Anim_Volante_steering_wheel_anim008_off_")]
+        [InlineData("carroceria")]
+        public void SteeringWheelAndRegularPartsAreNotWheels(string? partName) =>
+            Assert.Null(ClassicBusParts.WheelOf(partName));
+
+        [Theory]
+        [InlineData("_rdoor_1x1_.001", false, 1, 1)]
+        [InlineData("_skin001_.001_ref001__rdoor_2x2_", false, 2, 2)]
+        [InlineData("_t1_ldoor_2x1_ref004_", true, 2, 1)]
+        [InlineData("_rdoor_5x2__skin001_Exterior", false, 5, 2)]
+        public void DoorLeafPartsAreParsed(string partName, bool isLeft, int number, int leaf) =>
+            Assert.Equal(new DoorPart(isLeft, number, leaf), ClassicBusParts.DoorOf(partName));
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("_rdoorbutton1_off_")]
+        [InlineData("_ldoorbutton2_on_")]
+        [InlineData("_rdoor_1_ramp_off__skin001_")]
+        [InlineData("carroceria")]
+        public void DoorButtonsAndRampsAreNotDoorLeaves(string? partName) =>
+            Assert.Null(ClassicBusParts.DoorOf(partName));
+
+        [Theory]
+        [InlineData("_anim001_off__emissive__display_front_", DisplaySlot.FrontDigital)]
+        [InlineData("_display_front_emissive_.001", DisplaySlot.FrontDigital)]
+        [InlineData("Letreiros.001", DisplaySlot.FrontDigital)]
+        [InlineData("_anim001_off__scroll_panel2__emissive_", DisplaySlot.SideScroll)]
+        [InlineData("_t2_scroll_panel3_emissive_", DisplaySlot.SideScroll)]
+        [InlineData("_t1__display_back_emissive_", DisplaySlot.Back)]
+        [InlineData("_t1_Letreiro_Traseiro__anim001_off_", DisplaySlot.Back)]
+        [InlineData("_plate_side__anim005_off_", DisplaySlot.Plate)]
+        [InlineData("_multiplex_mdestination_", DisplaySlot.None)]
+        [InlineData("Painel-IBIS-Destino-mobitecJ", DisplaySlot.None)]
+        [InlineData("_click_multiplex_mdestination_.001", DisplaySlot.None)]
+        [InlineData("", DisplaySlot.None)]
+        [InlineData(null, DisplaySlot.None)]
+        public void DisplayPartsAreClassified(string? partName, DisplaySlot expected) =>
+            Assert.Equal(expected, ClassicBusParts.DisplayOf(partName));
     }
 }

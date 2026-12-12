@@ -25,12 +25,14 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly RemotePlayer _player;
         readonly VisualEntry[] _entries;
         readonly SkinEntry? _skin;
+        SignEntry? _sign;
         readonly MapAnchor _anchor;
         readonly FrameBudgetQueue _work;
         readonly List<GameObject> _sections = new();
         readonly List<BoxCollider> _colliders = new();
         readonly GenericPassengers _passengers;
         readonly PuppetMapMarker _mapMarker;
+        readonly PuppetAudio _audio;
         readonly Color _color;
 
         Hologram? _hologram;
@@ -42,11 +44,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         float _nextClearCheck;
         bool _collidersOn;
 
-        internal RemotePuppet(RemotePlayer player, VisualEntry[] entries, SkinEntry? skin, MapAnchor anchor, FrameBudgetQueue work)
+        internal RemotePuppet(RemotePlayer player, VisualEntry[] entries, SkinEntry? skin, SignEntry? sign,
+            PuppetAudioLibrary audioLibrary, MapAnchor anchor, FrameBudgetQueue work)
         {
             _player = player;
             _entries = entries;
             _skin = skin;
+            _sign = sign;
             _anchor = anchor;
             _work = work;
             _color = ColorOf(player.Id);
@@ -59,6 +63,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _sections.Add(section);
             }
             _mapMarker = new PuppetMapMarker(_sections[0].transform, _color);
+            _audio = new PuppetAudio(audioLibrary, _sections[_sections.Count - 1].transform, _sections[0].transform);
         }
 
         internal RemotePlayer Player => _player;
@@ -66,6 +71,15 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal VisualEntry Visual => _entries[2];
 
         internal SkinEntry? Skin => _skin;
+
+        internal SignEntry? Sign => _sign;
+
+        internal void SetSign(SignEntry? sign)
+        {
+            if (_sign == sign) return;
+            _sign = sign;
+            _activeModel?.ResetSign();
+        }
 
         internal bool HasAppliedSkin => _activeModel?.SkinApplied == true;
 
@@ -177,12 +191,17 @@ namespace PBSLoaderCommonMultiplayer.Client
             _hologram?.Update(HologramProgress(), Visual.State == VisualState.Failed, animate, timeSeconds, deltaSeconds);
             if (_hologram is { Gone: true }) _hologram = null;
 
+            float clampedDt = Math.Min(Math.Max(0f, deltaSeconds), 0.1f);
             if (_activeModel != null && _activeModel.Visible)
             {
                 if (!_activeModel.SkinApplied && _skin is { State: SkinState.Ready, Textures: { Count: > 0 } textures })
                     _activeModel.ApplySkin(textures);
+                if (_sign is { State: SignState.Ready })
+                    _activeModel.ApplySign(_sign, timeSeconds);
                 _activeModel.ApplyLights(_lastState.Lights);
+                _activeModel.UpdateAnimations(clampedDt, _lastState, _sections, DistanceToCamera);
             }
+            _audio.Update(_lastState, ActiveDisplay, DistanceToCamera, timeSeconds, clampedDt);
             _passengers.Update(_lastState.Passengers, ActiveDisplay == DisplayLod.Lod0, Transforms(), bounds);
             if (!_collidersOn && timeSeconds >= _nextClearCheck) TryEnableColliders(timeSeconds);
         }
@@ -248,10 +267,12 @@ namespace PBSLoaderCommonMultiplayer.Client
                 return;
             }
             _pendingModel = null;
+            slot.FinalizeRigs();
             ModelSlot? previous = _activeModel;
             _activeModel = slot;
             slot.SetVisible(true);
             if (_skin is { State: SkinState.Ready, Textures: { Count: > 0 } textures }) slot.ApplySkin(textures);
+            if (_sign is { State: SignState.Ready }) slot.ApplySign(_sign, Time.unscaledTime);
             if (_lastState != null) slot.ApplyLights(_lastState.Lights);
             ActiveDisplay = (DisplayLod)slot.Lod;
             previous?.Dispose(_work);
@@ -301,7 +322,16 @@ namespace PBSLoaderCommonMultiplayer.Client
                 MeshRenderer meshRenderer = go.AddComponent<MeshRenderer>();
                 meshRenderer.sharedMaterials = materials;
                 renderer = meshRenderer;
+
+                if (ClassicBusParts.WheelOf(part.Name) is { } wheel)
+                    slot.Wheels.Register(part.Section, wheel, go.transform);
+                else if (ClassicBusParts.DoorOf(part.Name) is { } door)
+                    slot.Doors.Register(part.Section, door, go.transform);
             }
+
+            DisplaySlot display = ClassicBusParts.DisplayOf(part.Name);
+            if (display != DisplaySlot.None)
+                slot.Displays.Add((renderer, display));
 
             string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
             if (skinSlot != null)
@@ -388,6 +418,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             CancelPending();
             _activeModel?.Dispose(_work);
             _activeModel = null;
+            _audio.Dispose();
             _mapMarker.Dispose();
             _passengers.Dispose();
             _hologram?.Destroy();
@@ -407,6 +438,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             readonly Dictionary<(IntPtr Pointer, int Slot), LightFlags> _lightSlots = new();
             LightFlags _appliedLights;
             bool _lightsApplied;
+            SignEntry? _appliedSign;
+            int _appliedSignFrame = -1;
 
             internal ModelSlot(VisualEntry entry, IReadOnlyList<GameObject> sections)
             {
@@ -429,6 +462,55 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal List<GameObject> Containers { get; } = new();
             internal List<(Renderer Renderer, int Slot, LightFlags Flag, Material Unlit, Material Lit)> Lights { get; } = new();
             internal List<(Renderer Renderer, int Slot, string SkinSlot, bool HasBaseColor)> Skins { get; } = new();
+            internal List<(Renderer Renderer, DisplaySlot Slot)> Displays { get; } = new();
+            internal PuppetWheels Wheels { get; } = new();
+            internal PuppetDoors Doors { get; } = new();
+
+            internal void FinalizeRigs()
+            {
+                Wheels.FinalizeRig(Containers);
+                Doors.FinalizeRig(Containers);
+            }
+
+            internal void ResetSign()
+            {
+                _appliedSign = null;
+                _appliedSignFrame = -1;
+            }
+
+            internal void ApplySign(SignEntry sign, float timeSeconds)
+            {
+                if (Displays.Count == 0) return;
+                int frameCount = sign.FrontFrames?.Length ?? 0;
+                int frame = frameCount > 1 ? ((int)(timeSeconds / 3.5f)) % frameCount : 0;
+                if (_appliedSign == sign && _appliedSignFrame == frame) return;
+                _appliedSign = sign;
+                _appliedSignFrame = frame;
+
+                Material? frontMat = frameCount > 0 ? sign.FrontFrames![frame] : sign.BackMaterial;
+                Material? backMat = sign.BackMaterial ?? frontMat;
+                Material? plateMat = sign.PlateMaterial ?? frontMat;
+                foreach ((Renderer renderer, DisplaySlot slot) in Displays)
+                {
+                    if (renderer == null || renderer.WasCollected) continue;
+                    Material? chosen = slot switch
+                    {
+                        DisplaySlot.Back => backMat,
+                        DisplaySlot.Plate => plateMat,
+                        _ => frontMat,
+                    };
+                    if (chosen == null || chosen.WasCollected) continue;
+                    Material[] mats = renderer.sharedMaterials;
+                    for (int i = 0; i < mats.Length; i++) mats[i] = chosen;
+                    renderer.sharedMaterials = mats;
+                }
+            }
+
+            internal void UpdateAnimations(float dt, InterpolatedState state, IReadOnlyList<GameObject> sections, float? distance)
+            {
+                Wheels.Update(dt, state.Sections, sections, state.Steering, distance);
+                Doors.Update(dt, state.DoorsOpenMask);
+            }
 
             internal void AddLight(Renderer renderer, int slot, LightFlags flag, Material unlit, Material lit)
             {
@@ -507,6 +589,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Containers.Clear();
                 Lights.Clear();
                 Skins.Clear();
+                Displays.Clear();
                 _appliedSkins.Clear();
                 _lightSlots.Clear();
                 _entry.ActiveUsers = Math.Max(0, _entry.ActiveUsers - 1);

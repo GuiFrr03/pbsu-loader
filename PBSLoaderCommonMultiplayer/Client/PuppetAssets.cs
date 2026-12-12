@@ -235,6 +235,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             return material;
         }
 
+        internal static Shader FindLitShader() => ShaderForLit();
+
         static Shader ShaderForLit()
         {
             foreach (string candidate in LitShaders)

@@ -10,6 +10,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
     /// <summary>Peça de sanfona de um articulado/biarticulado, ligando duas seções adjacentes.</summary>
     public readonly record struct ArticulationPart(int FrontSection, int RearSection, bool IsMiddle);
 
+    /// <summary>Peça de roda ou braço de suspensão identificada pelo nome no mod clássico.</summary>
+    public readonly record struct WheelPart(string Slot, bool Steers, bool IsSuspension);
+
+    /// <summary>Peça pertencente a uma folha de porta (<c>_rdoor_1x1_</c>, <c>_ldoor_2x2_</c>).</summary>
+    public readonly record struct DoorPart(bool IsLeft, int DoorNumber, int Leaf);
+
+    /// <summary>Tipo de letreiro/itinerário de uma peça no mod clássico.</summary>
+    public enum DisplaySlot { None, FrontDigital, SideScroll, Back, Plate }
+
     /// <summary>
     /// Regras de peças do mod clássico para fantoches: filtra camadas de chuva e quadros extras de animação de limpadores
     /// (que podem ficar ativos na exportação), reconhece slots de pintura (<c>skin001</c>..) e peças de sanfona.
@@ -32,6 +41,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         static readonly Regex ArticulationPattern = new(@"_articulation(?<n>[12])_",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly Regex WheelSuspensionPattern = new(@"_wheel_suspension_(?<slot>[a-z]{2}\d?)(?:_|\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly Regex WheelPattern = new(@"_wheel_(?<slot>(?:fl|fr|rl|rr|ml|mr)\d?)(?:_|\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly Regex DoorPattern = new(@"_(?<side>[rl])door_(?<num>\d+)x(?<leaf>\d+)(?:_|\b)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         /// <summary>
@@ -204,6 +222,69 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 weights[i] = (front, 1f - front);
             }
             return weights;
+        }
+
+        /// <summary>Identifica uma peça de roda (<c>_wheel_fl_</c>..) ou suspensão (<c>_wheel_suspension_fl_</c>..), ignorando o volante.</summary>
+        public static WheelPart? WheelOf(string? partName)
+        {
+            if (string.IsNullOrEmpty(partName)) return null;
+            if (partName.Contains("steering_wheel", StringComparison.OrdinalIgnoreCase)) return null;
+
+            Match susp = WheelSuspensionPattern.Match(partName);
+            if (susp.Success)
+            {
+                string slot = susp.Groups["slot"].Value.ToLowerInvariant();
+                return new WheelPart(slot, Steers: false, IsSuspension: true);
+            }
+
+            Match wheel = WheelPattern.Match(partName);
+            if (wheel.Success)
+            {
+                string slot = wheel.Groups["slot"].Value.ToLowerInvariant();
+                bool steers = slot is "fl" or "fr";
+                return new WheelPart(slot, steers, IsSuspension: false);
+            }
+            return null;
+        }
+
+        /// <summary>Identifica uma peça de folha de porta (<c>_rdoor_1x1_</c>, <c>_ldoor_2x2_</c>), ignorando botões e rampas.</summary>
+        public static DoorPart? DoorOf(string? partName)
+        {
+            if (string.IsNullOrEmpty(partName)) return null;
+            if (partName.Contains("doorbutton", StringComparison.OrdinalIgnoreCase)
+                || partName.Contains("_ramp_", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            Match match = DoorPattern.Match(partName);
+            if (!match.Success) return null;
+            if (!int.TryParse(match.Groups["num"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int num) || num < 1 || num > 12)
+                return null;
+            if (!int.TryParse(match.Groups["leaf"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int leaf) || leaf < 1 || leaf > 4)
+                return null;
+            bool isLeft = match.Groups["side"].Value.Equals("l", StringComparison.OrdinalIgnoreCase);
+            return new DoorPart(isLeft, num, leaf);
+        }
+
+        /// <summary>Identifica peças de letreiro/itinerário (<c>_display_front_</c>, <c>_scroll_panel1_</c>, <c>_display_back_</c>, etc.).</summary>
+        public static DisplaySlot DisplayOf(string? partName)
+        {
+            if (string.IsNullOrEmpty(partName)) return DisplaySlot.None;
+            if (partName.Contains("multiplex", StringComparison.OrdinalIgnoreCase)
+                || partName.Contains("ibis", StringComparison.OrdinalIgnoreCase)
+                || partName.Contains("click", StringComparison.OrdinalIgnoreCase))
+                return DisplaySlot.None;
+
+            if (partName.Contains("display_front", StringComparison.OrdinalIgnoreCase)
+                || partName.StartsWith("Letreiros", StringComparison.OrdinalIgnoreCase))
+                return DisplaySlot.FrontDigital;
+            if (partName.Contains("scroll_panel", StringComparison.OrdinalIgnoreCase))
+                return DisplaySlot.SideScroll;
+            if (partName.Contains("display_back", StringComparison.OrdinalIgnoreCase)
+                || partName.Contains("letreiro_traseiro", StringComparison.OrdinalIgnoreCase))
+                return DisplaySlot.Back;
+            if (partName.Contains("plate_side", StringComparison.OrdinalIgnoreCase))
+                return DisplaySlot.Plate;
+            return DisplaySlot.None;
         }
     }
 }

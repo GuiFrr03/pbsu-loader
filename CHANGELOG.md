@@ -2,6 +2,17 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.3.0 (2026-12-12)
+
+Seis recursos de realismo e sincronia nos ônibus remotos e no mapa (compatíveis com servidores já publicados, sem precisar reexportar):
+
+- **Rodas girando e esterçando (`PuppetWheels` / `ClassicBusParts`):** agrupa as peças de cada roda (`_wheel_fl_`, `_wheel_fr_`, `_wheel_rl_`, `_wheel_rr_`, `_wheel_rl2_`..) no centro geométrico do pneu, gira conforme a velocidade real de cada seção e esterça o eixo dianteiro acompanhando o volante do jogador remoto.
+- **Suspensão animada (`PuppetWheels`):** faz sondagem do terreno abaixo de cada roda (ignorando os próprios colisores) para manter pneus e braços de suspensão (`_wheel_suspension_*`) acompanhando lombadas, rampas e a inclinação da carroceria.
+- **Animação das portas (`PuppetDoors` / `ClassicBusParts`):** agrupa cada folha de porta (`_rdoor_1x1_`, `_ldoor_2x2_`..) na dobradiça externa e anima abertura/fechamento suave para dentro conforme a máscara `DoorsOpenMask` (preservando pinturas nas folhas das portas).
+- **Letreiros / itinerários dos outros jogadores (`LocalSignReader` / `VisualSignLibrary` / `SessionClient` / `RemotePuppet`):** anuncia automaticamente a linha/itinerário ativo do jogador (incluindo trocas durante a viagem) via `SetSign` e renderiza nos displays dos fantoches (`_display_front_`, `_scroll_panel*`, `_display_back_`, `_plate_side_`, `Letreiros`) os PNGs reais da pasta `dest/<linha>/` do mapa instalado, alternando quadros `1.png → 2.png → 3.png` em material emissivo.
+- **Sons 3D dos outros jogadores (`PuppetAudio` / `PuppetAudioLibrary`):** áudio espacial 3D para motor diesel (com simulação de marchas conforme a velocidade), chiado pneumático ao abrir/fechar portas ou mexer no freio de estacionamento e bip de ré, com atenuação dentro da cabine e controle de volume em preferências (`VolumeOutrosJogadores`).
+- **Semáforos do mapa sincronizados (`TrafficLightClock` / `TrafficLightSync`):** sincroniza os controladores `MEPAI_TrafficLights2`, `MEPAI_TrafficLights` e `MEPAI_TrafficLightsV3_4fases` (incluindo tiles carregados sob demanda e origem flutuante) usando relógio UTC + seed determinístico da posição de mapa de cada cruzamento.
+
 ## PBSLoaderCommonMultiplayer 0.2.2 (2026-12-12)
 
 Correções de articulação (sanfona) e luzes/setas nos fantoches remotos (compatíveis com servidores já publicados, sem precisar reexportar):

@@ -16,6 +16,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly MelonPreferences_Entry<bool> _animateLoading;
         readonly MelonPreferences_Entry<int> _cacheQuotaMb;
         readonly MelonPreferences_Entry<int> _maxLod0;
+        readonly MelonPreferences_Entry<int> _remoteAudioVolume;
 
         internal MultiplayerFlow()
         {
@@ -32,6 +33,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 "Espaço máximo em disco para os pacotes de visualização dos ônibus remotos (padrão 5120 MB = 5 GB).");
             _maxLod0 = preferences.CreateEntry("MaximoLod0", 6, "Máximo de ônibus em detalhe total (LOD0)",
                 "Quantos ônibus próximos sobem para o modelo completo ao mesmo tempo (padrão 6).");
+            _remoteAudioVolume = preferences.CreateEntry("VolumeOutrosJogadores", 75, "Volume dos outros jogadores (%)",
+                "Volume de 0 a 100 para motor, portas e sinais sonoros dos ônibus de outros jogadores (0 desliga).");
             Players = new PlayersPanel(() => Join.Game, _animateLoading);
             Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
@@ -64,6 +67,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (Join.Game == null) return;
             PuppetDirector puppets = Join.Game.Puppets;
             puppets.Animate = _animateLoading.Value;
+            puppets.AudioVolume = Math.Clamp(_remoteAudioVolume.Value, 0, 100) / 100f;
             puppets.CacheQuotaBytes = (long)Math.Clamp(_cacheQuotaMb.Value, 256, 65536) << 20;
             int maxLod0 = Math.Clamp(_maxLod0.Value, 0, 32);
             if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };

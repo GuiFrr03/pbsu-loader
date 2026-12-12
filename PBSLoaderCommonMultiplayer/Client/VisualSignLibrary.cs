@@ -1,0 +1,268 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using MelonLoader;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Validation;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
+using UnityEngine;
+
+namespace PBSLoaderCommonMultiplayer.Client
+{
+    internal enum SignState { Idle, Loading, Ready, Unavailable }
+
+    /// <summary>Texturas de itinerário (letreiro digital 1..3, capelinha/lona e placa) carregadas da pasta <c>dest/</c> do mapa.</summary>
+    internal sealed class SignEntry
+    {
+        internal SignEntry(string sign)
+        {
+            Sign = sign;
+            State = string.IsNullOrWhiteSpace(sign) ? SignState.Unavailable : SignState.Idle;
+        }
+
+        internal string Sign { get; }
+        internal SignState State { get; set; }
+        internal Material[]? FrontFrames { get; set; }
+        internal Material? BackMaterial { get; set; }
+        internal Material? PlateMaterial { get; set; }
+        internal Task<Dictionary<string, byte[]>?>? ReadTask { get; set; }
+    }
+
+    /// <summary>
+    /// Lê da pasta <c>dest/&lt;linha&gt;/</c> do mapa instalado (0 bytes na rede) os PNGs do itinerário anunciado por cada
+    /// jogador remoto e monta materiais emissivos compartilhados (<c>Unlit/Texture</c>) via <see cref="FrameBudgetQueue"/>.
+    /// </summary>
+    internal sealed class VisualSignLibrary : IDisposable
+    {
+        const long MaxSignImageBytes = 8L << 20;
+
+        static readonly string[] FrontCandidates = { "1.png", "2.png", "3.png", "lonaDestino.png", "1.jpg", "2.jpg", "3.jpg" };
+        static readonly string[] BackCandidates = { "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "1.png" };
+        static readonly string[] PlateCandidates = { "placa1.png", "placa2.png", "1.png" };
+
+        readonly ContentSession _content;
+        readonly FrameBudgetQueue _work;
+        readonly CancellationTokenSource _closed = new();
+        readonly Dictionary<string, SignEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+        readonly List<UnityEngine.Object> _owned = new();
+        string? _destRoot;
+        bool _disposed;
+
+        internal VisualSignLibrary(ContentSession content, FrameBudgetQueue work)
+        {
+            _content = content;
+            _work = work;
+        }
+
+        internal SignEntry For(string? sign)
+        {
+            string normalized = (sign ?? "").Trim();
+            if (!_entries.TryGetValue(normalized, out SignEntry? entry))
+                _entries[normalized] = entry = new SignEntry(normalized);
+            return entry;
+        }
+
+        internal void Request(SignEntry? entry)
+        {
+            if (entry == null || entry.State != SignState.Idle) return;
+            string? destRoot = ResolveDestRoot();
+            if (destRoot == null)
+            {
+                entry.State = SignState.Unavailable;
+                return;
+            }
+            entry.State = SignState.Loading;
+            string sign = entry.Sign;
+            CancellationToken token = _closed.Token;
+            entry.ReadTask = Task.Run(() => ReadSignFiles(destRoot, sign, token), token);
+        }
+
+        internal void Tick()
+        {
+            foreach (SignEntry entry in _entries.Values)
+            {
+                if (entry.State == SignState.Loading && entry.ReadTask is { IsCompleted: true }) Finish(entry);
+            }
+        }
+
+        void Finish(SignEntry entry)
+        {
+            Task<Dictionary<string, byte[]>?> task = entry.ReadTask!;
+            entry.ReadTask = null;
+            if (task.Status != TaskStatus.RanToCompletion || task.Result is not { Count: > 0 } files)
+            {
+                entry.State = SignState.Unavailable;
+                return;
+            }
+            EnqueueBuild(entry, files);
+        }
+
+        void EnqueueBuild(SignEntry entry, Dictionary<string, byte[]> files)
+        {
+            List<KeyValuePair<string, byte[]>> pending = files.ToList();
+            var built = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+            int next = 0;
+            _work.Add(() =>
+            {
+                if (_disposed) return false;
+                if (next < pending.Count)
+                {
+                    KeyValuePair<string, byte[]> item = pending[next++];
+                    Material? mat = BuildSignMaterial(item.Value);
+                    if (mat != null) built[item.Key] = mat;
+                    if (next < pending.Count) return true;
+                }
+                var frames = new List<Material>();
+                foreach (string name in FrontCandidates)
+                {
+                    if (built.TryGetValue(name, out Material? m))
+                    {
+                        frames.Add(m);
+                        if (frames.Count == 3) break;
+                    }
+                }
+                entry.FrontFrames = frames.Count > 0 ? frames.ToArray() : null;
+                entry.BackMaterial = FirstOf(built, BackCandidates) ?? entry.FrontFrames?.FirstOrDefault();
+                entry.PlateMaterial = FirstOf(built, PlateCandidates) ?? entry.FrontFrames?.FirstOrDefault();
+                entry.State = entry.FrontFrames != null || entry.BackMaterial != null ? SignState.Ready : SignState.Unavailable;
+                if (entry.State == SignState.Ready)
+                    MelonLogger.Msg($"[Multiplayer] letreiro \"{entry.Sign}\" pronto ({frames.Count} quadro(s))");
+                return false;
+            });
+        }
+
+        Material? BuildSignMaterial(byte[] bytes)
+        {
+            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true);
+            texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            if (!ImageConversion.LoadImage(texture, bytes, true))
+            {
+                UnityEngine.Object.Destroy(texture);
+                return null;
+            }
+            texture.filterMode = FilterMode.Bilinear;
+            _owned.Add(texture);
+
+            Shader shader = PuppetAssets.FindLitShader();
+            var material = new Material(shader) { hideFlags = HideFlags.DontUnloadUnusedAsset };
+            if (material.HasProperty("_Color")) material.color = Color.white;
+            if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", texture);
+            if (material.HasProperty("_EmissionMap"))
+            {
+                material.EnableKeyword("_EMISSION");
+                material.SetTexture("_EmissionMap", texture);
+                if (material.HasProperty("_EmissionColor")) material.SetColor("_EmissionColor", Color.white);
+            }
+            _owned.Add(material);
+            return material;
+        }
+
+        string? ResolveDestRoot()
+        {
+            if (_destRoot != null && Directory.Exists(_destRoot)) return _destRoot;
+            try
+            {
+                string? gameBase = Il2Cpp.GerenciaModMapa1.pastaBaseDosLetreiros;
+                if (!string.IsNullOrWhiteSpace(gameBase) && Directory.Exists(gameBase))
+                {
+                    _destRoot = gameBase;
+                    return _destRoot;
+                }
+            }
+            catch
+            {
+                // Campo do mapa mod pode estar vazio em mapas nativos.
+            }
+
+            if (_content.Catalog?.Map is { } map)
+            {
+                try
+                {
+                    string mapRoot = _content.ItemRoot(ContentKind.Map, map.Name);
+                    string mapFile = Path.Combine(mapRoot, map.MapFile);
+                    if (File.Exists(mapFile))
+                    {
+                        string? baseDir = ContentPaths.NormalizeFolderPath(ClassicModIni.Load(mapFile).Get("map", "baseDir"));
+                        if (baseDir != null)
+                        {
+                            string candidate = Path.Combine(mapRoot, baseDir.Replace('/', Path.DirectorySeparatorChar), "dest");
+                            if (Directory.Exists(candidate))
+                            {
+                                _destRoot = candidate;
+                                return _destRoot;
+                            }
+                        }
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                }
+            }
+            return null;
+        }
+
+        static Dictionary<string, byte[]>? ReadSignFiles(string destRoot, string sign, CancellationToken token)
+        {
+            if (!TextRules.IsSafeFileName(sign)) return null;
+            try
+            {
+                string? dir = FindSignFolder(destRoot, sign);
+                if (dir == null) return null;
+
+                var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string f in FrontCandidates) needed.Add(f);
+                foreach (string f in BackCandidates) needed.Add(f);
+                foreach (string f in PlateCandidates) needed.Add(f);
+
+                var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                foreach (string name in needed)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string path = ContentPaths.ResolveInside(dir, name);
+                    if (!File.Exists(path) || new FileInfo(path).Length > MaxSignImageBytes) continue;
+                    byte[] bytes = File.ReadAllBytes(path);
+                    if (VehiclePreview.HasAcceptableSize(bytes)) files[name] = bytes;
+                }
+                return files.Count > 0 ? files : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or ContentRejectedException)
+            {
+                return null;
+            }
+        }
+
+        static string? FindSignFolder(string destRoot, string sign)
+        {
+            string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destRoot));
+            string exact = Path.GetFullPath(Path.Combine(fullRoot, sign));
+            if (exact.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && Directory.Exists(exact))
+                return exact;
+            foreach (string candidate in Directory.EnumerateDirectories(fullRoot))
+            {
+                string folderName = Path.GetFileName(candidate);
+                if (string.Equals(folderName, sign, StringComparison.OrdinalIgnoreCase)) return candidate;
+            }
+            return null;
+        }
+
+        static Material? FirstOf(Dictionary<string, Material> built, string[] candidates)
+        {
+            foreach (string name in candidates)
+                if (built.TryGetValue(name, out Material? m)) return m;
+            return null;
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            _closed.Cancel();
+            foreach (UnityEngine.Object obj in _owned)
+                if (obj != null && !obj.WasCollected) UnityEngine.Object.Destroy(obj);
+            _owned.Clear();
+            _entries.Clear();
+        }
+    }
+}

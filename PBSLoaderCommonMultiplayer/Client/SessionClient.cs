@@ -16,8 +16,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly VehicleChoice _vehicle;
         readonly SnapshotPacer _pacer;
         readonly LocalVehicleCapture _capture;
+        readonly TrafficLightSync _trafficLights;
         readonly Func<long> _clockMs;
         int _announcedGeneration = -1;
+        string _announcedSign = "";
+        float _nextSignCheck;
 
         internal SessionClient(ServerConnection connection, Welcome welcome, VehicleChoice vehicle, Func<long> clockMs, ContentSession content)
         {
@@ -27,6 +30,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (!Roster.Start(welcome)) throw new InvalidOperationException("server welcome has an invalid snapshot rate");
             _pacer = new SnapshotPacer(Roster.SnapshotRateHz);
             _capture = new LocalVehicleCapture(Anchor);
+            _trafficLights = new TrafficLightSync(Anchor);
             Puppets = new PuppetDirector(Roster, Anchor, content);
             Roster.PlayerAdded += LogJoined;
             Roster.PlayerRemoved += LogLeft;
@@ -58,6 +62,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             Anchor.Ensure();
             Puppets.Tick(nowMs);
             if (Sdk.Fase != Fase.Dirigindo) return;
+            float time = UnityEngine.Time.unscaledTime;
+            _trafficLights.Tick(time);
+            SyncSign(time);
             int sections = _capture.Sections(nowMs);
             if (sections == 0) return;
             if (_capture.Generation != _announcedGeneration) Announce(sections);
@@ -67,6 +74,17 @@ namespace PBSLoaderCommonMultiplayer.Client
             _connection.Send(_pacer.Build(state, nowMs).Encode(), reliable: false);
             LastSent = state;
             SnapshotsSent++;
+        }
+
+        void SyncSign(float timeSeconds)
+        {
+            if (timeSeconds < _nextSignCheck) return;
+            _nextSignCheck = timeSeconds + 1f;
+            string current = LocalSignReader.Read();
+            if (string.Equals(current, _announcedSign, StringComparison.Ordinal)) return;
+            _announcedSign = current;
+            _connection.Send(new SetSign(current).Encode(), reliable: true);
+            if (current.Length > 0) MelonLogger.Msg($"[Multiplayer] letreiro anunciado: \"{current}\"");
         }
 
         // O servidor descarta snapshot com número de seções diferente do anunciado; a entrada vai com 1 porque as seções só
@@ -86,6 +104,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Roster.PlayerAdded -= LogJoined;
             Roster.PlayerRemoved -= LogLeft;
             Roster.Clear();
+            _trafficLights.Reset();
             Anchor.Release();
         }
     }

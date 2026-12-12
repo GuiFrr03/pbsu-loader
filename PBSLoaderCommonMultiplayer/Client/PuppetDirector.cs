@@ -22,6 +22,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly MapAnchor _anchor;
         readonly VisualLibrary _library;
         readonly VisualSkinLibrary _skins;
+        readonly VisualSignLibrary _signs;
+        readonly PuppetAudioLibrary _audio = new();
         readonly FrameBudgetQueue _work;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
         readonly List<RemotePuppet> _ordered = new();
@@ -38,8 +40,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 MelonLogger.Warning($"[Multiplayer] fantoche: {e.GetType().Name}: {e.Message}"));
             _library = new VisualLibrary(content, content.ContentRoot, _work);
             _skins = new VisualSkinLibrary(content, content.ContentRoot, _work);
+            _signs = new VisualSignLibrary(content, _work);
             roster.PlayerRemoved += Remove;
             roster.PlayerVehicleChanged += Remove;
+            roster.PlayerSignChanged += OnSignChanged;
             _nameplates.WarmUp();
         }
 
@@ -59,6 +63,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Animação do holograma; desligada, o nível fica parado.</summary>
         internal bool Animate { get; set; } = true;
 
+        /// <summary>Volume geral (0..1) dos sons 3D dos outros jogadores.</summary>
+        internal float AudioVolume
+        {
+            get => _audio.VolumeScale;
+            set => _audio.VolumeScale = value;
+        }
+
         /// <summary>Maior tempo gasto pelo multiplayer num quadro com fantoches, em ms.</summary>
         internal double WorstFrameMs { get; private set; }
 
@@ -73,6 +84,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _frame.Restart();
             _library.Tick(nowMs);
             _skins.Tick(nowMs);
+            _signs.Tick();
             double tLib = _frame.Elapsed.TotalMilliseconds;
             double tApply = tLib;
             if (Sdk.Fase == Fase.Dirigindo && _anchor.SceneName.Length > 0)
@@ -102,7 +114,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                     {
                         if (decision.WantsLod(lod)) _library.Request(puppet.Entry(lod), nowMs);
                     }
-                    if (decision.DesiredDisplay != DisplayLod.Hidden) _skins.Request(puppet.Skin);
+                    if (decision.DesiredDisplay != DisplayLod.Hidden)
+                    {
+                        _skins.Request(puppet.Skin);
+                        _signs.Request(puppet.Sign);
+                    }
                     puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders);
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
@@ -136,7 +152,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             string vehicleId = player.Vehicle.VehicleId;
             VisualEntry[] entries = { _library.For(vehicleId, 0), _library.For(vehicleId, 1), _library.For(vehicleId, 2) };
             SkinEntry skin = _skins.For(vehicleId, player.Vehicle.Skin);
-            _puppets[player.Id] = new RemotePuppet(player, entries, skin, _anchor, _work);
+            SignEntry sign = _signs.For(player.Sign);
+            _puppets[player.Id] = new RemotePuppet(player, entries, skin, sign, _audio, _anchor, _work);
+        }
+
+        void OnSignChanged(RemotePlayer player)
+        {
+            if (!_puppets.TryGetValue(player.Id, out RemotePuppet? puppet)) return;
+            SignEntry sign = _signs.For(player.Sign);
+            puppet.SetSign(sign);
+            if (puppet.DesiredDisplay != DisplayLod.Hidden) _signs.Request(sign);
         }
 
         void Remove(RemotePlayer player)
@@ -149,10 +174,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             _roster.PlayerRemoved -= Remove;
             _roster.PlayerVehicleChanged -= Remove;
+            _roster.PlayerSignChanged -= OnSignChanged;
             foreach (RemotePuppet puppet in _puppets.Values) puppet.Dispose();
             _puppets.Clear();
             _nameplates.Dispose();
             PuppetMapMarker.ResetCache();
+            _audio.Dispose();
+            _signs.Dispose();
             _skins.Dispose();
             _library.Dispose();
         }
