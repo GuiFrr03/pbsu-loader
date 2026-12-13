@@ -14,9 +14,14 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
     /// <summary>Ponto de uma faixa de tráfego com distância acumulada, multiplicador de velocidade e setas.</summary>
     internal readonly record struct LanePoint(Vector3 Position, float Distance, float SpeedMultiplier, TrafficFlags Blinkers);
 
+    /// <summary>Ponto de parada de semáforo projetado diretamente sobre uma <see cref="TrafficLane"/>.</summary>
+    internal readonly record struct LaneStop(float DistanceOnLane, TrafficStopSignal Signal, float PerpendicularDistance);
+
     /// <summary>Faixa (trilho 1D) de tráfego AI extraída dos arquivos <c>aivehicles</c> + <c>.3ds</c> do mapa.</summary>
     internal sealed class TrafficLane
     {
+        readonly List<LaneStop> _stops = new();
+
         public TrafficLane(string name, IReadOnlyList<LanePoint> points, bool loop, bool allowsBuses)
         {
             Name = name;
@@ -39,11 +44,18 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
 
         public string Name { get; }
         public IReadOnlyList<LanePoint> Points { get; }
+        public IReadOnlyList<LaneStop> Stops => _stops;
         public bool Loop { get; }
         public bool AllowsBuses { get; }
         public float TotalLength { get; }
         public Vector3 BoundsMin { get; }
         public Vector3 BoundsMax { get; }
+
+        internal void SetStops(IEnumerable<LaneStop> stops)
+        {
+            _stops.Clear();
+            _stops.AddRange(stops.OrderBy(s => s.DistanceOnLane));
+        }
 
         /// <summary>Amostra posição, guinada (graus), multiplicador de velocidade e setas na distância <paramref name="distance"/>.</summary>
         public (Vector3 Position, float YawDegrees, Vector3 Forward, float SpeedMultiplier, TrafficFlags Blinkers) Sample(float distance)
@@ -92,18 +104,20 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
     /// <summary>Gatilho 3D de parada de semáforo vinculado a um relógio determinístico (<see cref="TrafficLightClock"/>).</summary>
     internal sealed class TrafficStopSignal
     {
-        public TrafficStopSignal(Vector3 position, uint seed, float tickInterval, bool[] stopByTick)
+        public TrafficStopSignal(Vector3 position, uint seed, float tickInterval, bool[] stopByTick, int pathIndex = 1)
         {
             Position = position;
             Seed = seed;
             TickInterval = tickInterval;
             StopByTick = stopByTick;
+            PathIndex = pathIndex;
         }
 
         public Vector3 Position { get; }
         public uint Seed { get; }
         public float TickInterval { get; }
         public bool[] StopByTick { get; }
+        public int PathIndex { get; }
 
         public bool IsStoppedAt(double serverTimeSeconds)
         {
@@ -127,6 +141,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
     {
         const float MaxSegmentGapMetres = 260f;
         const float MinSegmentGapMetres = 0.25f;
+        const float MaxSignalPerpDistanceMetres = 2.2f;
+        const float MaxSignalVerticalGapMetres = 5.0f;
+        const float SignalConflictWindowMetres = 18.0f;
+        const float DuplicateSignalWindowMetres = 6.0f;
 
         public static MapTrafficGraph Load(string? mapsFolder, string? mapName)
         {
@@ -154,6 +172,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                     LoadTile(tileDir, lanes, signals);
                 }
 
+                BindSignalsToLanes(lanes, signals);
                 return new MapTrafficGraph(lanes, signals);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ContentRejectedException)
@@ -270,9 +289,98 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                     if (!int.TryParse(objName.Substring(digitStart, digitEnd - digitStart), NumberStyles.None, CultureInfo.InvariantCulture, out int pathIdx))
                         continue;
                     if (tl.PathStops.TryGetValue(pathIdx, out bool[]? stopByTick))
-                        signals.Add(new TrafficStopSignal(center, tl.Seed, tl.TickInterval, stopByTick));
+                        signals.Add(new TrafficStopSignal(center, tl.Seed, tl.TickInterval, stopByTick, pathIdx));
                 }
             }
+        }
+
+        /// <summary>
+        /// Projeta cada gatilho de semáforo nas faixas que ele realmente intercepta (distância perpendicular curta) e
+        /// elimina conflitos entre vias transversais (ex.: path1 e path2 do mesmo semáforo no mesmo cruzamento),
+        /// garantindo que cada faixa só obedeça o seu próprio sentido.
+        /// </summary>
+        internal static void BindSignalsToLanes(IReadOnlyList<TrafficLane> lanes, IReadOnlyList<TrafficStopSignal> signals)
+        {
+            if (lanes.Count == 0 || signals.Count == 0) return;
+
+            foreach (TrafficLane lane in lanes)
+            {
+                if (lane.Points.Count < 2) continue;
+                var raw = new List<LaneStop>();
+                foreach (TrafficStopSignal signal in signals)
+                {
+                    if (signal.Position.X < lane.BoundsMin.X - MaxSignalPerpDistanceMetres
+                        || signal.Position.X > lane.BoundsMax.X + MaxSignalPerpDistanceMetres
+                        || signal.Position.Z < lane.BoundsMin.Z - MaxSignalPerpDistanceMetres
+                        || signal.Position.Z > lane.BoundsMax.Z + MaxSignalPerpDistanceMetres)
+                    {
+                        continue;
+                    }
+                    if (TryProjectOntoLane(lane, signal.Position, out float distOnLane, out float perpDist))
+                        raw.Add(new LaneStop(distOnLane, signal, perpDist));
+                }
+                if (raw.Count == 0) continue;
+
+                // Mantém o gatilho mais próximo da linha da faixa quando houver conflito de vias do mesmo semáforo
+                // num cruzamento (evita que path1 e path2 complementares travem a mesma faixa 100% do tempo).
+                raw.Sort((a, b) => a.PerpendicularDistance.CompareTo(b.PerpendicularDistance));
+                var chosen = new List<LaneStop>();
+                foreach (LaneStop cand in raw)
+                {
+                    bool conflicts = false;
+                    foreach (LaneStop kept in chosen)
+                    {
+                        if (kept.Signal.Seed != cand.Signal.Seed) continue;
+                        float delta = MathF.Abs(kept.DistanceOnLane - cand.DistanceOnLane);
+                        if (lane.Loop && lane.TotalLength > 0.1f)
+                            delta = MathF.Min(delta, lane.TotalLength - delta);
+                        float window = kept.Signal.PathIndex == cand.Signal.PathIndex
+                            ? DuplicateSignalWindowMetres
+                            : SignalConflictWindowMetres;
+                        if (delta <= window)
+                        {
+                            conflicts = true;
+                            break;
+                        }
+                    }
+                    if (!conflicts) chosen.Add(cand);
+                }
+                lane.SetStops(chosen);
+            }
+        }
+
+        static bool TryProjectOntoLane(TrafficLane lane, Vector3 point, out float bestDistOnLane, out float bestPerp)
+        {
+            bestDistOnLane = 0f;
+            bestPerp = float.MaxValue;
+            bool found = false;
+            IReadOnlyList<LanePoint> pts = lane.Points;
+            for (int i = 0; i < pts.Count - 1; i++)
+            {
+                Vector3 a = pts[i].Position;
+                Vector3 b = pts[i + 1].Position;
+                float abx = b.X - a.X;
+                float abz = b.Z - a.Z;
+                float lenSq = abx * abx + abz * abz;
+                if (lenSq < 1e-4f) continue;
+
+                float t = Math.Clamp(((point.X - a.X) * abx + (point.Z - a.Z) * abz) / lenSq, 0f, 1f);
+                float projX = a.X + abx * t;
+                float projY = a.Y + (b.Y - a.Y) * t;
+                float projZ = a.Z + abz * t;
+                if (MathF.Abs(point.Y - projY) > MaxSignalVerticalGapMetres) continue;
+
+                float dx = point.X - projX;
+                float dz = point.Z - projZ;
+                float perp = MathF.Sqrt(dx * dx + dz * dz);
+                if (perp <= MaxSignalPerpDistanceMetres && perp < bestPerp)
+                {
+                    bestPerp = perp;
+                    bestDistOnLane = pts[i].Distance + (pts[i + 1].Distance - pts[i].Distance) * t;
+                    found = true;
+                }
+            }
+            return found;
         }
 
         internal static bool TryMatchIndexedPrefix(string objectName, string prefix, out int index)
@@ -357,6 +465,22 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
             float interval = ParseFloat(ini.Get("trafficlight", "tickInterval"), 1f);
             if (interval <= 0.05f) interval = 1f;
 
+            // Se o arquivo usa chaves explícitas pathN_trigger (padrão dos semáforos funcionais), obedece só elas;
+            // caso contrário usa pathN_red (sem parar em amarelo piscante).
+            bool hasExplicitTriggers = false;
+            for (int t = 1; t <= ticks && !hasExplicitTriggers; t++)
+            {
+                string sec = "tick" + t.ToString(CultureInfo.InvariantCulture);
+                for (int p = 1; p <= paths; p++)
+                {
+                    if (ini.Get(sec, $"path{p.ToString(CultureInfo.InvariantCulture)}_trigger") == "1")
+                    {
+                        hasExplicitTriggers = true;
+                        break;
+                    }
+                }
+            }
+
             var expandedByPath = new Dictionary<int, List<bool>>();
             for (int p = 1; p <= paths; p++) expandedByPath[p] = new List<bool>();
 
@@ -367,15 +491,23 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                 for (int p = 1; p <= paths; p++)
                 {
                     string ps = p.ToString(CultureInfo.InvariantCulture);
-                    bool stop = ini.Get(sec, $"path{ps}_trigger") == "1"
-                        || ini.Get(sec, $"path{ps}_red") == "1"
-                        || ini.Get(sec, $"path{ps}_yellow") == "1";
+                    bool stop = hasExplicitTriggers
+                        ? ini.Get(sec, $"path{ps}_trigger") == "1"
+                        : ini.Get(sec, $"path{ps}_red") == "1";
                     for (int r = 0; r < repeat; r++) expandedByPath[p].Add(stop);
                 }
             }
 
-            if (expandedByPath[1].Count == 0) return null;
-            var result = expandedByPath.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray());
+            // Descarta vias que nunca abrem ou nunca fecham (ex.: amarelo piscante ou efeito decorativo).
+            var result = new Dictionary<int, bool[]>();
+            foreach (KeyValuePair<int, List<bool>> kv in expandedByPath)
+            {
+                if (kv.Value.Count == 0) continue;
+                bool hasStop = kv.Value.Contains(true);
+                bool hasGo = kv.Value.Contains(false);
+                if (hasStop && hasGo) result[kv.Key] = kv.Value.ToArray();
+            }
+            if (result.Count == 0) return null;
             return (prefix, TrafficLightClock.SeedOfPrefix(prefix), interval, result);
         }
 

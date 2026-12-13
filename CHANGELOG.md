@@ -2,6 +2,14 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## mp-servidor 0.6.2 (2026-12-13)
+
+Correção na detecção de semáforos e destravamento do tráfego AI no servidor (sem necessidade de atualizar o cliente):
+
+- **Vínculo de semáforos por faixa (`MapTrafficLoader.BindSignalsToLanes`):** projeta cada gatilho `_trigger` diretamente sobre a faixa que ele intercepta (até 2,2 m perpendicular) e elimina conflitos entre vias transversais complementares (`path1` vs `path2` do mesmo cruzamento dentro de 18 m, mantendo apenas o gatilho mais próximo do eixo da faixa). Corrige o travamento permanente onde veículos paravam para sempre nos cruzamentos por enxergar simultaneamente o vermelho da via transversal.
+- **Filtro de semáforos decorativos/piscantes (`MapTrafficLoader.ParseTrafficLight`):** obedece explicitamente às chaves `pathN_trigger` quando presentes (fallback `pathN_red`) e descarta sinais sem alternância real entre aberto e fechado (ex.: amarelo piscante).
+- **Fila de semáforo e recuperação de deadlock (`TrafficSimulator`):** reduz o corredor lateral de detecção para evitar bloqueio por faixas paralelas, propaga estado de espera em fila atrás de veículos parados no vermelho (para a fila aguardar o ciclo inteiro sem sumir) e remove veículos travados por mais de 15 s fora de semáforo (ou 120 s no absoluto).
+
 ## PBSLoaderCommonMultiplayer 0.5.3 (2026-12-13)
 
 Correção visual nos botões laterais do multiplayer e nos nicks:
@@ -309,8 +317,8 @@ Primeira versão de teste.
 
 - Instala o MelonLoader 0.7.3 a partir do release oficial e confere o SHA-256 do zip.
 - Instala e atualiza a PBSLoaderCommonUtils, a PBSLoaderCommonInterface e os mods do catálogo a partir dos releases no GitHub. O SHA-256 de cada arquivo é conferido com o que o GitHub publica.
-- Desinstala só o que ele mesmo instalou. A lista fica em `UserData/pbsu-loader/instalado.json`, e um arquivo trocado à mão aparece como *Diferente do release*.
-- A opção *Incluir versões de teste* mostra os pré-lançamentos dos mods.
+- Desinstala só o que ele mesmo instalou. A lista fica em `UserData/pbsu-loader/instalado.json`, e um arquivo trocado à mão aparece como _Diferente do release_.
+- A opção _Incluir versões de teste_ mostra os pré-lançamentos dos mods.
 - Roda sem janela com `PbsuLoader.exe --silencioso ["pasta do jogo"] [--beta] [--dev]`, com log em `UserData/pbsu-loader/instalador.log`.
 - O modo desenvolvedor usa os builds dos seus repositórios no lugar dos releases.
 - Grava os hashes dos scripts de ônibus e mapa revisados pela comunidade (`scriptsConfiaveis` do catálogo) em `%LOCALAPPDATA%\PBSLoaderCommonUtils\confiaveis.txt`, fora da pasta do jogo.

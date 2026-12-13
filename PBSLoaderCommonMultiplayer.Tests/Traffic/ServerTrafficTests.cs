@@ -204,5 +204,120 @@ namespace PBSLoaderCommonMultiplayer.Tests.Traffic
 
             Assert.NotEmpty(harness.Transport.To(peer, MessageType.TrafficBatch));
         }
+
+        [Fact]
+        public void BindSignalsToLanesResolvesCrossPathConflictAndIgnoresBlinkingLights()
+        {
+            using var folder = new TempFolder();
+            folder.Write("Cidade.map.txt", Encoding.Latin1.GetBytes("[map]\nbaseDir=Cidade\nmodelsDir=T1\n"));
+            folder.Write("Cidade/tiles/T1/aivehicles/reta.txt", Encoding.Latin1.GetBytes(
+                "[automatic_setup]\nenabled=1\nreverse=0\nloop=1\n[from_3d]\nreadFrom3D=1\nprefix=reta\n"));
+            // Semáforo funcional com path1_trigger e path2_trigger complementares (sempre um deles está vermelho).
+            folder.Write("Cidade/tiles/T1/trafficlights/s1.txt", Encoding.Latin1.GetBytes(
+                "[trafficlight]\nprefix=s1\nhowManyPaths=2\nhowManyTicks=2\ntickInterval=2\n" +
+                "[tick1]\nrepeat=5\npath1_green=1\npath2_red=1\npath2_trigger=1\n" +
+                "[tick2]\nrepeat=5\npath1_red=1\npath1_trigger=1\npath2_green=1\n"));
+            // Semáforo amarelo piscante sem verde/vermelho alternado deve ser descartado.
+            folder.Write("Cidade/tiles/T1/trafficlights/piscante.txt", Encoding.Latin1.GetBytes(
+                "[trafficlight]\nprefix=piscante\nhowManyPaths=2\nhowManyTicks=1\ntickInterval=1\n" +
+                "[tick1]\nrepeat=1\npath1_yellow=1\n"));
+
+            byte[] mesh = Build3dsWithBoxes(new[]
+            {
+                ("reta.000", 0f, 0f, 0f),
+                ("reta.001", 0f, 0f, 100f),
+                ("reta.002", 0f, 0f, 200f),
+                // Trigger da própria faixa bem no eixo (perp=0.2m) e trigger da transversal perto do cruzamento (perp=1.6m).
+                ("_s1_path1_trigger_.000", 0.2f, 0f, 120f),
+                ("_s1_path2_trigger_.000", 1.6f, 0f, 126f),
+                ("_piscante_path1_trigger_.000", 0f, 0f, 60f),
+            });
+            folder.Write("Cidade/tiles/T1/cruzamento.3ds", mesh);
+
+            MapTrafficGraph graph = MapTrafficLoader.Load(folder.Path, "Cidade");
+            TrafficLane lane = Assert.Single(graph.Lanes);
+            // Piscante foi descartado; no cruzamento apenas path1 (mais próximo da faixa) permanece vinculado.
+            LaneStop bound = Assert.Single(lane.Stops);
+            Assert.Equal(1, bound.Signal.PathIndex);
+            Assert.Equal(120f, bound.DistanceOnLane, 1);
+
+            // Simula 40 s ao redor do cruzamento: o veículo para no vermelho e volta a andar quando abre o verde.
+            var sim = new TrafficSimulator(graph, new TrafficConfig(true, 1, 220f, 4), seed: 11);
+            var players = new[] { new PlayerFocus(new Vector3(0f, 0f, 120f), Vector3.UnitZ) };
+            bool sawStopped = false;
+            bool sawMovingAfterStop = false;
+            for (int step = 0; step < 400; step++)
+            {
+                sim.Step(0.1, step * 0.1, players);
+                TrafficBatch batch = sim.BatchFor(players[0].Position, (uint)(step * 100));
+                if (batch.Vehicles.Count == 0) continue;
+                float kmh = batch.Vehicles[0].SpeedKmh;
+                if (kmh < 1f) sawStopped = true;
+                else if (sawStopped && kmh > 10f) sawMovingAfterStop = true;
+            }
+            Assert.True(sawStopped, "esperava que o veículo parasse no semáforo vermelho");
+            Assert.True(sawMovingAfterStop, "esperava que o veículo voltasse a andar quando o semáforo ficasse verde");
+        }
+
+        [Fact]
+        public void TrafficSimulatorDespawnsNonSignalDeadlockButKeepsQueueWaitingForRedLight()
+        {
+            var points = new List<LanePoint>();
+            for (int i = 0; i <= 20; i++)
+                points.Add(new LanePoint(new Vector3(0f, 0f, i * 15f), i * 15f, 1f, TrafficFlags.None));
+
+            // 1. Sem semáforo: jogador estacionado na faixa bloqueia o carro AI; após >15 s ele despawna para evitar travamento eterno.
+            var openLane = new TrafficLane("livre", points, loop: true, allowsBuses: false);
+            var deadlockSim = new TrafficSimulator(
+                new MapTrafficGraph(new[] { openLane }, Array.Empty<TrafficStopSignal>()),
+                new TrafficConfig(true, 1, 220f, 4),
+                seed: 3);
+            var parkedPlayer = new[] { new PlayerFocus(new Vector3(0f, 0f, 180f), Vector3.UnitZ) };
+            ushort? blockedId = null;
+            bool despawned = false;
+            for (int step = 0; step < 400; step++)
+            {
+                deadlockSim.Step(0.1, step * 0.1, parkedPlayer);
+                TrafficBatch b = deadlockSim.BatchFor(parkedPlayer[0].Position, (uint)(step * 100));
+                if (b.Vehicles.Count > 0)
+                {
+                    if (blockedId == null && b.Vehicles[0].SpeedKmh < 1f) blockedId = b.Vehicles[0].Id;
+                    else if (blockedId != null && b.Vehicles[0].Id != blockedId.Value) { despawned = true; break; }
+                }
+                else if (blockedId != null)
+                {
+                    despawned = true;
+                    break;
+                }
+            }
+            Assert.NotNull(blockedId);
+            Assert.True(despawned, "veículo preso atrás de obstáculo sem semáforo deve ser removido após o timeout");
+
+            // 2. Com semáforo vermelho por 30 s: fila espera sem despawnar aos 15 s e volta a andar no verde.
+            var redThenGreen = new bool[40];
+            for (int i = 0; i < 30; i++) redThenGreen[i] = true; // 30 s vermelho, 10 s verde (seed 0 -> offset 0)
+            var signal = new TrafficStopSignal(new Vector3(0f, 0f, 150f), seed: 0u, tickInterval: 1f, redThenGreen, pathIndex: 1);
+            var signalLane = new TrafficLane("semaforo", points, loop: true, allowsBuses: false);
+            var queueSim = new TrafficSimulator(
+                new MapTrafficGraph(new[] { signalLane }, new[] { signal }),
+                new TrafficConfig(true, 4, 220f, 8),
+                seed: 5);
+            // Jogador deslocado lateralmente para observar a fila sem bloquear a faixa.
+            var observer = new[] { new PlayerFocus(new Vector3(20f, 0f, 150f), Vector3.UnitZ) };
+            var stoppedIds = new HashSet<ushort>();
+            var resumedIds = new HashSet<ushort>();
+            for (int step = 0; step < 380; step++)
+            {
+                queueSim.Step(0.1, step * 0.1, observer);
+                TrafficBatch b = queueSim.BatchFor(observer[0].Position, (uint)(step * 100));
+                foreach (TrafficVehicleState v in b.Vehicles)
+                {
+                    if (v.SpeedKmh < 1f) stoppedIds.Add(v.Id);
+                    else if (stoppedIds.Contains(v.Id) && v.SpeedKmh > 10f) resumedIds.Add(v.Id);
+                }
+            }
+            Assert.NotEmpty(stoppedIds);
+            Assert.NotEmpty(resumedIds);
+        }
     }
 }

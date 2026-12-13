@@ -29,10 +29,14 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
         const float MinSpawnDistance = 60f;
         const float SpawnClearance = 20f;
         const float DespawnMargin = 75f;
-        const float StopLightDetectMetres = 17f;
-        const float PlayerDetectMetres = 22f;
+        const float StopLightMinAheadMetres = 1.5f;
+        const float StopLightDetectMetres = 12.0f;
+        const float PlayerDetectMetres = 20f;
         const float PeerDetectMetres = 16f;
-        const float LateralCorridorMetres = 3.6f;
+        const float PlayerLateralCorridorMetres = 2.6f;
+        const float PeerLateralCorridorMetres = 2.1f;
+        const float NonSignalDeadlockSeconds = 15f;
+        const float AbsoluteDeadlockSeconds = 120f;
         const byte DistinctCarModels = 32;
         const byte DistinctBusModels = 12;
 
@@ -42,6 +46,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
             public TrafficLane Lane = null!;
             public float Distance;
             public float SpeedMs;
+            public float StuckSeconds;
+            public bool WaitingForLight;
             public byte Model;
             public bool IsBus;
             public Vector3 Position;
@@ -62,6 +68,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
             _graph = graph;
             _config = config;
             _rng = new Random(seed);
+            if (_graph.Signals.Count > 0 && _graph.Lanes.All(l => l.Stops.Count == 0))
+                MapTrafficLoader.BindSignalsToLanes(_graph.Lanes, _graph.Signals);
         }
 
         public bool HasLanes => _graph.Lanes.Count > 0;
@@ -101,7 +109,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                 float baseCruise = a.IsBus ? BusCruiseSpeedMs : CruiseSpeedMs;
                 float desired = baseCruise * speedMult;
 
-                bool blocked = IsBlockedAhead(a, fwd, serverTimeSeconds, players, out float matchSpeed);
+                bool blocked = IsBlockedAhead(a, fwd, serverTimeSeconds, players, out float matchSpeed, out bool waitingForLight);
+                a.WaitingForLight = waitingForLight;
                 if (blocked) desired = Math.Min(desired, matchSpeed);
 
                 bool braking = desired < a.SpeedMs - 0.6f || (blocked && a.SpeedMs < 1.5f);
@@ -109,6 +118,21 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                     a.SpeedMs = Math.Min(desired, a.SpeedMs + AccelMs2 * dt);
                 else
                     a.SpeedMs = Math.Max(desired, a.SpeedMs - BrakeMs2 * dt);
+
+                if (a.SpeedMs < 0.4f)
+                {
+                    a.StuckSeconds += dt;
+                    if ((!waitingForLight && a.StuckSeconds >= NonSignalDeadlockSeconds) || a.StuckSeconds >= AbsoluteDeadlockSeconds)
+                    {
+                        _agents.RemoveAt(i);
+                        continue;
+                    }
+                }
+                else
+                {
+                    a.StuckSeconds = 0f;
+                    a.WaitingForLight = false;
+                }
 
                 a.Distance += a.SpeedMs * dt;
                 if (a.Lane.Loop && a.Lane.TotalLength > 0.1f) a.Distance %= a.Lane.TotalLength;
@@ -160,13 +184,30 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
             return new TrafficBatch(serverTimeMs, states);
         }
 
-        bool IsBlockedAhead(Agent self, Vector3 fwd, double serverTimeSeconds, IReadOnlyList<PlayerFocus> players, out float matchSpeed)
+        bool IsBlockedAhead(Agent self, Vector3 fwd, double serverTimeSeconds, IReadOnlyList<PlayerFocus> players,
+            out float matchSpeed, out bool blockedByLight)
         {
             matchSpeed = float.MaxValue;
+            blockedByLight = false;
             bool blocked = false;
             float selfLen = self.IsBus ? 13f : 5.5f;
 
-            // 1. Jogadores à frente no corredor
+            // 1. Semáforos vinculados à própria faixa do veículo (evita reagir à via transversal no cruzamento).
+            IReadOnlyList<LaneStop> stops = self.Lane.Stops;
+            for (int s = 0; s < stops.Count; s++)
+            {
+                LaneStop stop = stops[s];
+                float ahead = stop.DistanceOnLane - self.Distance;
+                if (self.Lane.Loop && ahead < -self.Lane.TotalLength * 0.5f) ahead += self.Lane.TotalLength;
+                if (ahead < StopLightMinAheadMetres || ahead > StopLightDetectMetres + selfLen * 0.35f) continue;
+                if (!stop.Signal.IsStoppedAt(serverTimeSeconds)) continue;
+                blocked = true;
+                blockedByLight = true;
+                matchSpeed = 0f;
+                return true;
+            }
+
+            // 2. Jogadores à frente na mesma faixa
             foreach (PlayerFocus p in players)
             {
                 Vector3 d = p.Position - self.Position;
@@ -174,13 +215,13 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                 float along = d.X * fwd.X + d.Z * fwd.Z;
                 if (along <= 1f || along > PlayerDetectMetres + selfLen * 0.5f) continue;
                 float lateral = MathF.Abs(d.X * -fwd.Z + d.Z * fwd.X);
-                if (lateral > LateralCorridorMetres) continue;
+                if (lateral > PlayerLateralCorridorMetres) continue;
                 blocked = true;
                 matchSpeed = 0f;
                 return true;
             }
 
-            // 2. Outros veículos AI à frente
+            // 3. Outros veículos AI à frente no mesmo sentido e corredor
             foreach (Agent other in _agents)
             {
                 if (other == self) continue;
@@ -190,27 +231,14 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                 float along = d.X * fwd.X + d.Z * fwd.Z;
                 if (along <= 0.5f || along > detect) continue;
                 float lateral = MathF.Abs(d.X * -fwd.Z + d.Z * fwd.X);
-                if (lateral > LateralCorridorMetres) continue;
+                if (lateral > PeerLateralCorridorMetres) continue;
                 float headingDot = fwd.X * other.Forward.X + fwd.Z * other.Forward.Z;
-                if (headingDot < 0.35f) continue; // pista contrária ou cruzamento perpendicular já passou
+                if (headingDot < 0.65f) continue;
                 blocked = true;
                 float stopGap = 9.5f + (other.IsBus ? 4f : 0f) + (self.IsBus ? 3.5f : 0f);
-                matchSpeed = Math.Min(matchSpeed, along <= stopGap ? 0f : other.SpeedMs * 0.85f);
-            }
-
-            // 3. Semáforos vermelhos/amarelos à frente
-            foreach (TrafficStopSignal signal in _graph.Signals)
-            {
-                Vector3 d = signal.Position - self.Position;
-                if (MathF.Abs(d.Y) > 6f) continue;
-                float along = d.X * fwd.X + d.Z * fwd.Z;
-                if (along <= 1.5f || along > StopLightDetectMetres) continue;
-                float lateral = MathF.Abs(d.X * -fwd.Z + d.Z * fwd.X);
-                if (lateral > 4.2f) continue;
-                if (!signal.IsStoppedAt(serverTimeSeconds)) continue;
-                blocked = true;
-                matchSpeed = 0f;
-                return true;
+                float nextSpeed = along <= stopGap ? 0f : other.SpeedMs * 0.85f;
+                if (nextSpeed < matchSpeed) matchSpeed = nextSpeed;
+                if (other.WaitingForLight && along <= stopGap + 4f) blockedByLight = true;
             }
 
             return blocked;
