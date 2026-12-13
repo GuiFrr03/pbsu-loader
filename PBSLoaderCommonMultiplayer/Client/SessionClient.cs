@@ -19,6 +19,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly LocalVehicleCapture _capture;
         readonly TrafficLightSync _trafficLights;
         readonly TrafficPuppetManager _traffic;
+        readonly LocalVisualProvider? _p2pVisuals;
         readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
         double _serverClockOffsetSeconds;
@@ -30,7 +31,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         string _announcedSign = "";
         float _nextSignCheck;
 
-        internal SessionClient(ServerConnection connection, Welcome welcome, VehicleChoice vehicle, Func<long> clockMs, ContentSession content)
+        internal SessionClient(ServerConnection connection, Welcome welcome, VehicleChoice vehicle, Func<long> clockMs, ContentSession? content, string contentRoot)
         {
             _connection = connection;
             _clockMs = clockMs;
@@ -40,12 +41,18 @@ namespace PBSLoaderCommonMultiplayer.Client
             _capture = new LocalVehicleCapture(Anchor);
             _trafficLights = new TrafficLightSync(Anchor, CurrentTrafficClockSeconds);
             _traffic = new TrafficPuppetManager(Anchor);
-            Puppets = new PuppetDirector(Roster, Anchor, content);
+            Puppets = new PuppetDirector(Roster, Anchor, content, contentRoot);
+            if (content == null)
+                _p2pVisuals = new LocalVisualProvider(connection, Roster, Puppets, vehicle, contentRoot);
             Roster.PlayerAdded += LogJoined;
             Roster.PlayerRemoved += LogLeft;
             SpawnProtectionHooks.LocalRepositionRequested += OnLocalReposition;
             connection.SessionPacket = Receive;
         }
+
+        internal bool IsPrivateRoom => _p2pVisuals != null;
+
+        internal string? LocalVisualStatus => _p2pVisuals?.LocalStatusText;
 
         internal RemoteRoster Roster { get; } = new();
 
@@ -87,6 +94,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _announcedSign = "";
             LastSent = null;
             _connection.Send(new ChangeVehicle(newVehicle).Encode(), reliable: true);
+            _p2pVisuals?.OnVehicleSwitched(newVehicle);
             Puppets.ResetScene();
             _traffic.ResetScene();
             _trafficLights.Reset();
@@ -132,6 +140,21 @@ namespace PBSLoaderCommonMultiplayer.Client
                 catch (MalformedPacketException)
                 {
                 }
+                return;
+            }
+            if (type == MessageType.VisualOffer && _p2pVisuals != null)
+            {
+                try { _p2pVisuals.HandleOffer(VisualOffer.Decode(packet)); } catch (MalformedPacketException) { }
+                return;
+            }
+            if (type == MessageType.VisualRequest && _p2pVisuals != null)
+            {
+                try { _p2pVisuals.HandleRequest(VisualRequest.Decode(packet)); } catch (MalformedPacketException) { }
+                return;
+            }
+            if (type == MessageType.VisualChunk && _p2pVisuals != null)
+            {
+                try { _p2pVisuals.HandleChunk(VisualChunk.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
             Roster.Apply(packet, nowMs);
@@ -185,6 +208,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
 
             Puppets.Tick(nowMs, localProtected);
+            _p2pVisuals?.Tick(_capture.Generation, time);
             if (Sdk.Fase != Fase.Dirigindo) return;
             _trafficLights.Tick(time);
             _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime, localProtected);
@@ -224,6 +248,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             SpawnProtectionHooks.LocalRepositionRequested -= OnLocalReposition;
             _connection.SessionPacket = null;
+            _p2pVisuals?.Dispose();
             Puppets.Dispose();
             Roster.PlayerAdded -= LogJoined;
             Roster.PlayerRemoved -= LogLeft;

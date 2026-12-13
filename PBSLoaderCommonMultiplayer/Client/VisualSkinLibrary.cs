@@ -50,7 +50,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         const long RetryDelayMs = 30_000;
         const long IdleUnloadMs = 30_000;
 
-        readonly ContentSession _content;
+        readonly ContentSession? _content;
         readonly string _cacheRoot;
         readonly string _localModsRoot;
         readonly FrameBudgetQueue _work;
@@ -58,7 +58,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Dictionary<string, SkinEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
         bool _disposed;
 
-        internal VisualSkinLibrary(ContentSession content, string cacheRoot, FrameBudgetQueue work)
+        internal VisualSkinLibrary(ContentSession? content, string cacheRoot, FrameBudgetQueue work)
         {
             _content = content;
             _cacheRoot = cacheRoot;
@@ -69,6 +69,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Entrada para a pintura do veículo; não inicia leitura nem download até <see cref="Request"/>.</summary>
         internal SkinEntry For(string vehicleId, string? skinName)
         {
+            if (_content == null)
+            {
+                string keyP2p = $"p2p-baked:{vehicleId}";
+                if (!_entries.TryGetValue(keyP2p, out SkinEntry? p2pEntry))
+                    _entries[keyP2p] = p2pEntry = new SkinEntry(keyP2p, null, null);
+                return p2pEntry;
+            }
             CatalogVehicle? vehicle = _content.Catalog?.Vehicles.FirstOrDefault(v => v.Id == vehicleId);
             string? effective = !string.IsNullOrWhiteSpace(skinName)
                 ? skinName
@@ -109,8 +116,9 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void Start(SkinEntry entry)
         {
-            CatalogVehicle vehicle = entry.Vehicle!;
-            string skinName = entry.SkinName!;
+            if (_content == null || entry.Vehicle == null || entry.SkinName == null) return;
+            CatalogVehicle vehicle = entry.Vehicle;
+            string skinName = entry.SkinName;
             entry.State = SkinState.Fetching;
             entry.Attempts++;
             string installedRoot = _content.ItemRoot(ContentKind.Bus, vehicle.Folder);

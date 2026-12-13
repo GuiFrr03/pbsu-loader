@@ -53,6 +53,7 @@ namespace PBSLoaderCommonMultiplayer.Export
 
         readonly RawVisualExport _export;
         readonly Func<string, string?> _litTexturePath;
+        readonly int _maxTextureSize;
         readonly CaptureStats _stats = new();
         readonly Dictionary<IntPtr, int> _meshIndex = new();
         readonly Dictionary<IntPtr, int> _materialIndex = new();
@@ -63,16 +64,18 @@ namespace PBSLoaderCommonMultiplayer.Export
         readonly List<VisualPart> _parts = new();
         int _fallbackMaterial = -1;
 
-        BusCapture(RawVisualExport export, Func<string, string?> litTexturePath)
+        BusCapture(RawVisualExport export, Func<string, string?> litTexturePath, int maxTextureSize)
         {
             _export = export;
             _litTexturePath = litTexturePath;
+            _maxTextureSize = Math.Clamp(maxTextureSize, TextureMips.MinSize, TextureMips.MaxSize);
         }
 
         /// <param name="litTexturePath">Caminho do PNG da textura acesa de uma marca de luz, ou null.</param>
-        internal static (VisualPackage Package, CaptureStats Stats) Capture(GameObject root, RawVisualExport export, Func<string, string?> litTexturePath)
+        internal static (VisualPackage Package, CaptureStats Stats) Capture(
+            GameObject root, RawVisualExport export, Func<string, string?> litTexturePath, int maxTextureSize = TextureMips.MaxSize)
         {
-            var capture = new BusCapture(export, litTexturePath);
+            var capture = new BusCapture(export, litTexturePath, maxTextureSize);
             return capture.Run(root);
         }
 
@@ -373,7 +376,7 @@ namespace PBSLoaderCommonMultiplayer.Export
         // Lê a textura pela GPU (Blit), porque a do jogo pode não estar legível na CPU.
         int WriteTexture(Texture2D source, bool alpha)
         {
-            float scale = Mathf.Min(1f, (float)TextureMips.MaxSize / Mathf.Max(source.width, source.height));
+            float scale = Mathf.Min(1f, (float)_maxTextureSize / Mathf.Max(source.width, source.height));
             int width = Math.Max(TextureMips.MinSize, (int)(source.width * scale) / 4 * 4);
             int height = Math.Max(TextureMips.MinSize, (int)(source.height * scale) / 4 * 4);
 

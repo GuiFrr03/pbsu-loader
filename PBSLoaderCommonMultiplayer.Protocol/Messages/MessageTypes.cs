@@ -28,6 +28,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         TrafficBatch = 16,
         /// <summary>Pulso de relógio do servidor em ms para manter semáforos sincronizados independente do relógio do PC.</summary>
         ServerClock = 17,
+        /// <summary>Anúncio de pacote visual LOD0 capturado em tempo real numa sala privada P2P.</summary>
+        VisualOffer = 18,
+        /// <summary>Pedido de um pacote visual P2P pelo seu SHA-256 quando o cliente ainda não o tem em cache.</summary>
+        VisualRequest = 19,
+        /// <summary>Bloco binário de um pacote visual P2P enviado pelo canal confiável.</summary>
+        VisualChunk = 20,
     }
 
     /// <summary>Só o código vai pela rede.</summary>

@@ -2,6 +2,18 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.6.0 (2026-12-13)
+
+Novo modo **Sala Privada P2P (LAN / Radmin VPN / Hamachi)** totalmente integrado ao mod, sem precisar subir `mp-servidor` nem configurar lista estática de mods:
+
+- **Host embutido no jogo (`PrivateRoomEngine` / `PrivateRoomHost`):**
+  - Novo botão **Criar sala** na tela de Servidores abre um assistente para escolher qualquer mapa mod instalado localmente, definir nome da sala, senha opcional, limite de jogadores (4/8/12/16) e porta UDP (padrão `7777`), exibindo automaticamente os endereços detectados (Radmin VPN, Hamachi, Tailscale e Rede Local) com botão **Copiar endereço**.
+  - A sala roda dentro do próprio jogo do host (compatível com o protocolo v3 via sentinela `CatalogDigest.PrivateRoomSentinel`, descoberta automática em LAN/Radmin e relógio de semáforos sincronizado), encerrando automaticamente ao voltar ao menu.
+- **Sem lista estática de mods e sem LOD (`LocalModCatalog` / `LocalVisualProvider` / `VisualBlobCodec`):**
+  - Host e amigos escolhem livremente **qualquer ônibus e pintura** da própria pasta de mods do jogo (exigindo apenas que ambos tenham o mesmo mapa instalado), incluindo opções do veículo e troca de ônibus no meio da partida sem fechar a sala.
+  - O jogo captura automaticamente o ônibus real do jogador após o spawn (LOD0 completo já com a pintura escolhida aplicada, sem LOD1/LOD2), empacota em Brotli com verificação SHA-256 + cache local em disco (`p2p_visuais/`) e transfere sob demanda pelo próprio canal UDP confiável do LiteNetLib com controle de fila — permitindo ver o ônibus exato do amigo mesmo sem ter o mod instalado (incluindo mods `.c1`).
+- **Controles de Host no painel de jogadores (`PlayersPanel`, `Ctrl+Alt+J`):** exibe o endereço da sala privada com botão **Copiar endereço**, status do visual P2P e opção de **Expulsar** jogador clicando no nome dele.
+
 ## mp-servidor 0.6.2 (2026-12-13)
 
 Correção na detecção de semáforos e destravamento do tráfego AI no servidor (sem necessidade de atualizar o cliente):

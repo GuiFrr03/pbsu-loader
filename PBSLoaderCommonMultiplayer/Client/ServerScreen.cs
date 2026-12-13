@@ -10,10 +10,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using MelonLoader;
 using PBSLoaderCommonInterface;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonUtils;
+using PBSLoaderCommonUtils.Partida;
 
 namespace PBSLoaderCommonMultiplayer.Client
 {
@@ -38,8 +41,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly ServerTrustStore _trust;
         readonly ServerQueryTransport _transport;
         readonly Action<ServerEntry> _openContent;
+        readonly Action _openCreatePrivateRoom;
         readonly Func<string> _directoryUrl;
         readonly HttpClient _http;
+        readonly Dictionary<string, bool> _localMapCheckCache = new(StringComparer.OrdinalIgnoreCase);
         CancellationTokenSource? _directoryCts;
         ServerFilter _filter = ServerFilter.All;
         bool _directoryLoading;
@@ -48,10 +53,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         string _playerName;
         string? _transportError;
 
-        internal ServerScreen(ServerTrustStore trust, Action<ServerEntry> openContent, Func<string>? directoryUrl = null)
+        internal ServerScreen(ServerTrustStore trust, Action<ServerEntry> openContent, Func<string>? directoryUrl = null, Action? openCreatePrivateRoom = null)
         {
             _trust = trust;
             _openContent = openContent;
+            _openCreatePrivateRoom = openCreatePrivateRoom ?? (() => { });
             _directoryUrl = directoryUrl ?? (() => DirectoryProtocol.DefaultDirectoryUrl);
             _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("PBSLoaderCommonMultiplayer/0.5.0");
@@ -105,6 +111,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal void Refresh()
         {
+            _localMapCheckCache.Clear();
             Servers.Refresh();
             if (_transportError == null) _transport.Broadcast(Servers.TakeBroadcast(), ServerAddress.DefaultPort);
             FetchDirectory();
@@ -282,7 +289,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             screen.Lista(FilteredEntries, e => e.Info?.ServerName ?? e.DirectoryInfo?.Name ?? e.Address.ToString(), e => Selected = e, e => e == Selected,
                     Summary, "Nenhum servidor na lista. Clique em Adicionar ou abra um servidor na rede local.", busca: true)
                 .Situacao(() => null, () => _transportError)
-                .AcaoDaLista("Adicionar", OpenAddServerModal, Icones.Adicionar, destaque: true)
+                .AcaoDaLista("Criar sala", _openCreatePrivateRoom, Icones.Onibus, destaque: true)
+                .AcaoDaLista("Adicionar", OpenAddServerModal, Icones.Adicionar)
                 .AcaoDaLista("Atualizar", Refresh, Icones.Atualizar)
                 .Previa(() => null, () => _directoryLoading
                     ? "Carregando lista pública de servidores…"
@@ -300,7 +308,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             ServerEntry? entry = Selected;
             if (entry == null) return null;
 
-            string origin = OriginText(entry.Origin);
+            string origin = IsPrivateRoom(entry) ? "Sala privada (P2P)" : OriginText(entry.Origin);
             string title = entry.Info?.ServerName ?? entry.DirectoryInfo?.Name ?? entry.Address.ToString();
             string? mapName = entry.Info?.MapName ?? entry.DirectoryInfo?.Map;
             string subtitle = !string.IsNullOrEmpty(mapName)
@@ -335,8 +343,19 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             else if (entry.State == ServerState.Online && entry.Info != null)
             {
-                string content = entry.Info.CatalogSha256 != null ? "disponível para baixar" : "indisponível";
-                highlight = $"Identidade: {IdentityText(entry)}  ·  Conteúdo: {content}";
+                if (IsPrivateRoom(entry))
+                {
+                    bool hasMap = HasLocalMap(entry.Info.MapName);
+                    alert = !hasMap;
+                    highlight = hasMap
+                        ? "Sala privada P2P · Mapa instalado localmente (escolha qualquer ônibus seu)"
+                        : $"Mapa \"{entry.Info.MapName}\" não encontrado na sua pasta de mapas.";
+                }
+                else
+                {
+                    string content = entry.Info.CatalogSha256 != null ? "disponível para baixar" : "indisponível";
+                    highlight = $"Identidade: {IdentityText(entry)}  ·  Conteúdo: {content}";
+                }
             }
             else if (entry.State is ServerState.NoResponse or ServerState.Incompatible or ServerState.NotFound)
             {
@@ -453,6 +472,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             return Selected.State switch
             {
                 ServerState.Online when Selected.Info!.CatalogSha256 == null => "Este servidor não oferece mapa e ônibus para baixar.",
+                ServerState.Online when IsPrivateRoom(Selected) && !HasLocalMap(Selected.Info!.MapName) =>
+                    $"Mapa \"{Selected.Info.MapName}\" não encontrado na sua pasta de mapas. Instale esse mapa para entrar nesta sala.",
                 ServerState.Online when HasKeyMismatch(Selected) => "A chave deste servidor mudou desde a última vez. Confira com o dono ou aceite a nova chave nos detalhes.",
                 ServerState.Online => null,
                 ServerState.Incompatible => "O servidor usa outra versão do multiplayer. Atualize o mod ou peça ao dono do servidor.",
@@ -460,6 +481,18 @@ namespace PBSLoaderCommonMultiplayer.Client
                 ServerState.NotFound => "Esse nome não foi encontrado. Confira o endereço.",
                 _ => "Consultando o servidor…",
             };
+        }
+
+        static bool IsPrivateRoom(ServerEntry? entry) =>
+            entry?.Info?.CatalogSha256 is byte[] d && CatalogDigest.IsPrivateRoom(d);
+
+        bool HasLocalMap(string? mapName)
+        {
+            if (string.IsNullOrWhiteSpace(mapName)) return false;
+            if (_localMapCheckCache.TryGetValue(mapName, out bool found)) return found;
+            found = LocalModCatalog.FindMap(Caminhos.ModsDeMapas, mapName) != null;
+            _localMapCheckCache[mapName] = found;
+            return found;
         }
 
         static string OriginText(ServerOrigin origin) => origin switch

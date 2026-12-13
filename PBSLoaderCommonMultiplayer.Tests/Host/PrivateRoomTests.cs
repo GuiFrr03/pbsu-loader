@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+using PBSLoaderCommonMultiplayer.Protocol;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Host;
+using PBSLoaderCommonMultiplayer.Protocol.Joining;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Security;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
+using PBSLoaderCommonMultiplayer.Protocol.Wire;
+using PBSLoaderCommonMultiplayer.Tests.Content;
+using Xunit;
+
+namespace PBSLoaderCommonMultiplayer.Tests.Host
+{
+    public class PrivateRoomTests
+    {
+        sealed class FakeHostTransport : IPrivateHostTransport
+        {
+            public readonly Dictionary<int, List<(byte[] Packet, bool Reliable)>> Sent = new();
+            public readonly Dictionary<int, byte[]?> Disconnected = new();
+            public Func<int, bool> CanSend = _ => true;
+
+            public void Send(int peerId, byte[] packet, bool reliable)
+            {
+                if (!Sent.TryGetValue(peerId, out List<(byte[], bool)>? list)) Sent[peerId] = list = new();
+                list.Add((packet, reliable));
+            }
+
+            public void Disconnect(int peerId, byte[]? reasonPacket) => Disconnected[peerId] = reasonPacket;
+
+            public bool CanSendReliable(int peerId) => CanSend(peerId);
+
+            public List<byte[]> OfType(int peerId, MessageType type) =>
+                Sent.TryGetValue(peerId, out List<(byte[] Packet, bool Reliable)>? list)
+                    ? list.Where(x => MessageCodec.PeekType(x.Packet) == type).Select(x => x.Packet).ToList()
+                    : new List<byte[]>();
+
+            public void ClearSent() => Sent.Clear();
+        }
+
+        [Fact]
+        public void PrivateRoomDigestAndVisualTransferMessagesRoundTrip()
+        {
+            byte[] sentinel = CatalogDigest.CreatePrivateRoomDigest();
+            Assert.Equal(ProtocolLimits.CatalogDigestBytes, sentinel.Length);
+            Assert.True(CatalogDigest.IsPrivateRoom(sentinel));
+            Assert.False(CatalogDigest.IsPrivateRoom(new byte[32]));
+            Assert.False(CatalogDigest.IsPrivateRoom(SHA256.HashData(Encoding.UTF8.GetBytes("outro"))));
+
+            byte[] sha = SHA256.HashData(Encoding.UTF8.GetBytes("bus-blob"));
+            byte[] offerWire = new VisualOffer(7, sha, 123456).Encode();
+            VisualOffer offer = VisualOffer.Decode(offerWire);
+            Assert.Equal((ushort)7, offer.PlayerId);
+            Assert.Equal(sha, offer.VisualSha256);
+            Assert.Equal(123456u, offer.TotalBytes);
+
+            byte[] reqWire = new VisualRequest(sha).Encode();
+            Assert.Equal(sha, VisualRequest.Decode(reqWire).VisualSha256);
+
+            var payload = new byte[] { 1, 2, 3, 4, 5, 6 };
+            byte[] chunkWire = new VisualChunk(sha, 10, 20, payload).Encode();
+            VisualChunk chunk = VisualChunk.Decode(chunkWire);
+            Assert.Equal(sha, chunk.VisualSha256);
+            Assert.Equal(10u, chunk.Offset);
+            Assert.Equal(20u, chunk.TotalBytes);
+            Assert.Equal(payload, chunk.Data);
+
+            Assert.Throws<ArgumentException>(() => new VisualChunk(sha, 0, 10, Array.Empty<byte>()).Encode());
+            Assert.Throws<ArgumentException>(() => new VisualChunk(sha, 18, 20, payload).Encode());
+            Assert.Throws<MalformedPacketException>(() => VisualChunk.Decode(new byte[] { (byte)MessageType.VisualChunk, 1, 2 }));
+        }
+
+        [Fact]
+        public void VisualBlobCodecPacksAndUnpacksLod0PackageWithIntegrityChecks()
+        {
+            using var folder = new TempFolder();
+            string rawDir = Path.Combine(folder.Path, "bus_raw");
+
+            var mesh = new MeshData(
+                new[] { 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f },
+                new[] { 0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f },
+                new[] { 0f, 0f, 1f, 0f, 0f, 1f },
+                new[] { new[] { 0, 1, 2 } });
+            byte[] texChain = new byte[TextureMips.ChainBytes(8, 8, TextureCodec.Dxt1, 2)];
+            new Random(42).NextBytes(texChain);
+
+            using (var export = new RawVisualExport(rawDir))
+            {
+                int mIdx = export.AddMesh(mesh);
+                int tIdx = export.AddTexture(8, 8, TextureCodec.Dxt1, 2, texChain);
+                var section = new VisualSection("cabine", IdentityMatrix());
+                var material = new VisualMaterial(
+                    "Standard",
+                    new[] { 1f, 1f, 1f, 1f },
+                    new[] { new VisualTextureSlot("_MainTex", tIdx, new[] { 1f, 1f, 0f, 0f }) },
+                    2000,
+                    Array.Empty<string>(),
+                    new Dictionary<string, float>(),
+                    new Dictionary<string, float[]>(),
+                    -1);
+                var part = new VisualPart("carroceria", 0, mIdx, new[] { 0 }, IdentityMatrix(), null);
+                export.Commit(new[] { section }, new[] { part }, new[] { material });
+            }
+
+            (byte[] blob, byte[] sha, string hex) = VisualBlobCodec.PackFolder(rawDir);
+            Assert.Equal(32, sha.Length);
+            Assert.Equal(64, hex.Length);
+            Assert.Equal(sha, SHA256.HashData(blob));
+
+            LoadedVisualPackage loaded = VisualBlobCodec.UnpackToLoaded(blob);
+            Assert.Equal(0, loaded.Package.Lod);
+            Assert.Single(loaded.Meshes);
+            Assert.Equal(3, loaded.Meshes[0].VertexCount);
+            Assert.Single(loaded.Textures);
+            Assert.Equal(texChain, loaded.Textures[0]);
+
+            // Blob corrompido é rejeitado com segurança.
+            byte[] broken = (byte[])blob.Clone();
+            broken[broken.Length / 2] ^= 0xFF;
+            Assert.Throws<ContentRejectedException>(() => VisualBlobCodec.UnpackToLoaded(broken));
+            Assert.Throws<ContentRejectedException>(() => VisualBlobCodec.UnpackToLoaded(ReadOnlySpan<byte>.Empty));
+        }
+
+        [Fact]
+        public void LocalModCatalogScansMapsBusesSkinsAndCreatesLocalGameSelection()
+        {
+            using var folder = new TempFolder();
+            string mapsDir = Path.Combine(folder.Path, "mapas");
+            string busesDir = Path.Combine(folder.Path, "onibus");
+            Directory.CreateDirectory(mapsDir);
+            Directory.CreateDirectory(busesDir);
+
+            File.WriteAllText(Path.Combine(mapsDir, "Guarulhos.map.txt"), "[map]\nbaseDir=Guarulhos\n");
+            File.WriteAllText(Path.Combine(mapsDir, "CCS Beta.map.txt"), "[map]\nbaseDir=CCS\n");
+
+            File.WriteAllText(Path.Combine(busesDir, "urbanuss.ini"), "[mod]\nname=Busscar Urbanuss\nbaseDir=urbanuss\n");
+            Directory.CreateDirectory(Path.Combine(busesDir, "urbanuss", "skins"));
+            File.WriteAllBytes(Path.Combine(busesDir, "urbanuss", "preview.png"), new byte[] { 1, 2, 3, 4 });
+            File.WriteAllText(Path.Combine(busesDir, "urbanuss", "skins", "sp_trans.txt"), "[skin]\nskin001=pintura.png\n");
+            File.WriteAllBytes(Path.Combine(busesDir, "urbanuss", "skins", "pintura.png"), new byte[] { 5, 6, 7, 8 });
+
+            File.WriteAllText(Path.Combine(busesDir, "sem_skin.ini"), "[mod]\nname=Simples\nbaseDir=simples\n");
+
+            IReadOnlyList<LocalMapInfo> maps = LocalModCatalog.ScanMaps(mapsDir);
+            Assert.Equal(2, maps.Count);
+            Assert.NotNull(LocalModCatalog.FindMap(mapsDir, "guarulhos"));
+            Assert.NotNull(LocalModCatalog.FindMap(mapsDir, "CCS Beta.map.txt"));
+            Assert.Null(LocalModCatalog.FindMap(mapsDir, "Inexistente"));
+
+            IReadOnlyList<LocalBusInfo> buses = LocalModCatalog.ScanBuses(busesDir);
+            Assert.Equal(2, buses.Count);
+            LocalBusInfo urbanuss = buses.Single(b => b.Id == "urbanuss.ini");
+            Assert.Equal("Busscar Urbanuss", urbanuss.DisplayName);
+            Assert.NotNull(urbanuss.PreviewPath);
+            Assert.Equal(new[] { "sp_trans.txt" }, urbanuss.Skins);
+            Assert.NotNull(LocalModCatalog.FindSkinPreview(urbanuss, "sp_trans.txt"));
+
+            GameSelection withSkin = GameSelection.CreateLocal(maps[0], urbanuss, "sp_trans.txt");
+            Assert.Equal("urbanuss.ini", withSkin.Vehicle.VehicleId);
+            Assert.Equal("sp_trans.txt", withSkin.Vehicle.Skin);
+
+            LocalBusInfo noSkin = buses.Single(b => b.Id == "sem_skin.ini");
+            GameSelection withoutSkin = GameSelection.CreateLocal(maps[0], noSkin, null);
+            Assert.Equal("default.txt", withoutSkin.Vehicle.Skin);
+            Assert.Equal("", withoutSkin.Prefs.Single(p => p.Key == "skinDoMod").Text);
+        }
+
+        [Fact]
+        public void PrivateRoomEngineHandlesInfoHandshakeSnapshotsVisualRelayEvictionAndKick()
+        {
+            var transport = new FakeHostTransport();
+            using ServerIdentity identity = ServerIdentity.Create();
+            var engine = new PrivateRoomEngine(
+                transport,
+                identity,
+                new PrivateRoomConfig("Sala do Lucas", "CCS Beta", MaxPlayers: 4, Password: "123", SnapshotRateHz: 20),
+                nowMs: 1000);
+
+            // 1. Consulta sem conexão devolve sentinela P2P assinada.
+            byte[]? infoBytes = engine.HandleUnconnectedInfo(new InfoRequest(99u).Encode());
+            Assert.NotNull(infoBytes);
+            InfoResponse info = InfoResponse.Decode(infoBytes!);
+            Assert.True(CatalogDigest.IsPrivateRoom(info.CatalogSha256));
+            Assert.True(info.PasswordRequired);
+            Assert.Equal("Sala do Lucas", info.ServerName);
+            Assert.Equal("CCS Beta", info.MapName);
+            Assert.True(ServerIdentity.VerifyInfo(info.ServerPublicKey, info.Token, info.ProtocolVersion, info.CatalogSha256, info.Signature));
+
+            // 2. Senha errada é recusada.
+            Assert.Null(engine.AcceptConnection(1, new Hello(ProtocolLimits.Version, "Invad").Encode(), 1010));
+            engine.OnPeerConnected(1);
+            Challenge chBad = Challenge.Decode(Assert.Single(transport.OfType(1, MessageType.Challenge)));
+            byte[] wrongProof = PasswordProof.Compute(PasswordProof.DeriveKey("errada"), chBad.Nonce);
+            engine.OnPacket(1, new Join(wrongProof, new VehicleChoice("a.ini", "s.txt", 1)).Encode(), 1020);
+            Assert.True(transport.Disconnected.ContainsKey(1));
+            Assert.Equal(RejectReason.WrongPassword, Rejected.Decode(transport.Disconnected[1]!).Reason);
+
+            // 3. Jogadores 10 (Host) e 20 (Amigo) entram com qualquer ônibus local.
+            ushort id1 = JoinPeer(engine, transport, peerId: 10, "Lucas", "123", new VehicleChoice("meu_bus.ini", "skin_a.txt", 1), 1100);
+            ushort id2 = JoinPeer(engine, transport, peerId: 20, "Pedro", "123", new VehicleChoice("outro_bus.ini", "default.txt", 1), 1200);
+            Assert.Equal(2, engine.JoinedCount);
+
+            // 4. Snapshot + relógio são repassados no Tick.
+            var snap = new VehicleSnapshot(1, 100, LightFlags.LowBeam, 0, VehicleExtras.EngineOn, 0, 0,
+                new[] { new SectionPose(new Vector3(10, 0, 20), Quaternion.Identity, Vector3.UnitZ) });
+            engine.OnPacket(10, snap.Encode(), 1250);
+            engine.Tick(2300);
+            Assert.NotEmpty(transport.OfType(20, MessageType.SnapshotBatch));
+            Assert.NotEmpty(transport.OfType(20, MessageType.ServerClock));
+            Assert.Empty(transport.OfType(10, MessageType.SnapshotBatch));
+
+            // 5. Fluxo completo de oferta, pedido sob demanda e retransmissão de visual P2P em blocos.
+            transport.ClearSent();
+            var fakeBlob = new byte[VisualChunk.MaxChunkBytes * 2 + 500];
+            new Random(7).NextBytes(fakeBlob);
+            byte[] blobSha = SHA256.HashData(fakeBlob);
+
+            engine.OnPacket(10, new VisualOffer(0, blobSha, (uint)fakeBlob.Length).Encode(), 2350);
+            VisualOffer relayedOffer = VisualOffer.Decode(Assert.Single(transport.OfType(20, MessageType.VisualOffer)));
+            Assert.Equal(id1, relayedOffer.PlayerId);
+            Assert.Equal(blobSha, relayedOffer.VisualSha256);
+
+            // Amigo pede o visual → Host pede uma única vez para o dono (peer 10).
+            engine.OnPacket(20, new VisualRequest(blobSha).Encode(), 2400);
+            Assert.Single(transport.OfType(10, MessageType.VisualRequest));
+
+            // Peer 10 envia os blocos ao Host.
+            for (uint off = 0; off < fakeBlob.Length; off += VisualChunk.MaxChunkBytes)
+            {
+                int len = (int)Math.Min(VisualChunk.MaxChunkBytes, fakeBlob.Length - off);
+                var slice = new byte[len];
+                Buffer.BlockCopy(fakeBlob, (int)off, slice, 0, len);
+                engine.OnPacket(10, new VisualChunk(blobSha, off, (uint)fakeBlob.Length, slice).Encode(), 2450);
+            }
+            Assert.Equal(1, engine.CachedVisualCount);
+
+            // Host bombeia os blocos para o peer 20 respeitando CanSendReliable.
+            transport.CanSend = _ => false;
+            engine.Tick(2500);
+            Assert.Empty(transport.OfType(20, MessageType.VisualChunk));
+
+            transport.CanSend = _ => true;
+            engine.Tick(2550);
+            List<byte[]> receivedChunks = transport.OfType(20, MessageType.VisualChunk);
+            Assert.Equal(3, receivedChunks.Count);
+            byte[] reassembled = receivedChunks.SelectMany(c => VisualChunk.Decode(c).Data).ToArray();
+            Assert.Equal(fakeBlob, reassembled);
+
+            // 6. Novo amigo (peer 30) já recebe a oferta no Join e baixa direto do cache do Host sem tocar no peer 10.
+            transport.ClearSent();
+            JoinPeer(engine, transport, peerId: 30, "Maria", "123", new VehicleChoice("terceiro.ini", "default.txt", 1), 2600);
+            Assert.Single(transport.OfType(30, MessageType.VisualOffer));
+            engine.OnPacket(30, new VisualRequest(blobSha).Encode(), 2650);
+            engine.Tick(2700);
+            Assert.Empty(transport.OfType(10, MessageType.VisualRequest));
+            Assert.Equal(3, transport.OfType(30, MessageType.VisualChunk).Count);
+
+            // 7. Trocar de veículo limpa o visual antigo do cache do Host.
+            engine.OnPacket(10, new ChangeVehicle(new VehicleChoice("novo_bus.ini", "s.txt", 2)).Encode(), 2800);
+            Assert.Equal(0, engine.CachedVisualCount);
+
+            // 8. Host expulsa peer 20 e depois encerra a sala.
+            Assert.True(engine.Kick(id2));
+            Assert.Equal(RejectReason.Kicked, Rejected.Decode(transport.Disconnected[20]!).Reason);
+            Assert.Equal(2, engine.JoinedCount);
+
+            engine.Shutdown();
+            Assert.Equal(0, engine.JoinedCount);
+            Assert.Equal(RejectReason.ServerShutdown, Rejected.Decode(transport.Disconnected[30]!).Reason);
+        }
+
+        static ushort JoinPeer(PrivateRoomEngine engine, FakeHostTransport transport, int peerId, string name, string password, VehicleChoice vehicle, long nowMs)
+        {
+            Assert.Null(engine.AcceptConnection(peerId, new Hello(ProtocolLimits.Version, name).Encode(), nowMs));
+            engine.OnPeerConnected(peerId);
+            Challenge challenge = Challenge.Decode(transport.OfType(peerId, MessageType.Challenge).Last());
+            var handshake = new JoinHandshake(name, CatalogDigest.CreatePrivateRoomDigest(), password, vehicle, nowMs, engine.PublicKey);
+            byte[]? joinPacket = handshake.Receive(challenge.Encode());
+            Assert.NotNull(joinPacket);
+            engine.OnPacket(peerId, joinPacket!, nowMs + 10);
+            Welcome welcome = Welcome.Decode(transport.OfType(peerId, MessageType.Welcome).Last());
+            handshake.Receive(welcome.Encode());
+            Assert.Equal(JoinState.Joined, handshake.State);
+            return welcome.PlayerId;
+        }
+
+        static float[] IdentityMatrix() => new[]
+        {
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f,
+        };
+    }
+}

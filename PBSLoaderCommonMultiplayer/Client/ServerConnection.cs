@@ -84,6 +84,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             _server?.Send(packet, reliable ? DeliveryMethod.ReliableOrdered : DeliveryMethod.Unreliable);
         }
 
+        /// <summary>Verdadeiro quando a fila confiável do LiteNetLib tem folga para enviar mais um bloco visual P2P.</summary>
+        internal bool CanSendReliable() =>
+            _handshake.State == JoinState.Joined && !Lost && _server != null
+            && _server.GetPacketsCountInReliableQueue(0, true) < 16;
+
         internal void Poll(long nowMs)
         {
             _net.PollEvents();

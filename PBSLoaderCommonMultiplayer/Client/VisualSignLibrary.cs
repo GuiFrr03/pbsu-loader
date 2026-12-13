@@ -45,14 +45,14 @@ namespace PBSLoaderCommonMultiplayer.Client
         static readonly string[] BackCandidates = { "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "1.png" };
         static readonly string[] PlateCandidates = { "placa1.png", "placa2.png", "1.png" };
 
-        readonly ContentSession _content;
+        readonly ContentSession? _content;
         readonly FrameBudgetQueue _work;
         readonly CancellationTokenSource _closed = new();
         readonly Dictionary<string, SignEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
         string? _destRoot;
         bool _disposed;
 
-        internal VisualSignLibrary(ContentSession content, FrameBudgetQueue work)
+        internal VisualSignLibrary(ContentSession? content, FrameBudgetQueue work)
         {
             _content = content;
             _work = work;
@@ -178,7 +178,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 // Campo do mapa mod pode estar vazio em mapas nativos.
             }
 
-            if (_content.Catalog?.Map is { } map)
+            if (_content?.Catalog?.Map is { } map)
             {
                 try
                 {

@@ -25,6 +25,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly VisualSignLibrary _signs;
         readonly PuppetAudioLibrary _audio;
         readonly FrameBudgetQueue _work;
+        readonly bool _p2pNoLod;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
         readonly List<RemotePuppet> _ordered = new();
         readonly List<LodPlayerInput> _inputs = new();
@@ -32,14 +33,15 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Stopwatch _frame = new();
         bool _skippedWork;
 
-        internal PuppetDirector(RemoteRoster roster, MapAnchor anchor, ContentSession content)
+        internal PuppetDirector(RemoteRoster roster, MapAnchor anchor, ContentSession? content, string cacheRoot)
         {
             _roster = roster;
             _anchor = anchor;
+            _p2pNoLod = content == null;
             _work = new FrameBudgetQueue(Stopwatch.GetTimestamp, Stopwatch.Frequency, (_, e) =>
                 MelonLogger.Warning($"[Multiplayer] fantoche: {e.GetType().Name}: {e.Message}"));
-            _library = new VisualLibrary(content, content.ContentRoot, _work);
-            _skins = new VisualSkinLibrary(content, content.ContentRoot, _work);
+            _library = new VisualLibrary(content, cacheRoot, _work);
+            _skins = new VisualSkinLibrary(content, cacheRoot, _work);
             _signs = new VisualSignLibrary(content, _work);
             _audio = new PuppetAudioLibrary(content);
             roster.PlayerRemoved += Remove;
@@ -47,6 +49,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             roster.PlayerSignChanged += OnSignChanged;
             _nameplates.WarmUp();
         }
+
+        internal VisualLibrary Visuals => _library;
+
+        internal bool P2pNoLodMode => _p2pNoLod;
 
         internal IReadOnlyCollection<RemotePuppet> Puppets => _puppets.Values;
 
@@ -135,21 +141,40 @@ namespace PBSLoaderCommonMultiplayer.Client
                         puppet.HasReady(1),
                         puppet.HasReady(2)));
                 }
-                IReadOnlyList<LodDecision> decisions = LodPolicy.Evaluate(_inputs, LodSettings);
-                for (int i = 0; i < decisions.Count; i++)
+                if (_p2pNoLod)
                 {
-                    RemotePuppet puppet = _ordered[i];
-                    LodDecision decision = decisions[i];
-                    for (int lod = 0; lod <= 2; lod++)
+                    // Em sala privada P2P não há LOD1/LOD2: cada ônibus remoto aparece direto em detalhe total (LOD0).
+                    foreach (RemotePuppet puppet in _ordered)
                     {
-                        if (decision.WantsLod(lod)) _library.Request(puppet.Entry(lod), nowMs);
+                        DisplayLod desired = puppet.DistanceToCamera is float d && float.IsFinite(d) && d <= 500f
+                            ? DisplayLod.Lod0
+                            : DisplayLod.Hidden;
+                        DisplayLod effective = desired == DisplayLod.Hidden
+                            ? DisplayLod.Hidden
+                            : (puppet.HasReady(0) ? DisplayLod.Lod0 : DisplayLod.Placeholder);
+                        var decision = new LodDecision(puppet.Player.Id, desired, effective, false, false, false);
+                        if (desired != DisplayLod.Hidden) _signs.Request(puppet.Sign);
+                        puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected);
                     }
-                    if (decision.DesiredDisplay != DisplayLod.Hidden)
+                }
+                else
+                {
+                    IReadOnlyList<LodDecision> decisions = LodPolicy.Evaluate(_inputs, LodSettings);
+                    for (int i = 0; i < decisions.Count; i++)
                     {
-                        _skins.Request(puppet.Skin, nowMs);
-                        _signs.Request(puppet.Sign);
+                        RemotePuppet puppet = _ordered[i];
+                        LodDecision decision = decisions[i];
+                        for (int lod = 0; lod <= 2; lod++)
+                        {
+                            if (decision.WantsLod(lod)) _library.Request(puppet.Entry(lod), nowMs);
+                        }
+                        if (decision.DesiredDisplay != DisplayLod.Hidden)
+                        {
+                            _skins.Request(puppet.Skin, nowMs);
+                            _signs.Request(puppet.Sign);
+                        }
+                        puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected);
                     }
-                    puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected);
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
             }
@@ -180,7 +205,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 puppet.Dispose();
             }
             string vehicleId = player.Vehicle.VehicleId;
-            VisualEntry[] entries = { _library.For(vehicleId, 0), _library.For(vehicleId, 1), _library.For(vehicleId, 2) };
+            VisualEntry[] entries = _p2pNoLod
+                ? new[] { _library.ForP2p(player.Id, vehicleId), _library.For(vehicleId, 1), _library.For(vehicleId, 2) }
+                : new[] { _library.For(vehicleId, 0), _library.For(vehicleId, 1), _library.For(vehicleId, 2) };
             SkinEntry skin = _skins.For(vehicleId, player.Vehicle.Skin);
             SignEntry sign = _signs.For(player.Sign);
             _puppets[player.Id] = new RemotePuppet(player, entries, skin, sign, _audio, _anchor, _work);
@@ -198,6 +225,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             if (!_puppets.Remove(player.Id, out RemotePuppet? puppet)) return;
             puppet.Dispose();
+            if (_p2pNoLod) _library.ReleaseP2pKey(VisualLibrary.P2pKey(player.Id, player.Vehicle.VehicleId));
         }
 
         public void Dispose()

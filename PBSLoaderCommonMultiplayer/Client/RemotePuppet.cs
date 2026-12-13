@@ -74,7 +74,9 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal RemotePlayer Player => _player;
 
-        internal VisualEntry Visual => _entries[2];
+        internal VisualEntry Visual => _entries[2].State == VisualState.Unavailable && _entries[0].State != VisualState.Unavailable
+            ? _entries[0]
+            : _entries[2];
 
         internal SkinEntry? Skin => _skin;
 

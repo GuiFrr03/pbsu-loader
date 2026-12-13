@@ -181,8 +181,13 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Barra("Progresso", () => StateOf(SelectedVehicle!)!.Progress, () => Progress(StateOf(SelectedVehicle!)!))
                 .Botoes(("Cancelar download", () => ContentSession.CancelDownload(StateOf(SelectedVehicle!)!)))
                 .FimSe()
-                .Secao("Opções do veículo")
-                .Abas(() => PrefBool("usarCambioManual", false) ? 1 : 0, i => SetPrefBool("usarCambioManual", i == 1), () => "Automático", () => "Manual")
+                .Secao("Opções do veículo");
+            AddVehicleOptions(details);
+        }
+
+        internal static void AddVehicleOptions(Painel details)
+        {
+            details.Abas(() => PrefBool("usarCambioManual", false) ? 1 : 0, i => SetPrefBool("usarCambioManual", i == 1), () => "Automático", () => "Manual")
                 .Chave("Pedal de embreagem", () => PrefBool("usarEmbreagem", false), v => SetPrefBool("usarEmbreagem", v))
                 .Chave("Iniciar com motor ligado", () => PrefBool("iniciarLigado", true), v => SetPrefBool("iniciarLigado", v))
                 .Chave("Freio de estacionamento", () => PrefBool("freioEstacionamento", true), v => SetPrefBool("freioEstacionamento", v))

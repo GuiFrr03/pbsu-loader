@@ -4,6 +4,8 @@ using System.Linq;
 using MelonLoader;
 using MelonLoader.Utils;
 using PBSLoaderCommonInterface;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using PBSLoaderCommonUtils.Partida;
@@ -35,13 +37,14 @@ namespace PBSLoaderCommonMultiplayer.Client
                 "Volume de 0 a 100 para motor, portas e sinais sonoros dos ônibus de outros jogadores (0 desliga).");
             _directoryUrl = preferences.CreateEntry("UrlDiretorio", DirectoryProtocol.DefaultDirectoryUrl, "URL do diretório público",
                 "Endereço HTTP/HTTPS da lista pública de servidores (deixe vazio para desativar).");
-            Servers = new ServerScreen(Trust, OpenContent, () => _directoryUrl.Value);
+            Servers = new ServerScreen(Trust, OpenContent, () => _directoryUrl.Value, () => PrivateRooms!.OpenCreateRoom());
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
-            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Skins.Abrir());
-            Players = new PlayersPanel(() => Join.Game, _animateLoading, OpenInSessionVehicleSwitch);
+            PrivateRooms = new PrivateRoomScreens(() => Servers.PlayerName, () => Servers.Password, () => Servers.Screen.Abrir(), EnterPrivateLine, SwitchPrivateVehicle);
+            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, ReopenVehicleSelection, modRoot, ContentRoot);
+            Players = new PlayersPanel(() => Join.Game, _animateLoading, OpenInSessionVehicleSwitch, () => Join.ActiveHost);
             Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle());
             Community = new CommunityPrompt();
-            Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
+            Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Servidores ou sala privada com amigos", Servers.Open, 10);
             PainelMods.Nome(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", Icones.Globo);
             PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Trocar ônibus / pintura", OpenInSessionVehicleSwitch,
                 "Troca de ônibus ou pintura sem sair do servidor atual");
@@ -59,6 +62,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal ServerScreen Servers { get; }
 
         internal ContentScreens Content { get; }
+
+        internal PrivateRoomScreens PrivateRooms { get; }
 
         internal JoinFlow Join { get; }
 
@@ -82,6 +87,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (Content.Skins.Aberta) Content.Skins.Fechar();
                 if (Content.Vehicles.Aberta) Content.Vehicles.Fechar();
             }
+            if (PrivateRooms.InSessionMode && !Join.Joined)
+            {
+                PrivateRooms.CloseAll();
+            }
             if (Join.Game == null) return;
             PuppetDirector puppets = Join.Game.Puppets;
             puppets.Animate = _animateLoading.Value;
@@ -91,11 +100,37 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };
         }
 
+        void ReopenVehicleSelection(bool wasPrivate)
+        {
+            if (wasPrivate) PrivateRooms.Buses.Abrir();
+            else Content.Skins.Abrir();
+        }
+
         void OpenInSessionVehicleSwitch()
         {
-            if (_session == null || !Join.Joined) return;
+            if (!Join.Joined) return;
+            if (Join.IsPrivateRoom && Join.PrivateMap != null)
+            {
+                PrivateRooms.OpenInSessionSwitch(Join.PrivateMap);
+                return;
+            }
+            if (_session == null) return;
             Content.InSessionMode = true;
             Content.Vehicles.Abrir();
+        }
+
+        string? EnterPrivateLine(PrivateRoomTarget target, LocalMapInfo map, LocalBusInfo bus, string? skin)
+        {
+            string? error = Join.OpenPrivateLineScreen(target, map, bus, skin);
+            if (error == null) Servers.Screen.Fechar();
+            return error;
+        }
+
+        string? SwitchPrivateVehicle(LocalMapInfo map, LocalBusInfo bus, string? skin)
+        {
+            string? error = Join.SwitchLocalVehicle(map, bus, skin);
+            if (error == null) Players.Close();
+            return error;
         }
 
         string? EnterLine(ContentRow vehicle, string? skin)
@@ -131,6 +166,23 @@ namespace PBSLoaderCommonMultiplayer.Client
                 TrustCheck check = Trust.Check(server.Address.ToString(), server.Info.ServerPublicKey);
                 if (check.Outcome == TrustOutcome.Mismatch) return;
                 if (check.Outcome == TrustOutcome.FirstUse) Trust.Trust(server.Address.ToString(), server.Info.ServerPublicKey);
+
+                // Sala privada P2P: sem catálogo HTTP — usa mapa local + qualquer ônibus instalado do jogador.
+                if (server.Info.CatalogSha256 is byte[] digest && CatalogDigest.IsPrivateRoom(digest))
+                {
+                    LocalMapInfo? localMap = LocalModCatalog.FindMap(Caminhos.ModsDeMapas, server.Info.MapName);
+                    if (localMap == null)
+                    {
+                        PBSLoaderCommonUtils.Interface.Avisos.Notificar(
+                            PBSLoaderCommonMultiplayerMod.ModName, "p2p-mapa",
+                            PBSLoaderCommonUtils.Interface.Gravidade.Aviso,
+                            "Mapa não encontrado",
+                            $"Instale o mapa \"{server.Info.MapName}\" na pasta de mapas para entrar nesta sala privada.");
+                        return;
+                    }
+                    PrivateRooms.OpenJoin(server, localMap);
+                    return;
+                }
             }
             if (_session == null || !_session.Matches(server) || _session.CatalogError != null)
             {
@@ -151,6 +203,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             Dock.Dispose();
             Join.Dispose();
+            PrivateRooms.Dispose();
             _session?.Dispose();
             Servers.Dispose();
         }

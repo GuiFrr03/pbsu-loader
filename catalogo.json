@@ -61,7 +61,7 @@
       "id": "PBSLoaderCommonMultiplayer",
       "nome": "PBSLoaderCommonMultiplayer",
       "autor": "nzrn",
-      "descricao": "Multiplayer dedicado para ônibus clássicos: lista de servidores com descoberta na rede local e identidade criptográfica (TOFU), download isolado de mapa e ônibus com retomada, sincronização em tempo real com LOD progressivo (LOD2/LOD1/LOD0) e cache visual LRU.",
+      "descricao": "Multiplayer para ônibus clássicos: servidores dedicados (lista pública, favoritos, LAN e identidade TOFU) e Salas Privadas P2P (LAN / Radmin / Hamachi) sem servidor manual e sem lista estática de mods.",
       "estado": "testado",
       "repo": "Sebola3461/pbsu-loader",
       "tag": "pbsloadercommonmultiplayer-v",

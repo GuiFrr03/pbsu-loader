@@ -27,23 +27,37 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         readonly Func<string> _playerName;
         readonly Func<string?> _password;
-        readonly Action _reopenVehicles;
+        readonly Action<bool> _reopenVehicles;
+        readonly string _modRoot;
+        readonly string _contentRoot;
         ContentSession? _session;
+        PrivateRoomTarget? _privateTarget;
+        LocalMapInfo? _privateMap;
+        PrivateRoomHost? _activeHost;
         ServerConnection? _connection;
         SessionClient? _game;
         Action<bool>? _respond;
         bool _reopenOnMenu;
+        bool _reopenPrivateOnMenu;
         bool _recoveryChecked;
 
-        internal JoinFlow(Func<string> playerName, Func<string?> password, Action reopenVehicles)
+        internal JoinFlow(Func<string> playerName, Func<string?> password, Action<bool> reopenVehicles, string modRoot, string contentRoot)
         {
             _playerName = playerName;
             _password = password;
             _reopenVehicles = reopenVehicles;
+            _modRoot = modRoot;
+            _contentRoot = contentRoot;
             Sdk.FaseMudou += OnPhaseChanged;
         }
 
         internal bool Joined => _connection is { Lost: false } c && c.Handshake.State == JoinState.Joined;
+
+        internal bool IsPrivateRoom => _privateTarget != null;
+
+        internal LocalMapInfo? PrivateMap => _privateMap;
+
+        internal PrivateRoomHost? ActiveHost => _activeHost;
 
         internal ServerConnection? Connection => _connection;
 
@@ -75,10 +89,74 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             Leave(null);
             _session = session;
+            _privateTarget = null;
+            _privateMap = null;
             LastMessage = null;
             GameRedirect.Apply(selection);
             Selecao.FluxoDaLinha(PBSLoaderCommonMultiplayerMod.ModName, "Entrar no servidor", Enter, BackToVehicles, ServerScreen.Steps, 3);
             SceneManager.LoadScene(LineScene);
+            return null;
+        }
+
+        /// <summary>
+        /// Abre a tela de linha do jogo para uma sala privada P2P (host ou convidado) usando mapa e ônibus locais do
+        /// próprio jogador, sem catálogo estático nem download HTTP.
+        /// </summary>
+        internal string? OpenPrivateLineScreen(PrivateRoomTarget target, LocalMapInfo map, LocalBusInfo bus, string? skinName = null)
+        {
+            if (!target.IsHost && target.GuestEndPoint == null)
+                return "Endereço da sala privada não foi resolvido.";
+            GameSelection selection;
+            try
+            {
+                selection = GameSelection.CreateLocal(map, bus, skinName);
+            }
+            catch (ContentRejectedException e)
+            {
+                MelonLogger.Warning($"[Multiplayer] escolha P2P recusada: {e.Message}");
+                return "O mapa, ônibus ou pintura escolhido tem um nome que o jogo não aceita.";
+            }
+            if (!File.Exists(Path.Combine(map.MapsFolder, map.MapFile)) || !File.Exists(Path.Combine(bus.BusesFolder, bus.Id)))
+                return "O mapa ou o ônibus não foi encontrado nas suas pastas de mods.";
+
+            Leave(null);
+            _session = null;
+            _privateTarget = target;
+            _privateMap = map;
+            LastMessage = null;
+            GameRedirect.Apply(selection);
+            string button = target.IsHost ? "Criar sala e entrar" : "Entrar na sala";
+            Selecao.FluxoDaLinha(PBSLoaderCommonMultiplayerMod.ModName, button, Enter, BackToVehicles, ServerScreen.Steps, 3);
+            SceneManager.LoadScene(LineScene);
+            return null;
+        }
+
+        /// <summary>Troca de ônibus/pintura local dentro de uma sala privada P2P sem fechar a sala nem desconectar.</summary>
+        internal string? SwitchLocalVehicle(LocalMapInfo map, LocalBusInfo bus, string? skinName = null)
+        {
+            if (_game == null || !Joined || _privateTarget == null) return "Você não está em uma sala privada ativa.";
+            GameSelection selection;
+            try
+            {
+                selection = GameSelection.CreateLocal(map, bus, skinName);
+            }
+            catch (ContentRejectedException e)
+            {
+                MelonLogger.Warning($"[Multiplayer] troca P2P recusada: {e.Message}");
+                return "O ônibus ou pintura escolhido tem um nome que o jogo não aceita.";
+            }
+            if (!File.Exists(Path.Combine(bus.BusesFolder, bus.Id)))
+                return "O ônibus escolhido não foi encontrado na sua pasta de mods.";
+
+            LastMessage = null;
+            GameRedirect.SwitchVehicle(selection);
+            _game.PrepareForVehicleSwitch(selection.Vehicle);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            UnityEngine.Resources.UnloadUnusedAssets();
+            Il2Cpp.ProtonConstantes.CarregaMapaAgora();
+            Notify("Trocando ônibus", $"Carregando {bus.DisplayName} sem sair da sala…");
             return null;
         }
 
@@ -124,27 +202,69 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void Enter(Action<bool> respond)
         {
             ContentSession? session = _session;
+            PrivateRoomTarget? privateTarget = _privateTarget;
             GameSelection? selection = GameRedirect.Selection;
-            if (session == null || selection == null)
+            if ((session == null && privateTarget == null) || selection == null)
             {
                 Refuse(respond, "A sessão foi encerrada; volte e escolha o ônibus de novo.");
                 return;
             }
             try
             {
-                var handshake = new JoinHandshake(_playerName(), session.CatalogDigest.ToArray(), _password(), selection.Vehicle,
-                    Clock.ElapsedMilliseconds, session.ServerPublicKey.ToArray());
                 _game?.Dispose();
                 _game = null;
                 _connection?.Dispose();
                 _connection = null;
-                _connection = new ServerConnection(session.EndPoint, handshake);
+                _activeHost?.Dispose();
+                _activeHost = null;
+
+                System.Net.IPEndPoint endPoint;
+                byte[] digest;
+                byte[]? expectedKey;
+                string? password;
+                string logTarget;
+
+                if (privateTarget != null)
+                {
+                    digest = CatalogDigest.CreatePrivateRoomDigest();
+                    if (privateTarget.IsHost)
+                    {
+                        _activeHost = PrivateRoomHost.Start(privateTarget.HostConfig!, privateTarget.HostPort, _modRoot, Clock.ElapsedMilliseconds);
+                        endPoint = _activeHost.LoopbackEndPoint;
+                        expectedKey = _activeHost.PublicKey;
+                        password = privateTarget.Password;
+                        logTarget = $"sala privada (host :{privateTarget.HostPort})";
+                    }
+                    else
+                    {
+                        endPoint = privateTarget.GuestEndPoint!;
+                        expectedKey = privateTarget.ExpectedPublicKey;
+                        password = privateTarget.Password ?? _password();
+                        logTarget = $"sala privada ({endPoint})";
+                    }
+                }
+                else
+                {
+                    endPoint = session!.EndPoint;
+                    digest = session.CatalogDigest.ToArray();
+                    expectedKey = session.ServerPublicKey.ToArray();
+                    password = _password();
+                    logTarget = session.Server.Address.ToString();
+                }
+
+                var handshake = new JoinHandshake(_playerName(), digest, password, selection.Vehicle, Clock.ElapsedMilliseconds, expectedKey);
+                _connection = new ServerConnection(endPoint, handshake);
                 _respond = respond;
-                MelonLogger.Msg($"[Multiplayer] entrando em {session.Server.Address}");
+                MelonLogger.Msg($"[Multiplayer] entrando em {logTarget}");
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException)
             {
-                Refuse(respond, e is ArgumentException ? "Nome de jogador inválido. Volte e confira o nome na tela de servidores." : "Não deu para abrir a rede.");
+                _activeHost?.Dispose();
+                _activeHost = null;
+                string msg = e is ArgumentException
+                    ? "Nome de jogador inválido. Volte e confira o nome na tela de servidores."
+                    : (string.IsNullOrWhiteSpace(e.Message) ? "Não deu para abrir a rede." : e.Message);
+                Refuse(respond, msg);
             }
         }
 
@@ -159,13 +279,15 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             RecoverOnce();
             GameRedirect.Reapply();
+            long nowMs = Clock.ElapsedMilliseconds;
+            _activeHost?.Tick(nowMs);
             ServerConnection? connection = _connection;
             if (connection == null) return;
-            connection.Poll(Clock.ElapsedMilliseconds);
+            connection.Poll(nowMs);
             JoinHandshake handshake = connection.Handshake;
             if (_respond != null && handshake.Finished) Answer(connection, handshake);
             else if (connection.Lost) LoseConnection(connection);
-            else _game?.Tick(Clock.ElapsedMilliseconds);
+            else _game?.Tick(nowMs);
         }
 
         // As MepPrefs só podem ser lidas e gravadas depois que o jogo as inicializa.
@@ -184,8 +306,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (handshake.State == JoinState.Joined && gameError == null)
             {
                 LastMessage = null;
-                MelonLogger.Msg($"[Multiplayer] entrou em {_session?.Server.Address} como {handshake.Welcome!.PlayerId}, com {handshake.Welcome.Players.Count} outro(s)");
-                Notify("Conectado", $"Você entrou no servidor. Outros jogadores: {handshake.Welcome.Players.Count}.");
+                string where = _privateTarget != null ? _privateTarget.DisplayName : (_session?.Server.Address.ToString() ?? "servidor");
+                MelonLogger.Msg($"[Multiplayer] entrou em {where} como {handshake.Welcome!.PlayerId}, com {handshake.Welcome.Players.Count} outro(s)");
+                string title = _activeHost != null ? "Sala privada aberta" : "Conectado";
+                string body = _activeHost != null
+                    ? $"Sala \"{_activeHost.Config.RoomName}\" ativa na porta {_activeHost.Port}. Aperte {PlayersPanel.Shortcut} para copiar o endereço."
+                    : $"Você entrou em {where}. Outros jogadores: {handshake.Welcome.Players.Count}.";
+                Notify(title, body);
                 respond(true);
                 return;
             }
@@ -201,11 +328,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             GameSelection? selection = GameRedirect.Selection;
             ContentSession? session = _session;
-            if (selection == null || session == null) return "A sessão foi encerrada; volte e escolha o ônibus de novo.";
+            if (selection == null || (session == null && _privateTarget == null)) return "A sessão foi encerrada; volte e escolha o ônibus de novo.";
             try
             {
-                session.ClearPreviews();
-                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds, session);
+                session?.ClearPreviews();
+                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds, session, _contentRoot);
                 return null;
             }
             catch (InvalidOperationException e)
@@ -226,6 +353,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void BackToVehicles()
         {
+            _reopenPrivateOnMenu = _privateTarget != null;
             Leave(null);
             _reopenOnMenu = true;
             SceneManager.LoadScene(MenuSceneIndex);
@@ -234,20 +362,26 @@ namespace PBSLoaderCommonMultiplayer.Client
         void OnPhaseChanged(Fase phase)
         {
             if (phase != Fase.Menu) return;
-            if (GameRedirect.Active || _connection != null) Leave(null);
+            if (GameRedirect.Active || _connection != null || _activeHost != null) Leave(null);
             if (!_reopenOnMenu) return;
             _reopenOnMenu = false;
-            _reopenVehicles();
+            bool wasPrivate = _reopenPrivateOnMenu;
+            _reopenPrivateOnMenu = false;
+            _reopenVehicles(wasPrivate);
         }
 
         /// <summary>Fecha a conexão e devolve escolhas e pastas ao jogador.</summary>
         internal void Leave(string? message)
         {
-            if (_connection != null) MelonLogger.Msg("[Multiplayer] saindo do servidor");
+            if (_connection != null || _activeHost != null) MelonLogger.Msg("[Multiplayer] saindo da sessão");
             _game?.Dispose();
             _game = null;
             _connection?.Dispose();
             _connection = null;
+            _activeHost?.Dispose();
+            _activeHost = null;
+            _privateTarget = null;
+            _privateMap = null;
             _respond?.Invoke(false);
             _respond = null;
             if (GameRedirect.Active) GameRedirect.Restore();

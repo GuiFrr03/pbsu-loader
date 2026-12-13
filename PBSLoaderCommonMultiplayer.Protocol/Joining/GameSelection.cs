@@ -72,6 +72,39 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
             return new GameSelection(AsGameFolder(mapRoot), AsGameFolder(busRoot), new VehicleChoice(vehicle.Id, chosen, 1), prefs);
         }
 
+        /// <summary>
+        /// Monta a escolha para sala privada P2P diretamente das pastas de mods locais do jogador (sem catálogo estático).
+        /// Quando o ônibus não possui arquivo de pintura <c>.txt</c>, grava <c>skinDoMod=""</c> e anuncia <c>default.txt</c>
+        /// no protocolo.
+        /// </summary>
+        public static GameSelection CreateLocal(LocalMapInfo map, LocalBusInfo bus, string? skin)
+        {
+            RequireFile(map.MapFile, MapFileSuffix, "map file");
+            RequireFile(bus.Id, BusFileSuffix, "vehicle id");
+            if (!TextRules.IsValidIdentifier(bus.Id)) throw new ContentRejectedException("identifier too long");
+
+            string? chosen = skin;
+            if (string.IsNullOrWhiteSpace(chosen))
+                chosen = bus.Skins.Count > 0 ? bus.Skins[0] : null;
+            if (chosen != null)
+            {
+                RequireFile(chosen, SkinFileSuffix, "skin");
+                if (!TextRules.IsValidIdentifier(chosen)) throw new ContentRejectedException("identifier too long");
+            }
+
+            string wireSkin = chosen ?? "default.txt";
+            var prefs = new[]
+            {
+                new GamePref("mapa", "ModMap", null),
+                new GamePref("mapamod", map.MapFile, null),
+                new GamePref("ehModMapa", null, 1),
+                new GamePref("onibusDaPasta", bus.Id, null),
+                new GamePref("usarModBus", null, 1),
+                new GamePref("skinDoMod", chosen ?? "", null),
+            };
+            return new GameSelection(AsGameFolder(map.MapsFolder), AsGameFolder(bus.BusesFolder), new VehicleChoice(bus.Id, wireSkin, 1), prefs);
+        }
+
         static void RequireFile(string name, string suffix, string what)
         {
             if (!TextRules.IsSafeFileName(name) || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || name.Length == suffix.Length)
