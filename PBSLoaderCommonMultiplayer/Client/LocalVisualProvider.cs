@@ -28,7 +28,8 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         const float CaptureSettleSeconds = 1.8f;
         const int P2pMaxTextureSize = 1024;
-        const int MaxUploadChunksPerTick = 4;
+        const int SendChunkBytes = 8 * 1024;
+        const int MaxUploadChunksPerTick = 2;
         const long CacheQuotaBytes = 2L << 30;
 
         sealed class DownloadState
@@ -102,12 +103,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             _uploadOffset = 0;
         }
 
-        internal void Tick(int captureGeneration, float timeSeconds)
+        internal void Tick(int captureGeneration, bool vehicleAnnounced, float timeSeconds)
         {
             if (_disposed) return;
-            TickLocalCapture(captureGeneration, timeSeconds);
+            TickLocalCapture(captureGeneration, vehicleAnnounced, timeSeconds);
             TickUpload();
             TickUnpacking();
+            TickEnsureInjected();
         }
 
         internal void HandleOffer(VisualOffer offer)
@@ -181,10 +183,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             byte[] completed = dl.Buffer;
             string savePath = BlobPath(hex);
+            MelonLogger.Msg($"[Multiplayer] P2P: visual {hex.Substring(0, 12)} recebido ({completed.Length / 1024} KB); abrindo…");
             StartUnpackFromBytes(hex, completed, savePath);
         }
 
-        void TickLocalCapture(int captureGeneration, float timeSeconds)
+        void TickLocalCapture(int captureGeneration, bool vehicleAnnounced, float timeSeconds)
         {
             if (_prepareTask != null)
             {
@@ -208,7 +211,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 return;
             }
 
-            if (Sdk.Fase != Fase.Dirigindo || captureGeneration <= 0 || captureGeneration == _capturedGeneration) return;
+            if (Sdk.Fase != Fase.Dirigindo || !vehicleAnnounced || captureGeneration <= 0 || captureGeneration == _capturedGeneration) return;
             if (Veiculo.Raiz == null || Veiculo.Raiz.WasCollected) return;
 
             if (_seenGeneration != captureGeneration)
@@ -302,14 +305,18 @@ namespace PBSLoaderCommonMultiplayer.Client
             int sent = 0;
             while (sent < MaxUploadChunksPerTick && _uploadOffset < _localBlob.Length && _connection.CanSendReliable())
             {
-                int len = (int)Math.Min(VisualChunk.MaxChunkBytes, _localBlob.Length - _uploadOffset);
+                int len = (int)Math.Min(SendChunkBytes, _localBlob.Length - _uploadOffset);
                 var slice = new byte[len];
                 Buffer.BlockCopy(_localBlob, (int)_uploadOffset, slice, 0, len);
                 _connection.Send(new VisualChunk(_localSha, _uploadOffset, (uint)_localBlob.Length, slice).Encode(), reliable: true);
                 _uploadOffset += (uint)len;
                 sent++;
             }
-            if (_uploadOffset >= _localBlob.Length) _uploading = false;
+            if (_uploadOffset >= _localBlob.Length)
+            {
+                _uploading = false;
+                MelonLogger.Msg($"[Multiplayer] P2P: envio do seu ônibus concluído ({_localBlob.Length / 1024} KB)");
+            }
         }
 
         void StartUnpackFromDisk(string hex, byte[] expectedSha, string path)
@@ -388,9 +395,32 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
+        void TickEnsureInjected()
+        {
+            if (_playerVisuals.Count == 0) return;
+            // Autorrecuperação: se o fantoche foi recriado (ex.: mudança de seções após oferta) e o visual já está no cache, reinjeta.
+            foreach (KeyValuePair<ushort, (string ShaHex, string VehicleId)> kv in _playerVisuals)
+            {
+                if (_downloads.ContainsKey(kv.Value.ShaHex) || _unpacking.ContainsKey(kv.Value.ShaHex)) continue;
+                VisualEntry entry = _puppets.Visuals.ForP2p(kv.Key, kv.Value.VehicleId);
+                if (entry.State != VisualState.Idle) continue;
+                string cachedPath = BlobPath(kv.Value.ShaHex);
+                if (!File.Exists(cachedPath)) continue;
+                StartUnpackFromDisk(kv.Value.ShaHex, Convert.FromHexString(kv.Value.ShaHex), cachedPath);
+            }
+        }
+
         void OnPlayerRemoved(RemotePlayer player) => _playerVisuals.Remove(player.Id);
 
-        void OnPlayerVehicleChanged(RemotePlayer player) => _playerVisuals.Remove(player.Id);
+        void OnPlayerVehicleChanged(RemotePlayer player)
+        {
+            // Se o veículo mudou de fato (outro .ini), descarta a associação; se foi só atualização de SectionCount do mesmo ônibus, preserva.
+            if (_playerVisuals.TryGetValue(player.Id, out (string ShaHex, string VehicleId) current)
+                && !string.Equals(current.VehicleId, player.Vehicle.VehicleId, StringComparison.OrdinalIgnoreCase))
+            {
+                _playerVisuals.Remove(player.Id);
+            }
+        }
 
         string BlobPath(string shaHex) => Path.Combine(_cacheDir, shaHex + ".p2pvis");
 

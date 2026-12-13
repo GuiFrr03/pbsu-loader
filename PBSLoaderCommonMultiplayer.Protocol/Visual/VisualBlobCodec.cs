@@ -67,7 +67,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             }
 
             using var compressed = new MemoryStream();
-            using (var brotli = new BrotliStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+            using (var brotli = new BrotliStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
             {
                 raw.Position = 0;
                 raw.CopyTo(brotli);

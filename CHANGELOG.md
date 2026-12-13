@@ -2,6 +2,17 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.6.2 (2026-12-13)
+
+Correção no carregamento do veículo de convidados na Sala Privada P2P e estabilidade no Radmin VPN:
+
+- **Ordem de anúncio e preservação do visual P2P (`SessionClient` / `PrivateRoomEngine` / `LocalVisualProvider`):**
+  - Garante que `Announce(sections)` (`ChangeVehicle`) sempre seja enviado **antes** da captura/oferta do visual P2P (`VisualOffer`).
+  - `PrivateRoomEngine` ignora `ChangeVehicle` idêntico (ônibus de 1 seção reanunciando o mesmo veículo pós-spawn) sem destruir o fantoche nem descartar o visual.
+  - `LocalVisualProvider` preserva o mapeamento do visual quando só o número de seções muda e reinjeta automaticamente do cache em disco se o fantoche for recriado — corrigindo o caso em que o host recebia o pacote do amigo mas o modelo ficava no holograma.
+- **Transferência mais estável em VPN (`VisualBlobCodec` / `PrivateRoomEngine` / `LocalVisualProvider` / `ServerConnection` / `PrivateRoomHost`):** compressão `Brotli` em `CompressionLevel.Optimal` (pacotes menores em background), blocos de `8 KB` (2 por tick, fila confiável limitada a 8 pacotes) para não saturar a janela confiável do LiteNetLib no Radmin/Hamachi, e logs claros de conclusão de envio/recebimento.
+- **Proteção contra nulo no `PlayersPanel`:** evita `NullReferenceException` no painel `Ctrl+Alt+J` no instante em que o host fecha a sala privada.
+
 ## mp-servidor 0.6.3 (2026-12-13)
 
 Correção no tráfego AI quando o semáforo abre para o verde (sem necessidade de atualizar o cliente):

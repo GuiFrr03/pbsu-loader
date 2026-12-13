@@ -87,7 +87,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Verdadeiro quando a fila confiável do LiteNetLib tem folga para enviar mais um bloco visual P2P.</summary>
         internal bool CanSendReliable() =>
             _handshake.State == JoinState.Joined && !Lost && _server != null
-            && _server.GetPacketsCountInReliableQueue(0, true) < 16;
+            && _server.GetPacketsCountInReliableQueue(0, true) < 8;
 
         internal void Poll(long nowMs)
         {

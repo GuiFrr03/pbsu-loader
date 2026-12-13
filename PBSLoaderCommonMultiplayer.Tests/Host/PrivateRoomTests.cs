@@ -252,26 +252,32 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
             }
             Assert.Equal(1, engine.CachedVisualCount);
 
-            // Host bombeia os blocos para o peer 20 respeitando CanSendReliable.
+            // Host bombeia os blocos de 8 KB para o peer 20 respeitando CanSendReliable (2 blocos por tick).
             transport.CanSend = _ => false;
             engine.Tick(2500);
             Assert.Empty(transport.OfType(20, MessageType.VisualChunk));
 
             transport.CanSend = _ => true;
-            engine.Tick(2550);
+            for (int t = 0; t < 5; t++) engine.Tick(2550 + t * 50);
             List<byte[]> receivedChunks = transport.OfType(20, MessageType.VisualChunk);
-            Assert.Equal(3, receivedChunks.Count);
+            Assert.Equal(5, receivedChunks.Count);
             byte[] reassembled = receivedChunks.SelectMany(c => VisualChunk.Decode(c).Data).ToArray();
             Assert.Equal(fakeBlob, reassembled);
+
+            // Reanúncio idêntico de veículo (1 seção após spawn) não envia VehicleChanged redundante nem limpa o visual.
+            transport.ClearSent();
+            engine.OnPacket(10, new ChangeVehicle(new VehicleChoice("meu_bus.ini", "skin_a.txt", 1)).Encode(), 2590);
+            Assert.Empty(transport.OfType(20, MessageType.VehicleChanged));
+            Assert.Equal(1, engine.CachedVisualCount);
 
             // 6. Novo amigo (peer 30) já recebe a oferta no Join e baixa direto do cache do Host sem tocar no peer 10.
             transport.ClearSent();
             JoinPeer(engine, transport, peerId: 30, "Maria", "123", new VehicleChoice("terceiro.ini", "default.txt", 1), 2600);
             Assert.Single(transport.OfType(30, MessageType.VisualOffer));
             engine.OnPacket(30, new VisualRequest(blobSha).Encode(), 2650);
-            engine.Tick(2700);
+            for (int t = 0; t < 5; t++) engine.Tick(2700 + t * 50);
             Assert.Empty(transport.OfType(10, MessageType.VisualRequest));
-            Assert.Equal(3, transport.OfType(30, MessageType.VisualChunk).Count);
+            Assert.Equal(5, transport.OfType(30, MessageType.VisualChunk).Count);
 
             // 7. Trocar de veículo limpa o visual antigo do cache do Host.
             engine.OnPacket(10, new ChangeVehicle(new VehicleChoice("novo_bus.ini", "s.txt", 2)).Encode(), 2800);

@@ -26,15 +26,15 @@ namespace PBSLoaderCommonMultiplayer.Client
             _panel.Texto(Summary)
                 .Se(() => _activeHost() != null)
                 .Secao("Sala privada (Host)")
-                .Valor("Sala", () => _activeHost()!.Config.RoomName)
+                .Valor("Sala", () => _activeHost()?.Config.RoomName ?? "—")
                 .Valor("Endereço", HostAddressText)
                 .Botoes(("Copiar endereço", CopyHostAddress))
                 .FimSe()
                 .Se(() => _game() is { IsPrivateRoom: true })
-                .Texto(() => $"Visual P2P: {_game()!.LocalVisualStatus}")
+                .Texto(() => $"Visual P2P: {_game()?.LocalVisualStatus ?? "—"}")
                 .FimSe()
                 .Se(() => _game() != null)
-                .Texto(() => _game()!.IsLocalProtected
+                .Texto(() => _game()?.IsLocalProtected == true
                     ? "Proteção anti-colisão ativa (spawn / reposicionamento)."
                     : "Colisões ativas com outros jogadores.")
                 .Botoes(("Trocar ônibus / pintura", () =>

@@ -35,7 +35,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
     {
         const long AuthTimeoutMs = 10_000;
         const long ClockIntervalMs = 1_000;
-        const int MaxChunksPerPeerPerTick = 4;
+        const int SendChunkBytes = 8 * 1024;
+        const int MaxChunksPerPeerPerTick = 2;
 
         sealed class Slot
         {
@@ -346,6 +347,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
         void HandleChangeVehicle(Slot slot, ChangeVehicle change)
         {
             if (!IsValidVehicle(change.Vehicle)) return;
+            // Ônibus de 1 seção anunciam exatamente o mesmo VehicleChoice logo após o spawn; ignorar evita destruir o fantoche e descartar o visual P2P.
+            if (slot.Vehicle == change.Vehicle) return;
             bool vehicleChanged = !string.Equals(slot.Vehicle.VehicleId, change.Vehicle.VehicleId, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(slot.Vehicle.Skin, change.Vehicle.Skin, StringComparison.OrdinalIgnoreCase);
             slot.Vehicle = change.Vehicle;
@@ -472,7 +475,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                 int sent = 0;
                 while (sent < MaxChunksPerPeerPerTick && stream.Offset < stream.Blob.Length && _transport.CanSendReliable(stream.PeerId))
                 {
-                    int len = (int)Math.Min(VisualChunk.MaxChunkBytes, stream.Blob.Length - stream.Offset);
+                    int len = (int)Math.Min(SendChunkBytes, stream.Blob.Length - stream.Offset);
                     var slice = new byte[len];
                     Buffer.BlockCopy(stream.Blob, (int)stream.Offset, slice, 0, len);
                     _transport.Send(stream.PeerId, new VisualChunk(stream.ShaBytes, stream.Offset, (uint)stream.Blob.Length, slice).Encode(), reliable: true);

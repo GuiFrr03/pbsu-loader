@@ -21,7 +21,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class PrivateRoomHost : IPrivateHostTransport, IDisposable
     {
         const int DisconnectTimeoutMs = 30_000;
-        const int MaxReliableQueue = 16;
+        const int MaxReliableQueue = 8;
 
         readonly EventBasedNetListener _listener = new();
         readonly NetManager _net;

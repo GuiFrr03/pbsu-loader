@@ -208,13 +208,18 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
 
             Puppets.Tick(nowMs, localProtected);
-            _p2pVisuals?.Tick(_capture.Generation, time);
-            if (Sdk.Fase != Fase.Dirigindo) return;
+            if (Sdk.Fase != Fase.Dirigindo)
+            {
+                _p2pVisuals?.Tick(0, false, time);
+                return;
+            }
             _trafficLights.Tick(time);
             _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime, localProtected);
             SyncSign(time);
+            if (sections > 0 && _capture.Generation != _announcedGeneration) Announce(sections);
+            // Captura e anúncio do visual P2P rodam só depois de Announce(sections) para nunca preceder ChangeVehicle na rede.
+            _p2pVisuals?.Tick(_capture.Generation, sections > 0 && _capture.Generation == _announcedGeneration, time);
             if (sections == 0) return;
-            if (_capture.Generation != _announcedGeneration) Announce(sections);
             if (!_pacer.IsDue(nowMs)) return;
             LocalVehicleState? state = _capture.Read(nowMs);
             if (state == null || state.Sections.Count != AnnouncedSections) return;
