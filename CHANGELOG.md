@@ -2,6 +2,12 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## mp-servidor 0.6.3 (2026-12-13)
+
+Correção no tráfego AI quando o semáforo abre para o verde (sem necessidade de atualizar o cliente):
+
+- **Separação entre espera de semáforo e deadlock (`TrafficSimulator`):** corrige o bug onde veículos que aguardavam mais de 15 s no sinal vermelho desapareciam exatamente no primeiro tick em que o semáforo ficava verde (porque a velocidade recém-iniciada a 20 Hz ainda era `0,16 m/s < 0,4 m/s` e o temporizador acumulado do vermelho disparava o timeout de deadlock de 15 s). Agora `RedLightWaitSeconds` e `DeadlockSeconds` são contadores independentes, e toda a fila volta a acelerar normalmente com o mesmo ID assim que o sinal abre.
+
 ## PBSLoaderCommonMultiplayer 0.6.1 (2026-12-13)
 
 Correção na seleção de pinturas e prévias do modo Sala Privada P2P:

@@ -241,22 +241,23 @@ namespace PBSLoaderCommonMultiplayer.Tests.Traffic
             Assert.Equal(1, bound.Signal.PathIndex);
             Assert.Equal(120f, bound.DistanceOnLane, 1);
 
-            // Simula 40 s ao redor do cruzamento: o veículo para no vermelho e volta a andar quando abre o verde.
+            // Simula 40 s a 20 Hz com observador ao lado da via (sem bloquear a faixa): o mesmo veículo para no vermelho e volta a andar no verde.
             var sim = new TrafficSimulator(graph, new TrafficConfig(true, 1, 220f, 4), seed: 11);
-            var players = new[] { new PlayerFocus(new Vector3(0f, 0f, 120f), Vector3.UnitZ) };
-            bool sawStopped = false;
-            bool sawMovingAfterStop = false;
-            for (int step = 0; step < 400; step++)
+            var players = new[] { new PlayerFocus(new Vector3(20f, 0f, 120f), Vector3.UnitZ) };
+            ushort? stoppedId = null;
+            bool sameVehicleResumed = false;
+            for (int step = 0; step < 800; step++)
             {
-                sim.Step(0.1, step * 0.1, players);
-                TrafficBatch batch = sim.BatchFor(players[0].Position, (uint)(step * 100));
+                double t = step * 0.05;
+                sim.Step(0.05, t, players);
+                TrafficBatch batch = sim.BatchFor(players[0].Position, (uint)(t * 1000.0));
                 if (batch.Vehicles.Count == 0) continue;
-                float kmh = batch.Vehicles[0].SpeedKmh;
-                if (kmh < 1f) sawStopped = true;
-                else if (sawStopped && kmh > 10f) sawMovingAfterStop = true;
+                TrafficVehicleState v = batch.Vehicles[0];
+                if (v.SpeedKmh < 1f) stoppedId ??= v.Id;
+                else if (stoppedId == v.Id && v.SpeedKmh > 15f) { sameVehicleResumed = true; break; }
             }
-            Assert.True(sawStopped, "esperava que o veículo parasse no semáforo vermelho");
-            Assert.True(sawMovingAfterStop, "esperava que o veículo voltasse a andar quando o semáforo ficasse verde");
+            Assert.NotNull(stoppedId);
+            Assert.True(sameVehicleResumed, "esperava que o mesmo veículo voltasse a andar quando o semáforo ficasse verde");
         }
 
         [Fact]
@@ -293,9 +294,10 @@ namespace PBSLoaderCommonMultiplayer.Tests.Traffic
             Assert.NotNull(blockedId);
             Assert.True(despawned, "veículo preso atrás de obstáculo sem semáforo deve ser removido após o timeout");
 
-            // 2. Com semáforo vermelho por 30 s: fila espera sem despawnar aos 15 s e volta a andar no verde.
-            var redThenGreen = new bool[40];
-            for (int i = 0; i < 30; i++) redThenGreen[i] = true; // 30 s vermelho, 10 s verde (seed 0 -> offset 0)
+            // 2. Com semáforo vermelho por 30 s a 20 Hz (dt=0,05 s): veículos que esperam >15 s no vermelho NÃO podem
+            //    desaparecer no primeiro tick do verde (quando SpeedMs ainda é 0,16 m/s) e devem voltar a acelerar com o mesmo ID.
+            var redThenGreen = new bool[50];
+            for (int i = 0; i < 30; i++) redThenGreen[i] = true; // 30 s vermelho, 20 s verde (seed 0 -> offset 0)
             var signal = new TrafficStopSignal(new Vector3(0f, 0f, 150f), seed: 0u, tickInterval: 1f, redThenGreen, pathIndex: 1);
             var signalLane = new TrafficLane("semaforo", points, loop: true, allowsBuses: false);
             var queueSim = new TrafficSimulator(
@@ -304,20 +306,31 @@ namespace PBSLoaderCommonMultiplayer.Tests.Traffic
                 seed: 5);
             // Jogador deslocado lateralmente para observar a fila sem bloquear a faixa.
             var observer = new[] { new PlayerFocus(new Vector3(20f, 0f, 150f), Vector3.UnitZ) };
-            var stoppedIds = new HashSet<ushort>();
-            var resumedIds = new HashSet<ushort>();
-            for (int step = 0; step < 380; step++)
+            var stoppedDuration = new Dictionary<ushort, double>();
+            var longWaitIds = new HashSet<ushort>();
+            var resumedAfterLongWait = new HashSet<ushort>();
+            for (int step = 0; step < 900; step++)
             {
-                queueSim.Step(0.1, step * 0.1, observer);
-                TrafficBatch b = queueSim.BatchFor(observer[0].Position, (uint)(step * 100));
+                double t = step * 0.05;
+                queueSim.Step(0.05, t, observer);
+                TrafficBatch b = queueSim.BatchFor(observer[0].Position, (uint)(t * 1000.0));
                 foreach (TrafficVehicleState v in b.Vehicles)
                 {
-                    if (v.SpeedKmh < 1f) stoppedIds.Add(v.Id);
-                    else if (stoppedIds.Contains(v.Id) && v.SpeedKmh > 10f) resumedIds.Add(v.Id);
+                    if (v.SpeedKmh < 1f)
+                    {
+                        double dur = (stoppedDuration.TryGetValue(v.Id, out double cur) ? cur : 0.0) + 0.05;
+                        stoppedDuration[v.Id] = dur;
+                        if (dur >= 18.0) longWaitIds.Add(v.Id);
+                    }
+                    else
+                    {
+                        if (longWaitIds.Contains(v.Id) && v.SpeedKmh > 15f) resumedAfterLongWait.Add(v.Id);
+                        stoppedDuration[v.Id] = 0.0;
+                    }
                 }
             }
-            Assert.NotEmpty(stoppedIds);
-            Assert.NotEmpty(resumedIds);
+            Assert.NotEmpty(longWaitIds);
+            Assert.Equal(longWaitIds.Count, resumedAfterLongWait.Count);
         }
     }
 }

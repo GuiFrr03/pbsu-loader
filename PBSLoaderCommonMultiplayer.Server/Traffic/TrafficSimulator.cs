@@ -46,7 +46,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
             public TrafficLane Lane = null!;
             public float Distance;
             public float SpeedMs;
-            public float StuckSeconds;
+            public float DeadlockSeconds;
+            public float RedLightWaitSeconds;
             public bool WaitingForLight;
             public byte Model;
             public bool IsBus;
@@ -119,19 +120,33 @@ namespace PBSLoaderCommonMultiplayer.Server.Traffic
                 else
                     a.SpeedMs = Math.Max(desired, a.SpeedMs - BrakeMs2 * dt);
 
-                if (a.SpeedMs < 0.4f)
+                if (blocked && a.SpeedMs < 0.4f)
                 {
-                    a.StuckSeconds += dt;
-                    if ((!waitingForLight && a.StuckSeconds >= NonSignalDeadlockSeconds) || a.StuckSeconds >= AbsoluteDeadlockSeconds)
+                    if (waitingForLight)
                     {
-                        _agents.RemoveAt(i);
-                        continue;
+                        a.DeadlockSeconds = 0f;
+                        a.RedLightWaitSeconds += dt;
+                        if (a.RedLightWaitSeconds >= AbsoluteDeadlockSeconds)
+                        {
+                            _agents.RemoveAt(i);
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        a.DeadlockSeconds += dt;
+                        if (a.DeadlockSeconds >= NonSignalDeadlockSeconds)
+                        {
+                            _agents.RemoveAt(i);
+                            continue;
+                        }
                     }
                 }
                 else
                 {
-                    a.StuckSeconds = 0f;
-                    a.WaitingForLight = false;
+                    a.DeadlockSeconds = 0f;
+                    a.RedLightWaitSeconds = 0f;
+                    if (!blocked) a.WaitingForLight = false;
                 }
 
                 a.Distance += a.SpeedMs * dt;
