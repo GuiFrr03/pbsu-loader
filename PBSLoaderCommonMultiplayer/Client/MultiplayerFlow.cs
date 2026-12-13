@@ -39,8 +39,14 @@ namespace PBSLoaderCommonMultiplayer.Client
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
             Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Skins.Abrir());
             Players = new PlayersPanel(() => Join.Game, _animateLoading, OpenInSessionVehicleSwitch);
+            Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle());
             Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
+            PainelMods.Nome(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", Icones.Globo);
+            PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Trocar ônibus / pintura", OpenInSessionVehicleSwitch,
+                "Troca de ônibus ou pintura sem sair do servidor atual");
+            PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Jogadores no servidor", () => Players.Toggle(),
+                $"Abre ou fecha o painel de jogadores ({PlayersPanel.Shortcut})");
         }
 
         internal string ContentRoot { get; }
@@ -58,6 +64,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal PlayersPanel Players { get; }
 
+        internal MultiplayerDock Dock { get; }
+
         internal CommunityPrompt Community { get; }
 
         internal ContentSession? Session => _session;
@@ -67,6 +75,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Community.Tick();
             Servers.Tick();
             Join.Tick();
+            Dock.Tick();
             if (Content.InSessionMode && !Join.Joined)
             {
                 Content.InSessionMode = false;
@@ -140,6 +149,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         public void Dispose()
         {
+            Dock.Dispose();
             Join.Dispose();
             _session?.Dispose();
             Servers.Dispose();

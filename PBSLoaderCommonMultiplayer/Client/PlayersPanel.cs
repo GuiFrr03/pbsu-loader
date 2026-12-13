@@ -35,6 +35,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Preferencia(animate);
         }
 
+        internal bool IsOpen => _panel.Aberto;
+
+        internal void Toggle() => _panel.Alternar();
+
         internal void Close() => _panel.Fechar();
 
         sealed record Row(string Name, string Detail, float Distance);

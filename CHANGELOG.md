@@ -2,6 +2,15 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.5.2 (2026-12-13)
+
+Atalhos rápidos em tela durante a partida multiplayer:
+
+- **Dock lateral do multiplayer (`MultiplayerDock`):** dois botões discretos no meio da borda esquerda (no mesmo visual semi-opaco do chevron da carroceria na direita, com dica ao passar o mouse):
+  - **Ônibus (`Trocar ônibus / pintura`):** abre em 1 clique a seleção de ônibus/pintura do servidor sem desconectar.
+  - **Globo (`Jogadores no servidor`):** abre/fecha o painel de jogadores (`Ctrl+Alt+J`).
+- **Menu Mods (`PainelMods`):** registra **Trocar ônibus / pintura** e **Jogadores no servidor** também em **Menu da viagem → Mods → Multiplayer**.
+
 ## PBSLoaderCommonMultiplayer 0.5.1 (2026-12-13)
 
 Troca de veículo sem desconectar do servidor, higiene de memória em sessões longas e proteção anti-colisão em spawn e câmera livre (compatível com servidores `mp-servidor` já publicados):
