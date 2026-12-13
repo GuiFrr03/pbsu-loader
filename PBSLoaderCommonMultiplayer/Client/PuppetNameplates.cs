@@ -95,9 +95,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                     ? 1f
                     : Mathf.Clamp01(1f - (dist - FadeStartMetres) / (MaxDistanceMetres - FadeStartMetres));
 
+                string ghostTag = !puppet.CollidersEnabled && dist < 80f ? "  ·  sem colisão" : "";
                 string text = dist >= DistanceLabelThresholdMetres
-                    ? $"{puppet.Player.Name}  ·  {Mathf.RoundToInt(dist)} m"
-                    : puppet.Player.Name;
+                    ? $"{puppet.Player.Name}  ·  {Mathf.RoundToInt(dist)} m{ghostTag}"
+                    : puppet.Player.Name + ghostTag;
                 if (entry.LastText != text)
                 {
                     entry.LastText = text;

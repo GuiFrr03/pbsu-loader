@@ -54,6 +54,27 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         /// <summary>
+        /// Atualiza apenas o ônibus, a pintura e a pasta de ônibus dentro de uma sessão já ativa, preservando o backup
+        /// original do jogador e o ponto de entrada da linha atual (<c>entrypoint</c>/<c>tileQueTemOEntryPoint</c>).
+        /// </summary>
+        internal static void SwitchVehicle(GameSelection selection)
+        {
+            if (_active == null)
+            {
+                Apply(selection);
+                return;
+            }
+            foreach (GamePref pref in selection.Prefs)
+            {
+                if (pref.Number is int number) Il2Cpp.MepPrefs.SetInt(pref.Key, number);
+                else Il2Cpp.MepPrefs.SetString(pref.Key, pref.Text ?? "");
+            }
+            _active = selection;
+            Reapply();
+            MelonLogger.Msg($"[Multiplayer] veículo da sessão alterado para {selection.Vehicle.VehicleId} ({selection.Vehicle.Skin})");
+        }
+
+        /// <summary>
         /// Devolve chaves e pastas do jogador, da sessão atual ou de uma que terminou com o jogo fechando. Com as MepPrefs
         /// já finalizadas (jogo fechando), a cópia fica no disco para a próxima vez.
         /// </summary>

@@ -4,6 +4,7 @@ using System.Linq;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
+using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -34,12 +35,15 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly PuppetMapMarker _mapMarker;
         readonly PuppetAudio _audio;
         readonly Color _color;
+        readonly SpawnProtectionState _protection = new();
 
         Hologram? _hologram;
         bool _hologramHasRealBounds;
         ModelSlot? _activeModel;
         ModelSlot? _pendingModel;
         InterpolatedState? _lastState;
+        System.Numerics.Vector3? _lastMapPos;
+        float _lastPoseTime;
         float _firstSeen = -1f;
         float _nextClearCheck;
         bool _collidersOn;
@@ -51,6 +55,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             _entries = entries;
             _skin = skin;
             _sign = sign;
+            if (_skin != null) _skin.ActiveUsers++;
+            if (_sign != null) _sign.ActiveUsers++;
             _anchor = anchor;
             _work = work;
             _color = ColorOf(player.Id);
@@ -77,7 +83,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void SetSign(SignEntry? sign)
         {
             if (_sign == sign) return;
+            if (_sign != null) _sign.ActiveUsers = Math.Max(0, _sign.ActiveUsers - 1);
             _sign = sign;
+            if (_sign != null) _sign.ActiveUsers++;
             _activeModel?.ResetSign();
         }
 
@@ -90,6 +98,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal DisplayLod ActiveDisplay { get; private set; } = DisplayLod.Hidden;
 
         internal DisplayLod DesiredDisplay { get; private set; } = DisplayLod.Hidden;
+
+        /// <summary>Falso enquanto o fantoche está sob proteção de spawn/teleporte (modo sem colisão).</summary>
+        internal bool CollidersEnabled => _collidersOn;
 
         internal PuppetStage Stage
         {
@@ -123,6 +134,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             return Color.HSVToRGB(hue, 0.6f, 1f);
         }
 
+        internal void DisableColliders(float timeSeconds, float graceSeconds)
+        {
+            _protection.Trigger(timeSeconds, graceSeconds);
+            _nextClearCheck = timeSeconds + ClearCheckSeconds;
+            if (!_collidersOn) return;
+            _collidersOn = false;
+            foreach (BoxCollider collider in _colliders)
+                if (collider != null && !collider.WasCollected) collider.enabled = false;
+        }
+
         internal void UpdatePose(long nowMs, float timeSeconds)
         {
             InterpolatedState? state = _player.Motion.Sample(nowMs);
@@ -131,7 +152,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_firstSeen < 0f)
             {
                 _firstSeen = timeSeconds;
+                _protection.Trigger(timeSeconds, SpawnProtection.RemoteGraceSeconds);
                 foreach (GameObject section in _sections) section.SetActive(true);
+            }
+            if (state.Sections.Count > 0)
+            {
+                System.Numerics.Vector3 mapPos = state.Sections[0].Position;
+                if (_lastMapPos is { } prev && SpawnProtection.IsTeleportJump(prev, mapPos, timeSeconds - _lastPoseTime))
+                    DisableColliders(timeSeconds, SpawnProtection.RemoteGraceSeconds);
+                _lastMapPos = mapPos;
+                _lastPoseTime = timeSeconds;
             }
             for (int s = 0; s < _sections.Count && s < state.Sections.Count; s++)
             {
@@ -144,7 +174,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             _mapMarker.Ensure();
         }
 
-        internal void ApplyLod(LodDecision decision, float timeSeconds, float deltaSeconds, bool animate, bool holdPlaceholder)
+        internal void ApplyLod(LodDecision decision, float timeSeconds, float deltaSeconds, bool animate, bool holdPlaceholder,
+            bool localProtected = false)
         {
             if (_lastState == null) return;
             DesiredDisplay = decision.DesiredDisplay;
@@ -203,7 +234,15 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             _audio.Update(_lastState, ActiveDisplay, DistanceToCamera, timeSeconds, clampedDt);
             _passengers.Update(_lastState.Passengers, ActiveDisplay == DisplayLod.Lod0, Transforms(), bounds);
-            if (!_collidersOn && timeSeconds >= _nextClearCheck) TryEnableColliders(timeSeconds);
+            if (localProtected)
+            {
+                if (_collidersOn) DisableColliders(timeSeconds, 0f);
+                _nextClearCheck = timeSeconds + ClearCheckSeconds;
+            }
+            else if (!_collidersOn && timeSeconds >= _nextClearCheck)
+            {
+                TryEnableColliders(timeSeconds, localProtected);
+            }
         }
 
         IReadOnlyList<SectionBox>? BestBounds() => _entries[2].Bounds ?? _entries[1].Bounds ?? _entries[0].Bounds;
@@ -393,28 +432,52 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
-        // Todos nascem no mesmo ponto do mapa: o colisor só liga quando nenhum corpo com física está dentro da caixa.
-        void TryEnableColliders(float timeSeconds)
+        // Todos nascem no mesmo ponto e podem usar câmera livre: o colisor só liga depois do período de graça e quando
+        // nenhum corpo dinâmico (ônibus local) estiver dentro da caixa expandida pela margem de segurança.
+        void TryEnableColliders(float timeSeconds, bool localProtected)
         {
             _nextClearCheck = timeSeconds + ClearCheckSeconds;
-            if (_colliders.Count == 0) return;
+            if (_colliders.Count == 0 || localProtected || _protection.IsInGracePeriod(timeSeconds)) return;
+            if (!Veiculo.Existe || Veiculo.Raiz == null || Veiculo.Raiz.WasCollected) return;
+
+            bool overlapping = false;
+            var margin = new Vector3(
+                SpawnProtection.ClearMarginHorizontalMetres,
+                SpawnProtection.ClearMarginVerticalMetres,
+                SpawnProtection.ClearMarginHorizontalMetres);
+
             foreach (BoxCollider collider in _colliders)
             {
                 if (collider == null || collider.WasCollected) return;
                 Transform t = collider.transform;
-                Vector3 half = Vector3.Scale(collider.size, t.lossyScale) * 0.5f;
-                foreach (Collider other in Physics.OverlapBox(t.TransformPoint(collider.center), half, t.rotation))
+                Vector3 half = Vector3.Scale(collider.size, t.lossyScale) * 0.5f + margin;
+                foreach (Collider other in Physics.OverlapBox(t.TransformPoint(collider.center), half, t.rotation, ~0, QueryTriggerInteraction.Ignore))
                 {
+                    if (other == null || other.WasCollected) continue;
                     Rigidbody? body = other.attachedRigidbody;
-                    if (body != null && !body.isKinematic) return;
+                    if (body != null && !body.isKinematic)
+                    {
+                        overlapping = true;
+                        break;
+                    }
                 }
+                if (overlapping) break;
             }
+
+            if (!_protection.CanEnableColliders(timeSeconds, localProtected, overlapping)) return;
             _collidersOn = true;
-            foreach (BoxCollider collider in _colliders) collider.enabled = true;
+            foreach (BoxCollider collider in _colliders)
+                if (collider != null && !collider.WasCollected) collider.enabled = true;
         }
+
+        bool _disposed;
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
+            if (_skin != null) _skin.ActiveUsers = Math.Max(0, _skin.ActiveUsers - 1);
+            if (_sign != null) _sign.ActiveUsers = Math.Max(0, _sign.ActiveUsers - 1);
             CancelPending();
             _activeModel?.Dispose(_work);
             _activeModel = null;
@@ -558,7 +621,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     if (on)
                     {
                         if (_appliedSkins.ContainsKey((renderer.Pointer, slot)))
-                            renderer.SetPropertyBlock(new MaterialPropertyBlock(), slot);
+                            renderer.SetPropertyBlock(null, slot);
                     }
                     else if (_appliedSkins.TryGetValue((renderer.Pointer, slot), out (Texture2D Texture, bool HasBaseColor) skin)
                         && skin.Texture != null && !skin.Texture.WasCollected)

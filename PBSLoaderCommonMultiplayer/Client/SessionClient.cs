@@ -14,15 +14,19 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class SessionClient : IDisposable
     {
         readonly ServerConnection _connection;
-        readonly VehicleChoice _vehicle;
+        VehicleChoice _vehicle;
         readonly SnapshotPacer _pacer;
         readonly LocalVehicleCapture _capture;
         readonly TrafficLightSync _trafficLights;
         readonly TrafficPuppetManager _traffic;
+        readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
         double _serverClockOffsetSeconds;
         bool _hasServerClock;
         int _announcedGeneration = -1;
+        int _protectedGeneration = -1;
+        System.Numerics.Vector3? _lastLocalMapPos;
+        float _lastLocalPosTime;
         string _announcedSign = "";
         float _nextSignCheck;
 
@@ -39,6 +43,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Puppets = new PuppetDirector(Roster, Anchor, content);
             Roster.PlayerAdded += LogJoined;
             Roster.PlayerRemoved += LogLeft;
+            SpawnProtectionHooks.LocalRepositionRequested += OnLocalReposition;
             connection.SessionPacket = Receive;
         }
 
@@ -54,6 +59,48 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal long SnapshotsSent { get; private set; }
 
         internal LocalVehicleState? LastSent { get; private set; }
+
+        /// <summary>Verdadeiro durante a janela de proteção anti-colisão do ônibus local (spawn, câmera livre ou teleporte).</summary>
+        internal bool IsLocalProtected => _localProtection.IsInGracePeriod(UnityEngine.Time.unscaledTime);
+
+        internal void TriggerLocalProtection(string reason)
+        {
+            float now = UnityEngine.Time.unscaledTime;
+            bool already = _localProtection.IsInGracePeriod(now);
+            _localProtection.Trigger(now, SpawnProtection.LocalGraceSeconds);
+            Puppets.DisableAllColliders(now, SpawnProtection.LocalGraceSeconds);
+            _traffic.DisableAllColliders(now, SpawnProtection.LocalGraceSeconds);
+            if (!already) MelonLogger.Msg($"[Multiplayer] proteção anti-colisão ativada ({reason}, {SpawnProtection.LocalGraceSeconds:0} s)");
+        }
+
+        /// <summary>
+        /// Prepara a sessão para trocar de ônibus/pintura sem desconectar: anuncia a troca ao servidor e limpa objetos
+        /// de cena e assets ociosos antes do recarregamento do mapa.
+        /// </summary>
+        internal void PrepareForVehicleSwitch(VehicleChoice newVehicle)
+        {
+            _vehicle = newVehicle;
+            _announcedGeneration = -1;
+            _protectedGeneration = -1;
+            _lastLocalMapPos = null;
+            AnnouncedSections = 0;
+            _announcedSign = "";
+            LastSent = null;
+            _connection.Send(new ChangeVehicle(newVehicle).Encode(), reliable: true);
+            Puppets.ResetScene();
+            _traffic.ResetScene();
+            _trafficLights.Reset();
+            _capture.Reset();
+            Anchor.Release();
+            _localProtection.Trigger(UnityEngine.Time.unscaledTime, SpawnProtection.LocalGraceSeconds);
+            MelonLogger.Msg($"[Multiplayer] trocando veículo na sessão para {newVehicle.VehicleId} ({newVehicle.Skin})");
+        }
+
+        void OnLocalReposition(string source)
+        {
+            if (Sdk.Fase != Fase.Dirigindo) return;
+            TriggerLocalProtection(source);
+        }
 
         static void LogJoined(RemotePlayer p) => MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) entrou com {p.Vehicle.VehicleId}");
 
@@ -108,13 +155,40 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void Tick(long nowMs)
         {
             Anchor.Ensure();
-            Puppets.Tick(nowMs);
-            if (Sdk.Fase != Fase.Dirigindo) return;
             float time = UnityEngine.Time.unscaledTime;
+            bool localProtected = _localProtection.IsInGracePeriod(time);
+            int sections = 0;
+            if (Sdk.Fase == Fase.Dirigindo)
+            {
+                sections = _capture.Sections(nowMs);
+                if (sections > 0)
+                {
+                    if (_capture.Generation != _protectedGeneration)
+                    {
+                        _protectedGeneration = _capture.Generation;
+                        _lastLocalMapPos = _capture.CurrentMapPosition();
+                        _lastLocalPosTime = time;
+                        TriggerLocalProtection("spawn");
+                        localProtected = true;
+                    }
+                    else if (_capture.CurrentMapPosition() is { } currentPos)
+                    {
+                        if (_lastLocalMapPos is { } prevPos && SpawnProtection.IsTeleportJump(prevPos, currentPos, time - _lastLocalPosTime))
+                        {
+                            TriggerLocalProtection("teleporte");
+                            localProtected = true;
+                        }
+                        _lastLocalMapPos = currentPos;
+                        _lastLocalPosTime = time;
+                    }
+                }
+            }
+
+            Puppets.Tick(nowMs, localProtected);
+            if (Sdk.Fase != Fase.Dirigindo) return;
             _trafficLights.Tick(time);
-            _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime);
+            _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime, localProtected);
             SyncSign(time);
-            int sections = _capture.Sections(nowMs);
             if (sections == 0) return;
             if (_capture.Generation != _announcedGeneration) Announce(sections);
             if (!_pacer.IsDue(nowMs)) return;
@@ -148,6 +222,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         public void Dispose()
         {
+            SpawnProtectionHooks.LocalRepositionRequested -= OnLocalReposition;
             _connection.SessionPacket = null;
             Puppets.Dispose();
             Roster.PlayerAdded -= LogJoined;

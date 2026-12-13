@@ -14,15 +14,28 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal const string Shortcut = "Ctrl+Alt+J";
 
         readonly Func<SessionClient?> _game;
+        readonly Painel _panel;
 
-        internal PlayersPanel(Func<SessionClient?> game, MelonPreferences_Entry<bool> animate)
+        internal PlayersPanel(Func<SessionClient?> game, MelonPreferences_Entry<bool> animate, Action openVehicleSwitch)
         {
             _game = game;
-            Paineis.Criar(PBSLoaderCommonMultiplayerMod.ModName, "jogadores", "Jogadores no servidor", Shortcut)
-                .Texto(Summary)
+            _panel = Paineis.Criar(PBSLoaderCommonMultiplayerMod.ModName, "jogadores", "Jogadores no servidor", Shortcut);
+            _panel.Texto(Summary)
+                .Se(() => _game() != null)
+                .Texto(() => _game()!.IsLocalProtected
+                    ? "Proteção anti-colisão ativa (spawn / reposicionamento)."
+                    : "Colisões ativas com outros jogadores.")
+                .Botoes(("Trocar ônibus / pintura", () =>
+                {
+                    _panel.Fechar();
+                    openVehicleSwitch();
+                }))
+                .FimSe()
                 .Lista(Rows, r => r.Name, _ => { }, detalhe: r => r.Detail, vazio: "Ninguém além de você por enquanto.")
                 .Preferencia(animate);
         }
+
+        internal void Close() => _panel.Fechar();
 
         sealed record Row(string Name, string Detail, float Distance);
 

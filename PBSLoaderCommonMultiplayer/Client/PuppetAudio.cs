@@ -22,6 +22,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal AudioClip? Door;
         internal AudioClip? Brake;
         internal bool UsesRealEngine;
+        internal List<AudioClip> OwnedClips { get; } = new();
     }
 
     /// <summary>
@@ -35,7 +36,6 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         readonly ContentSession? _content;
         readonly Dictionary<string, VehicleSoundSet> _byVehicle = new(StringComparer.OrdinalIgnoreCase);
-        readonly List<AudioClip> _ownedLoaded = new();
         AudioClip? _fallbackEngine;
         AudioClip? _fallbackHorn;
         AudioClip? _fallbackDoorAir;
@@ -61,11 +61,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             BusSoundFiles? local = FindBusSounds(vehicleId);
             if (local != null)
             {
-                set.EngineIdle = LoadOwned(local.EngineIdle);
-                set.EngineRev = LoadOwned(local.EngineRev);
-                set.Horn = LoadOwned(local.Horn);
-                set.Door = LoadOwned(local.Door);
-                set.Brake = LoadOwned(local.Brake);
+                set.EngineIdle = LoadOwned(set, local.EngineIdle);
+                set.EngineRev = LoadOwned(set, local.EngineRev);
+                set.Horn = LoadOwned(set, local.Horn);
+                set.Door = LoadOwned(set, local.Door);
+                set.Brake = LoadOwned(set, local.Brake);
                 set.UsesRealEngine = set.EngineIdle != null;
             }
 
@@ -90,12 +90,27 @@ namespace PBSLoaderCommonMultiplayer.Client
             return ClassicBusSounds.FindLocal(Caminhos.ModsDeOnibus, vehicleId);
         }
 
-        AudioClip? LoadOwned(string? path)
+        static AudioClip? LoadOwned(VehicleSoundSet set, string? path)
         {
             if (string.IsNullOrEmpty(path)) return null;
             AudioClip? clip = Carregar.Som(path);
-            if (clip != null) _ownedLoaded.Add(clip);
+            if (clip != null) set.OwnedClips.Add(clip);
             return clip;
+        }
+
+        /// <summary>Libera os clipes carregados de disco de ônibus que não estão mais sendo usados por nenhum jogador remoto.</summary>
+        internal void PruneUnused(HashSet<string> activeVehicleIds)
+        {
+            var stale = new List<string>();
+            foreach (KeyValuePair<string, VehicleSoundSet> pair in _byVehicle)
+            {
+                if (activeVehicleIds.Contains(pair.Key)) continue;
+                foreach (AudioClip clip in pair.Value.OwnedClips)
+                    if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
+                pair.Value.OwnedClips.Clear();
+                stale.Add(pair.Key);
+            }
+            foreach (string key in stale) _byVehicle.Remove(key);
         }
 
         static AudioClip BuildEngineLoop()
@@ -196,11 +211,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         public void Dispose()
         {
             _disposed = true;
-            foreach (AudioClip clip in _ownedLoaded)
+            foreach (VehicleSoundSet set in _byVehicle.Values)
             {
-                if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
+                foreach (AudioClip clip in set.OwnedClips)
+                    if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
+                set.OwnedClips.Clear();
             }
-            _ownedLoaded.Clear();
             _byVehicle.Clear();
             Destroy(ref _fallbackEngine);
             Destroy(ref _fallbackHorn);

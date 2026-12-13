@@ -31,7 +31,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal SkinState State { get; set; }
         internal int Attempts { get; set; }
         internal long NextAttemptMs { get; set; }
+        internal long LastWantedMs { get; set; }
+        internal int ActiveUsers { get; set; }
         internal Dictionary<string, Texture2D>? Textures { get; set; }
+        internal List<Texture2D> Owned { get; } = new();
         internal Task<Dictionary<string, byte[]>?>? Fetch { get; set; }
     }
 
@@ -45,6 +48,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         const int MaxParallelFetches = 2;
         const int MaxAttempts = 3;
         const long RetryDelayMs = 30_000;
+        const long IdleUnloadMs = 30_000;
 
         readonly ContentSession _content;
         readonly string _cacheRoot;
@@ -52,7 +56,6 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly FrameBudgetQueue _work;
         readonly CancellationTokenSource _closed = new();
         readonly Dictionary<string, SkinEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
-        readonly List<Texture2D> _owned = new();
         bool _disposed;
 
         internal VisualSkinLibrary(ContentSession content, string cacheRoot, FrameBudgetQueue work)
@@ -79,10 +82,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         /// <summary>Enfileira o carregamento da pintura se ainda estiver ociosa.</summary>
-        internal void Request(SkinEntry? entry)
+        internal void Request(SkinEntry? entry, long nowMs)
         {
-            if (entry == null || entry.State != SkinState.Idle) return;
-            entry.State = SkinState.Queued;
+            if (entry == null) return;
+            entry.LastWantedMs = nowMs;
+            if (entry.State == SkinState.Idle) entry.State = SkinState.Queued;
         }
 
         internal void Tick(long nowMs)
@@ -91,6 +95,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 if (entry.State == SkinState.Fetching && entry.Fetch is { IsCompleted: true }) Finish(entry, nowMs);
             }
+            UnloadIdle(nowMs);
 
             int running = _entries.Values.Count(e => e.State == SkinState.Fetching);
             if (running >= MaxParallelFetches) return;
@@ -171,9 +176,14 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (next < pending.Count)
                 {
                     KeyValuePair<string, byte[]> item = pending[next++];
-                    Texture2D? texture = BuildTexture(item.Value);
+                    Texture2D? texture = BuildTexture(entry, item.Value);
                     if (texture != null) built[item.Key] = texture;
                     if (next < pending.Count) return true;
+                }
+                if (entry.ActiveUsers == 0 && entry.State != SkinState.Building)
+                {
+                    ReleaseEntry(entry);
+                    return false;
                 }
                 entry.Textures = built;
                 entry.State = built.Count > 0 ? SkinState.Ready : SkinState.Unavailable;
@@ -183,7 +193,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             });
         }
 
-        Texture2D? BuildTexture(byte[] bytes)
+        Texture2D? BuildTexture(SkinEntry entry, byte[] bytes)
         {
             // Sem Compress(true): pinturas reais podem ter largura que não é múltiplo de 4 (ex.: 3513×2048).
             var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true);
@@ -195,18 +205,44 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             texture.filterMode = FilterMode.Trilinear;
             texture.anisoLevel = 4;
-            _owned.Add(texture);
+            entry.Owned.Add(texture);
             return texture;
+        }
+
+        void UnloadIdle(long nowMs)
+        {
+            foreach (SkinEntry entry in _entries.Values)
+            {
+                if (entry.State != SkinState.Ready || entry.ActiveUsers > 0) continue;
+                if (nowMs - entry.LastWantedMs < IdleUnloadMs) continue;
+                ReleaseEntry(entry);
+            }
+        }
+
+        /// <summary>Libera imediatamente texturas de pinturas sem nenhum fantoche ativo.</summary>
+        internal void PruneUnused()
+        {
+            foreach (SkinEntry entry in _entries.Values)
+            {
+                if (entry.ActiveUsers > 0 || entry.Owned.Count == 0) continue;
+                ReleaseEntry(entry);
+            }
+        }
+
+        static void ReleaseEntry(SkinEntry entry)
+        {
+            foreach (Texture2D texture in entry.Owned)
+                if (texture != null && !texture.WasCollected) UnityEngine.Object.Destroy(texture);
+            entry.Owned.Clear();
+            entry.Textures = null;
+            if (entry.State is SkinState.Ready or SkinState.Building) entry.State = SkinState.Idle;
         }
 
         public void Dispose()
         {
             _disposed = true;
             _closed.Cancel();
-            foreach (Texture2D texture in _owned)
-                if (texture != null && !texture.WasCollected) UnityEngine.Object.Destroy(texture);
-            _owned.Clear();
-            foreach (SkinEntry entry in _entries.Values) entry.Textures = null;
+            foreach (SkinEntry entry in _entries.Values) ReleaseEntry(entry);
             _entries.Clear();
         }
     }

@@ -14,15 +14,17 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// <summary>Um nível (LOD0, LOD1 ou LOD2) de um ônibus do catálogo, compartilhado por todos os jogadores com ele.</summary>
     internal sealed class VisualEntry
     {
-        internal VisualEntry(string key, int lod, CatalogItem? level)
+        internal VisualEntry(string key, string vehicleId, int lod, CatalogItem? level)
         {
             Key = key;
+            VehicleId = vehicleId;
             Lod = lod;
             Level = level;
             State = level == null ? VisualState.Unavailable : VisualState.Idle;
         }
 
         internal string Key { get; }
+        internal string VehicleId { get; }
         internal int Lod { get; }
         internal CatalogItem? Level { get; }
         internal VisualState State { get; set; }
@@ -87,7 +89,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             CatalogVehicle? vehicle = _content.Catalog?.Vehicles.FirstOrDefault(v => v.Id == vehicleId);
             CatalogItem? level = vehicle?.Visual is { Count: > 0 } levels && lod >= 0 && lod < levels.Count ? levels[lod] : null;
             string key = level != null ? $"{lod}:{level.ManifestSha256}" : $"sem-visual:{lod}:{vehicleId}";
-            if (!_entries.TryGetValue(key, out VisualEntry? entry)) _entries[key] = entry = new VisualEntry(key, lod, level);
+            if (!_entries.TryGetValue(key, out VisualEntry? entry)) _entries[key] = entry = new VisualEntry(key, vehicleId, lod, level);
             return entry;
         }
 
@@ -183,13 +185,30 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             foreach (VisualEntry entry in _entries.Values)
             {
-                if (entry.Lod >= 2 || entry.State != VisualState.Ready || entry.ActiveUsers > 0) continue;
-                if (nowMs - entry.LastWantedMs < IdleUnloadMs) continue;
-                entry.Assets?.Destroy();
-                entry.Assets = null;
-                entry.State = VisualState.Idle;
-                MelonLogger.Msg($"[Multiplayer] LOD{entry.Lod} {Short(entry)} descarregado da memória (sem uso)");
+                if (entry.State != VisualState.Ready || entry.ActiveUsers > 0) continue;
+                long limit = entry.Lod >= 2 ? IdleUnloadMs * 2 : IdleUnloadMs;
+                if (nowMs - entry.LastWantedMs < limit) continue;
+                ReleaseAssets(entry, "sem uso");
             }
+        }
+
+        /// <summary>Descarrega imediatamente malhas, texturas e materiais de veículos sem nenhum fantoche ativo.</summary>
+        internal void PruneUnused(HashSet<string> activeVehicleIds)
+        {
+            foreach (VisualEntry entry in _entries.Values)
+            {
+                if (entry.ActiveUsers > 0 || entry.Assets == null) continue;
+                if (activeVehicleIds.Contains(entry.VehicleId) && entry.Lod >= 2) continue;
+                ReleaseAssets(entry, "limpeza de memória");
+            }
+        }
+
+        static void ReleaseAssets(VisualEntry entry, string reason)
+        {
+            entry.Assets?.Destroy();
+            entry.Assets = null;
+            if (entry.State is VisualState.Ready or VisualState.Building) entry.State = VisualState.Idle;
+            MelonLogger.Msg($"[Multiplayer] LOD{entry.Lod} {Short(entry)} descarregado da memória ({reason})");
         }
 
         void StartTrim()

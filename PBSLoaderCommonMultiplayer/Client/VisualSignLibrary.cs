@@ -25,9 +25,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal string Sign { get; }
         internal SignState State { get; set; }
+        internal int ActiveUsers { get; set; }
         internal Material[]? FrontFrames { get; set; }
         internal Material? BackMaterial { get; set; }
         internal Material? PlateMaterial { get; set; }
+        internal List<UnityEngine.Object> Owned { get; } = new();
         internal Task<Dictionary<string, byte[]>?>? ReadTask { get; set; }
     }
 
@@ -47,7 +49,6 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly FrameBudgetQueue _work;
         readonly CancellationTokenSource _closed = new();
         readonly Dictionary<string, SignEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
-        readonly List<UnityEngine.Object> _owned = new();
         string? _destRoot;
         bool _disposed;
 
@@ -111,7 +112,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (next < pending.Count)
                 {
                     KeyValuePair<string, byte[]> item = pending[next++];
-                    Material? mat = BuildSignMaterial(item.Value);
+                    Material? mat = BuildSignMaterial(entry, item.Value);
                     if (mat != null) built[item.Key] = mat;
                     if (next < pending.Count) return true;
                 }
@@ -134,7 +135,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             });
         }
 
-        Material? BuildSignMaterial(byte[] bytes)
+        Material? BuildSignMaterial(SignEntry entry, byte[] bytes)
         {
             var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true);
             texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
@@ -144,7 +145,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 return null;
             }
             texture.filterMode = FilterMode.Bilinear;
-            _owned.Add(texture);
+            entry.Owned.Add(texture);
 
             Shader shader = PuppetAssets.FindLitShader();
             var material = new Material(shader) { hideFlags = HideFlags.DontUnloadUnusedAsset };
@@ -156,7 +157,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 material.SetTexture("_EmissionMap", texture);
                 if (material.HasProperty("_EmissionColor")) material.SetColor("_EmissionColor", Color.white);
             }
-            _owned.Add(material);
+            entry.Owned.Add(material);
             return material;
         }
 
@@ -255,13 +256,32 @@ namespace PBSLoaderCommonMultiplayer.Client
             return null;
         }
 
+        /// <summary>Libera texturas e materiais de letreiros sem nenhum fantoche ativo.</summary>
+        internal void PruneUnused()
+        {
+            foreach (SignEntry entry in _entries.Values)
+            {
+                if (entry.ActiveUsers > 0 || entry.Owned.Count == 0) continue;
+                ReleaseEntry(entry);
+            }
+        }
+
+        static void ReleaseEntry(SignEntry entry)
+        {
+            foreach (UnityEngine.Object obj in entry.Owned)
+                if (obj != null && !obj.WasCollected) UnityEngine.Object.Destroy(obj);
+            entry.Owned.Clear();
+            entry.FrontFrames = null;
+            entry.BackMaterial = null;
+            entry.PlateMaterial = null;
+            if (entry.State == SignState.Ready) entry.State = SignState.Idle;
+        }
+
         public void Dispose()
         {
             _disposed = true;
             _closed.Cancel();
-            foreach (UnityEngine.Object obj in _owned)
-                if (obj != null && !obj.WasCollected) UnityEngine.Object.Destroy(obj);
-            _owned.Clear();
+            foreach (SignEntry entry in _entries.Values) ReleaseEntry(entry);
             _entries.Clear();
         }
     }

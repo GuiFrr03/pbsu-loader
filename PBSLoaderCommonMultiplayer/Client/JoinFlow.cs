@@ -82,6 +82,44 @@ namespace PBSLoaderCommonMultiplayer.Client
             return null;
         }
 
+        /// <summary>
+        /// Troca de ônibus ou pintura sem sair do servidor: atualiza as preferências da sessão preservando a linha atual,
+        /// limpa fantoches, pré-visualizações e recursos ociosos da cena anterior e recarrega o mapa mantendo o UDP vivo.
+        /// </summary>
+        internal string? SwitchVehicle(ContentSession session, ContentRow vehicleRow, string? skinName = null)
+        {
+            if (_game == null || !Joined) return "Você não está conectado a um servidor.";
+            if (session.Catalog == null || vehicleRow.Vehicle == null) return "O conteúdo do servidor ainda não foi lido.";
+            CatalogMap map = session.Catalog.Map;
+            string mapRoot = session.ItemRoot(ContentKind.Map, map.Name);
+            string busRoot = session.ItemRoot(ContentKind.Bus, vehicleRow.ItemName);
+            GameSelection selection;
+            try
+            {
+                selection = GameSelection.Create(map, vehicleRow.Vehicle, skinName, mapRoot, busRoot);
+            }
+            catch (ContentRejectedException e)
+            {
+                MelonLogger.Warning($"[Multiplayer] troca de veículo recusada: {e.Message}");
+                return "O catálogo do servidor tem um nome de mapa, ônibus ou pintura que o jogo não aceita.";
+            }
+            if (!File.Exists(Path.Combine(mapRoot, map.MapFile)) || !File.Exists(Path.Combine(busRoot, vehicleRow.Vehicle.Id)))
+                return "O mapa ou o ônibus sumiu da pasta do multiplayer. Baixe o item novamente.";
+
+            _session = session;
+            LastMessage = null;
+            GameRedirect.SwitchVehicle(selection);
+            _game.PrepareForVehicleSwitch(selection.Vehicle);
+            session.ClearPreviews();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            UnityEngine.Resources.UnloadUnusedAssets();
+            Il2Cpp.ProtonConstantes.CarregaMapaAgora();
+            Notify("Trocando ônibus", $"Carregando {vehicleRow.Name} sem sair do servidor…");
+            return null;
+        }
+
         /// <summary>O "Entrar no servidor" da tela de linha; <paramref name="respond"/> recebe se o jogo segue para o mapa.</summary>
         internal void Enter(Action<bool> respond)
         {
@@ -166,6 +204,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (selection == null || session == null) return "A sessão foi encerrada; volte e escolha o ônibus de novo.";
             try
             {
+                session.ClearPreviews();
                 _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds, session);
                 return null;
             }

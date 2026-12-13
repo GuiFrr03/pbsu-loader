@@ -44,6 +44,18 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Geração do <see cref="Veiculo"/> que as seções descrevem.</summary>
         internal int Generation => _generation;
 
+        /// <summary>Posição atual da primeira seção em coordenadas de mapa, ou null se ainda não estabilizou.</summary>
+        internal System.Numerics.Vector3? CurrentMapPosition()
+        {
+            if (_sections.Count == 0) return null;
+            Transform root = _sections[0];
+            if (root == null || root.WasCollected) return null;
+            return ToNumerics(_anchor.ToMap(root.position));
+        }
+
+        /// <summary>Limpa referências ao veículo atual (ex.: antes de trocar de ônibus na mesma sessão).</summary>
+        internal void Reset() => Reset(-1);
+
         void Refresh(long nowMs)
         {
             if (!Veiculo.Existe || Veiculo.Raiz == null)

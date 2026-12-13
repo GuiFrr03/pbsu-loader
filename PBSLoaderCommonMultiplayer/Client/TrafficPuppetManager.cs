@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using Il2Cpp;
 using MelonLoader;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Sync;
+using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -27,6 +29,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             public bool IsBus;
             public GameObject? Root;
             public readonly List<Transform> Wheels = new();
+            public readonly List<Collider> Colliders = new();
+            public bool CollidersOn;
+            public float ProtectedUntil;
+            public float NextClearCheck;
             public Vector3 PrevMapPos;
             public Vector3 TargetMapPos;
             public float PrevYaw;
@@ -54,6 +60,28 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal TrafficPuppetManager(MapAnchor anchor) => _anchor = anchor;
 
         internal int ActiveCount => _active.Count;
+
+        internal void DisableAllColliders(float nowSeconds, float graceSeconds)
+        {
+            float until = nowSeconds + graceSeconds;
+            foreach (PuppetEntry e in _active.Values)
+            {
+                if (until > e.ProtectedUntil) e.ProtectedUntil = until;
+                e.NextClearCheck = nowSeconds + 0.5f;
+                SetColliders(e, false);
+            }
+        }
+
+        /// <summary>Limpa clones e referências de prefabs da cena atual antes de recarregar o mapa na troca de veículo.</summary>
+        internal void ResetScene()
+        {
+            foreach (PuppetEntry e in _active.Values) DestroyEntry(e);
+            _active.Clear();
+            _carPrefabs.Clear();
+            _busPrefabs.Clear();
+            _prefabsLoaded = false;
+            _nextNativeSweep = 0f;
+        }
 
         internal void ApplyBatch(TrafficBatch batch, float nowSeconds)
         {
@@ -107,7 +135,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
-        internal void Tick(float nowSeconds, float deltaSeconds)
+        internal void Tick(float nowSeconds, float deltaSeconds, bool localProtected = false)
         {
             if (_anchor.SceneName.Length == 0) return;
 
@@ -136,7 +164,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 }
 
                 if (e.Root == null || e.Root.WasCollected)
-                    SpawnVisual(e);
+                    SpawnVisual(e, nowSeconds);
                 if (e.Root == null || e.Root.WasCollected) continue;
 
                 Vector3 mapPos = EvaluateMapPosition(e, nowSeconds);
@@ -160,6 +188,17 @@ namespace PBSLoaderCommonMultiplayer.Client
 
                 Transform tr = e.Root.transform;
                 tr.SetPositionAndRotation(worldPos, Quaternion.Euler(0f, yaw, 0f));
+
+                if (localProtected)
+                {
+                    if (e.CollidersOn) SetColliders(e, false);
+                    e.NextClearCheck = nowSeconds + 0.5f;
+                }
+                else if (!e.CollidersOn && nowSeconds >= e.ProtectedUntil && nowSeconds >= e.NextClearCheck)
+                {
+                    e.NextClearCheck = nowSeconds + 0.5f;
+                    if (IsClearOfDynamicBodies(e)) SetColliders(e, true);
+                }
 
                 if (e.Wheels.Count > 0 && e.SpeedMs > 0.1f && dt > 0f)
                 {
@@ -265,7 +304,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
-        void SpawnVisual(PuppetEntry e)
+        void SpawnVisual(PuppetEntry e, float nowSeconds)
         {
             GameObject? prefab = null;
             if (e.IsBus && _busPrefabs.Count > 0)
@@ -290,6 +329,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             go.SetActive(true);
             e.Root = go;
             e.Wheels.Clear();
+            e.Colliders.Clear();
+            foreach (Collider col in go.GetComponentsInChildren<Collider>(true))
+            {
+                if (col == null || col.WasCollected) continue;
+                col.enabled = false;
+                e.Colliders.Add(col);
+            }
+            e.CollidersOn = false;
+            e.ProtectedUntil = nowSeconds + SpawnProtection.TrafficGraceSeconds;
+            e.NextClearCheck = e.ProtectedUntil;
             foreach (Transform t in go.GetComponentsInChildren<Transform>(true))
             {
                 if (t == null || t == go.transform) continue;
@@ -301,6 +350,31 @@ namespace PBSLoaderCommonMultiplayer.Client
                     e.Wheels.Add(t);
                 }
             }
+        }
+
+        static void SetColliders(PuppetEntry e, bool enabled)
+        {
+            e.CollidersOn = enabled;
+            foreach (Collider col in e.Colliders)
+                if (col != null && !col.WasCollected) col.enabled = enabled;
+        }
+
+        static bool IsClearOfDynamicBodies(PuppetEntry e)
+        {
+            if (e.Root == null || e.Root.WasCollected) return false;
+            if (!Veiculo.Existe || Veiculo.Raiz == null || Veiculo.Raiz.WasCollected) return false;
+            Transform tr = e.Root.transform;
+            Vector3 half = e.IsBus
+                ? new Vector3(1.35f + SpawnProtection.ClearMarginHorizontalMetres, 1.8f + SpawnProtection.ClearMarginVerticalMetres, 6.2f + SpawnProtection.ClearMarginHorizontalMetres)
+                : new Vector3(1.05f + SpawnProtection.ClearMarginHorizontalMetres, 1.0f + SpawnProtection.ClearMarginVerticalMetres, 2.4f + SpawnProtection.ClearMarginHorizontalMetres);
+            Vector3 center = tr.position + Vector3.up * 1.3f;
+            foreach (Collider other in Physics.OverlapBox(center, half, tr.rotation, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (other == null || other.WasCollected || other.transform.IsChildOf(tr)) continue;
+                Rigidbody? body = other.attachedRigidbody;
+                if (body != null && !body.isKinematic) return false;
+            }
+            return true;
         }
 
         // Desliga scripts de IA local e física dinâmica do prefab nativo para o servidor dirigir o veículo sem briga.
@@ -367,6 +441,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (e.Root != null && !e.Root.WasCollected) UnityEngine.Object.Destroy(e.Root);
             e.Root = null;
             e.Wheels.Clear();
+            e.Colliders.Clear();
+            e.CollidersOn = false;
         }
 
         public void Dispose()

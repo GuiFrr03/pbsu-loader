@@ -339,12 +339,20 @@ namespace PBSLoaderCommonMultiplayer.Client
             _ => "Erro inesperado; detalhes no log do MelonLoader.",
         };
 
+        /// <summary>Libera as texturas de prévia da UI (ônibus e pinturas) ao entrar ou voltar para a partida.</summary>
+        internal void ClearPreviews()
+        {
+            foreach (PreviewImage preview in _previews.Values) preview.Dispose();
+            _previews.Clear();
+            foreach (PreviewImage preview in _skinPreviews.Values) preview.Dispose();
+            _skinPreviews.Clear();
+        }
+
         public void Dispose()
         {
             _closed.Cancel();
             foreach (ItemState state in _items.Values) state.Cancel?.Cancel();
-            foreach (PreviewImage preview in _previews.Values) preview.Dispose();
-            foreach (PreviewImage preview in _skinPreviews.Values) preview.Dispose();
+            ClearPreviews();
             _client.Dispose();
         }
 

@@ -2,6 +2,18 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.5.1 (2026-12-13)
+
+Troca de veículo sem desconectar do servidor, higiene de memória em sessões longas e proteção anti-colisão em spawn e câmera livre (compatível com servidores `mp-servidor` já publicados):
+
+- **Trocar ônibus / pintura sem sair do servidor (`PlayersPanel` / `ContentScreens` / `JoinFlow` / `GameRedirect`):**
+  - Novo botão **Trocar ônibus / pintura** no painel de jogadores (`Ctrl+Alt+J`) abre a lista de veículos e pinturas do servidor por cima da partida (inclusive permitindo baixar outro ônibus na hora e ajustar câmbio/embreagem/cobrador) e recarrega o mapa com o novo ônibus preservando a linha atual e mantendo a conexão UDP viva.
+- **Higiene completa de memória (`VisualLibrary` / `VisualSkinLibrary` / `VisualSignLibrary` / `PuppetAudioLibrary` / `ContentSession` / `TrafficPuppetManager`):**
+  - Libera automaticamente texturas de pinturas 4K (`VisualSkinLibrary`), letreiros (`VisualSignLibrary`), malhas/texturas LOD0–LOD2 (`VisualLibrary`) e clipes de som (`PuppetAudioLibrary`) de veículos sem nenhum jogador ativo, limpa prévias da UI ao entrar/voltar para a partida, destrói clones/prefabs da cena anterior e roda `GC.Collect` + `Resources.UnloadUnusedAssets` na transição de cena — sem deixar lixo em RAM/VRAM após múltiplas trocas.
+- **Proteção anti-colisão em spawn, respawn e câmera livre (`SpawnProtection` / `SpawnProtectionHooks` / `RemotePuppet` / `TrafficPuppetManager`):**
+  - Intercepta em Prefix o reposicionamento pela câmera livre (`MouseOrbitCSHARP.ReposicionaOBusNoMeioDaTela`), troca de linha (`MepGridManager.PrepararColisoresPraReposicionarOBusao`) e mapa contínuo (`MoveOBusaoNoMapaContinuo`), desligando todos os colisores de outros jogadores e do tráfego AI **antes** do raycast e do movimento do ônibus (evitando tanto colisões quanto pousar sobre o teto de outro ônibus).
+  - Detecta automaticamente spawn, troca de ônibus e saltos repentinos em coordenadas de mapa (tanto locais quanto de outros jogadores), mantendo proteção por pelo menos 5 s (local) / 4 s (remoto) e só religando os colisores quando houver folga real de 1,5 m livre de qualquer ônibus. Exibe indicador discreto `· sem colisão` no nick e no painel de jogadores enquanto ativo.
+
 ## PBSLoaderCommonMultiplayer 0.5.0 / mp-servidor 0.6.0 (2026-12-13)
 
 Lista Pública de Servidores (MP8) integrada ao diretório oficial (`https://diretorio.pbs-loader.tech`, backend em [`Sebola3461/pbs-loader-diretorio`](https://github.com/Sebola3461/pbs-loader-diretorio)):

@@ -35,6 +35,9 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal TelaCheia Skins { get; }
 
+        /// <summary>Quando verdadeiro, as telas estão abertas durante uma partida ativa para trocar ônibus sem desconectar.</summary>
+        internal bool InSessionMode { get; set; }
+
         internal ContentRow? SelectedVehicle { get; set; }
 
         internal string? SelectedSkin { get; set; }
@@ -116,7 +119,18 @@ namespace PBSLoaderCommonMultiplayer.Client
                     () => Session?.LoadCatalog())
                 .Previa(() => PreviewOf(SelectedVehicle), () => PreviewNote(SelectedVehicle))
                 .Resumo(() => BuildVehicleHero(SelectedVehicle), "Prévia")
-                .Voltar(backToServers)
+                .Voltar(() =>
+                {
+                    if (InSessionMode)
+                    {
+                        InSessionMode = false;
+                        screen.Fechar();
+                    }
+                    else
+                    {
+                        backToServers();
+                    }
+                })
                 .Avancar(VehicleActionLabel, VehicleActionEnabled, VehicleAction)
                 .Status(VehicleStatus);
             BuildVehicleDetails(screen.Detalhes);
@@ -134,7 +148,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Previa(SkinPreviewTexture, () => PreviewNote(SelectedVehicle))
                 .Resumo(BuildSkinHero, "Pintura")
                 .Voltar(() => Vehicles.Abrir())
-                .Avancar(() => "Escolher linha", () => SelectedVehicle != null && SelectedSkin != null, SkinAction)
+                .Avancar(() => InSessionMode ? "Trocar ônibus" : "Escolher linha", () => SelectedVehicle != null && SelectedSkin != null, SkinAction)
                 .Status(SkinStatus);
             BuildSkinDetails(screen.Detalhes);
             return screen;
@@ -235,7 +249,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 ("Pinturas", SelectedVehicle.Vehicle?.Skins.Count.ToString(CultureInfo.InvariantCulture) ?? "—"),
             };
             return new ResumoCentral("Pintura selecionada", skinName, SelectedVehicle.Name, metrics,
-                "Avance para escolher a linha e entrar na partida.");
+                InSessionMode
+                    ? "Clique em Trocar ônibus para carregar este veículo sem sair do servidor."
+                    : "Avance para escolher a linha e entrar na partida.");
         }
 
         ItemState? StateOf(ContentRow row) => Session?.State(row.ManifestSha256);
@@ -374,7 +390,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (SelectedVehicle == null) return "Volte e escolha um ônibus.";
             if (_enterError != null) return _enterError;
             if (SelectedSkin == null) return "Escolha a pintura do ônibus.";
-            return $"Pintura \"{SkinDisplayName(SelectedSkin)}\" pronta. Avance para escolher a linha.";
+            return InSessionMode
+                ? $"Pintura \"{SkinDisplayName(SelectedSkin)}\" pronta. Clique em Trocar ônibus para aplicar sem desconectar."
+                : $"Pintura \"{SkinDisplayName(SelectedSkin)}\" pronta. Avance para escolher a linha.";
         }
 
         string ActionLabel(ContentRow? row, string whenInstalled, string what)

@@ -38,7 +38,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Servers = new ServerScreen(Trust, OpenContent, () => _directoryUrl.Value);
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
             Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Skins.Abrir());
-            Players = new PlayersPanel(() => Join.Game, _animateLoading);
+            Players = new PlayersPanel(() => Join.Game, _animateLoading, OpenInSessionVehicleSwitch);
             Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);
         }
@@ -67,6 +67,12 @@ namespace PBSLoaderCommonMultiplayer.Client
             Community.Tick();
             Servers.Tick();
             Join.Tick();
+            if (Content.InSessionMode && !Join.Joined)
+            {
+                Content.InSessionMode = false;
+                if (Content.Skins.Aberta) Content.Skins.Fechar();
+                if (Content.Vehicles.Aberta) Content.Vehicles.Fechar();
+            }
             if (Join.Game == null) return;
             PuppetDirector puppets = Join.Game.Puppets;
             puppets.Animate = _animateLoading.Value;
@@ -76,9 +82,28 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };
         }
 
+        void OpenInSessionVehicleSwitch()
+        {
+            if (_session == null || !Join.Joined) return;
+            Content.InSessionMode = true;
+            Content.Vehicles.Abrir();
+        }
+
         string? EnterLine(ContentRow vehicle, string? skin)
         {
             if (_session == null) return "O conteúdo do servidor ainda não foi lido.";
+            if (Content.InSessionMode && Join.Joined)
+            {
+                string? switchError = Join.SwitchVehicle(_session, vehicle, skin);
+                if (switchError == null)
+                {
+                    Content.InSessionMode = false;
+                    Content.Skins.Fechar();
+                    Content.Vehicles.Fechar();
+                    Players.Close();
+                }
+                return switchError;
+            }
             string? error = Join.OpenLineScreen(_session, vehicle, skin);
             if (error == null)
             {
@@ -91,6 +116,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal void OpenContent(ServerEntry server)
         {
+            Content.InSessionMode = false;
             if (server.Info != null)
             {
                 TrustCheck check = Trust.Check(server.Address.ToString(), server.Info.ServerPublicKey);

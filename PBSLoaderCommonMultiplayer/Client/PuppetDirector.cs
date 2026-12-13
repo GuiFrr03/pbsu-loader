@@ -80,7 +80,36 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal bool TryGet(ushort id, out RemotePuppet puppet) => _puppets.TryGetValue(id, out puppet!);
 
-        internal void Tick(long nowMs)
+        internal void DisableAllColliders(float timeSeconds, float graceSeconds)
+        {
+            foreach (RemotePuppet puppet in _puppets.Values)
+                puppet.DisableColliders(timeSeconds, graceSeconds);
+        }
+
+        /// <summary>
+        /// Destrói os fantoches da cena atual (antes de recarregar o mapa na troca de veículo) e descarrega assets
+        /// visuais, skins, letreiros e áudios de veículos que ninguém mais está usando.
+        /// </summary>
+        internal void ResetScene()
+        {
+            foreach (RemotePuppet puppet in _puppets.Values) puppet.Dispose();
+            _puppets.Clear();
+            PuppetMapMarker.ResetCache();
+            PruneUnusedAssets();
+        }
+
+        internal void PruneUnusedAssets()
+        {
+            var activeVehicles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (RemotePlayer player in _roster.Players)
+                activeVehicles.Add(player.Vehicle.VehicleId);
+            _library.PruneUnused(activeVehicles);
+            _skins.PruneUnused();
+            _signs.PruneUnused();
+            _audio.PruneUnused(activeVehicles);
+        }
+
+        internal void Tick(long nowMs, bool localProtected = false)
         {
             _frame.Restart();
             _library.Tick(nowMs);
@@ -117,10 +146,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                     }
                     if (decision.DesiredDisplay != DisplayLod.Hidden)
                     {
-                        _skins.Request(puppet.Skin);
+                        _skins.Request(puppet.Skin, nowMs);
                         _signs.Request(puppet.Sign);
                     }
-                    puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders);
+                    puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected);
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
             }
