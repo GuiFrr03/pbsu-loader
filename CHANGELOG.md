@@ -2,6 +2,12 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.6.1 (2026-12-13)
+
+Correção na seleção de pinturas e prévias do modo Sala Privada P2P:
+
+- **Leitura correta do `.ini` de ônibus locais (`LocalModCatalog`):** lê `[config] baseDir` (em vez de apenas `[mod] baseDir`), `[mod] preview` e `[folders] skins` (com fallback para pastas padrão e imagens soltas de pintura), corrigindo o bug em que a tela de criar/entrar em sala privada não encontrava as pinturas do ônibus e pulava direto para a escolha de linha sem mostrar a etapa de pintura nem a prévia.
+
 ## PBSLoaderCommonMultiplayer 0.6.0 (2026-12-13)
 
 Novo modo **Sala Privada P2P (LAN / Radmin VPN / Hamachi)** totalmente integrado ao mod, sem precisar subir `mp-servidor` nem configurar lista estática de mods:

@@ -88,8 +88,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
                 chosen = bus.Skins.Count > 0 ? bus.Skins[0] : null;
             if (chosen != null)
             {
-                RequireFile(chosen, SkinFileSuffix, "skin");
-                if (!TextRules.IsValidIdentifier(chosen)) throw new ContentRejectedException("identifier too long");
+                if (!TextRules.IsValidIdentifier(chosen)) throw new ContentRejectedException("bad skin");
+                string ext = System.IO.Path.GetExtension(chosen).ToLowerInvariant();
+                if (ext is not (SkinFileSuffix or ".png" or ".jpg" or ".jpeg" or ".bmp" or ".tga") || chosen.Length <= ext.Length)
+                    throw new ContentRejectedException("bad skin");
             }
 
             string wireSkin = chosen ?? "default.txt";

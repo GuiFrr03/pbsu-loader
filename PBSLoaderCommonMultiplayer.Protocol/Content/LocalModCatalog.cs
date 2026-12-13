@@ -16,7 +16,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         string BusesFolder,
         string? BaseDir,
         string? PreviewPath,
-        IReadOnlyList<string> Skins);
+        IReadOnlyList<string> Skins,
+        string SkinsSubDir = "skins");
 
     /// <summary>
     /// Descobre mapas (<c>*.map.txt</c>) e ônibus (<c>*.ini</c>) diretamente nas pastas de mods do jogador (somente
@@ -29,6 +30,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         const string SkinSuffix = ".txt";
 
         static readonly string[] PreviewCandidates = { "preview.png", "preview.jpg", "preview.jpeg" };
+        static readonly string[] DefaultSkinDirs = { "skins", "Skins", "skin", "Pinturas", "pinturas", "textures/skins", "Texturas/Skins" };
+        static readonly string[] LooseSkinExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga" };
 
         /// <summary>Lista todos os mapas válidos em <paramref name="mapsFolder"/>, ordenados por nome.</summary>
         public static IReadOnlyList<LocalMapInfo> ScanMaps(string? mapsFolder)
@@ -88,6 +91,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                     string display = Path.GetFileNameWithoutExtension(file);
                     string? baseDir = null;
                     string? preview = null;
+                    string skinsSubDir = "skins";
                     var skins = new List<string>();
 
                     try
@@ -95,19 +99,24 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
                         ClassicModIni ini = ClassicModIni.Load(path);
                         string? iniName = ini.Get("mod", "name")?.Trim();
                         if (!string.IsNullOrWhiteSpace(iniName)) display = iniName;
-                        baseDir = ContentPaths.NormalizeFolderPath(ini.Get("mod", "baseDir"));
+                        // Mods clássicos do Proton Bus usam [config] baseDir (fallback para [mod] baseDir por compatibilidade).
+                        baseDir = ContentPaths.NormalizeFolderPath(ini.Get("config", "baseDir"))
+                            ?? ContentPaths.NormalizeFolderPath(ini.Get("mod", "baseDir"));
                         if (baseDir != null)
                         {
                             string baseFull = Path.Combine(busesFolder, baseDir.Replace('/', Path.DirectorySeparatorChar));
-                            preview = FindPreview(baseFull);
-                            skins.AddRange(ScanSkins(baseFull));
+                            preview = FindPreview(baseFull, ini.Get("mod", "preview"));
+                            string? configuredSkins = ContentPaths.NormalizeFolderPath(ini.Get("folders", "skins"));
+                            (string resolvedSkinsDir, IReadOnlyList<string> foundSkins) = ScanSkins(baseFull, configuredSkins);
+                            skinsSubDir = resolvedSkinsDir;
+                            skins.AddRange(foundSkins);
                         }
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or ContentRejectedException)
                     {
                     }
 
-                    result.Add(new LocalBusInfo(file, display, busesFolder, baseDir, preview, skins));
+                    result.Add(new LocalBusInfo(file, display, busesFolder, baseDir, preview, skins, skinsSubDir));
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -124,16 +133,20 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             if (string.IsNullOrWhiteSpace(bus.BaseDir) || !TextRules.IsSafeFileName(skinFile)) return null;
             try
             {
-                string skinsDir = Path.Combine(bus.BusesFolder, bus.BaseDir.Replace('/', Path.DirectorySeparatorChar), "skins");
-                string skinTxt = Path.Combine(skinsDir, skinFile);
-                if (!File.Exists(skinTxt)) return null;
-                ClassicModIni ini = ClassicModIni.Load(skinTxt);
+                string baseFull = Path.Combine(bus.BusesFolder, bus.BaseDir.Replace('/', Path.DirectorySeparatorChar));
+                string skinsDir = Path.Combine(baseFull, bus.SkinsSubDir.Replace('/', Path.DirectorySeparatorChar));
+                string skinPath = Path.Combine(skinsDir, skinFile);
+                if (!File.Exists(skinPath)) return null;
+                if (VehicleSkin.IsSupportedImage(skinFile)) return skinPath;
+                if (!skinFile.EndsWith(SkinSuffix, StringComparison.OrdinalIgnoreCase)) return null;
+
+                ClassicModIni ini = ClassicModIni.Load(skinPath);
                 string? imageRel = ini.Get("skin", "skin001") ?? ini.Get("skin", "skin002") ?? ini.Get("skin", "skin000");
                 if (string.IsNullOrWhiteSpace(imageRel)) return null;
                 string normalized = imageRel.Trim().Replace('\\', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
                 string candidate = Path.Combine(skinsDir, normalized);
                 if (File.Exists(candidate)) return candidate;
-                string fromBase = Path.Combine(bus.BusesFolder, bus.BaseDir.Replace('/', Path.DirectorySeparatorChar), normalized);
+                string fromBase = Path.Combine(baseFull, normalized);
                 return File.Exists(fromBase) ? fromBase : null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -142,9 +155,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             }
         }
 
-        static string? FindPreview(string baseFolder)
+        static string? FindPreview(string baseFolder, string? configuredPreview)
         {
             if (!Directory.Exists(baseFolder)) return null;
+            if (!string.IsNullOrWhiteSpace(configuredPreview))
+            {
+                string? normalized = ContentPaths.NormalizeFilePath(configuredPreview);
+                if (normalized != null)
+                {
+                    string path = Path.Combine(baseFolder, normalized.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(path)) return path;
+                }
+            }
             foreach (string name in PreviewCandidates)
             {
                 string path = Path.Combine(baseFolder, name);
@@ -153,25 +175,78 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             return null;
         }
 
-        static IEnumerable<string> ScanSkins(string baseFolder)
+        static (string SubDir, IReadOnlyList<string> Skins) ScanSkins(string baseFolder, string? configuredSkins)
         {
-            string skinsDir = Path.Combine(baseFolder, "skins");
-            if (!Directory.Exists(skinsDir)) return Array.Empty<string>();
-            var list = new List<string>();
+            if (!Directory.Exists(baseFolder)) return ("skins", Array.Empty<string>());
+
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(configuredSkins)) candidates.Add(configuredSkins);
+            foreach (string def in DefaultSkinDirs)
+            {
+                if (!candidates.Contains(def, StringComparer.OrdinalIgnoreCase)) candidates.Add(def);
+            }
+
+            foreach (string relDir in candidates)
+            {
+                string fullDir = Path.Combine(baseFolder, relDir.Replace('/', Path.DirectorySeparatorChar));
+                if (!Directory.Exists(fullDir)) continue;
+                List<string> found = ReadSkinsInFolder(fullDir);
+                if (found.Count > 0) return (relDir, found);
+            }
+            return (configuredSkins ?? "skins", Array.Empty<string>());
+        }
+
+        static List<string> ReadSkinsInFolder(string skinsDir)
+        {
+            var txtSkins = new List<string>();
+            var looseImages = new List<string>();
             try
             {
-                foreach (string path in Directory.EnumerateFiles(skinsDir, "*.txt", SearchOption.TopDirectoryOnly))
+                foreach (string path in Directory.EnumerateFiles(skinsDir, "*", SearchOption.TopDirectoryOnly))
                 {
                     string file = Path.GetFileName(path);
-                    if (!TextRules.IsValidIdentifier(file) || file.Length <= SkinSuffix.Length) continue;
-                    list.Add(file);
+                    if (!TextRules.IsValidIdentifier(file)) continue;
+                    if (file.EndsWith(SkinSuffix, StringComparison.OrdinalIgnoreCase) && file.Length > SkinSuffix.Length)
+                    {
+                        if (HasAnySkinSlot(path, skinsDir)) txtSkins.Add(file);
+                    }
+                    else if (IsLooseSkinImage(file))
+                    {
+                        looseImages.Add(file);
+                    }
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
             }
-            list.Sort(StringComparer.OrdinalIgnoreCase);
-            return list;
+
+            List<string> chosen = txtSkins.Count > 0 ? txtSkins : looseImages;
+            chosen.Sort(StringComparer.OrdinalIgnoreCase);
+            return chosen;
         }
+
+        static bool HasAnySkinSlot(string descriptorPath, string skinsDir)
+        {
+            try
+            {
+                ClassicModIni skin = ClassicModIni.Load(descriptorPath);
+                for (int slot = 1; slot <= 10; slot++)
+                {
+                    string? entry = skin.Get("skin", "skin" + slot.ToString("000", System.Globalization.CultureInfo.InvariantCulture));
+                    if (string.IsNullOrWhiteSpace(entry)) continue;
+                    string? normalized = ContentPaths.NormalizeFilePath(entry);
+                    if (normalized == null) continue;
+                    string candidate = Path.Combine(skinsDir, normalized.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(candidate)) return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        static bool IsLooseSkinImage(string file) =>
+            LooseSkinExtensions.Contains(Path.GetExtension(file).ToLowerInvariant());
     }
 }

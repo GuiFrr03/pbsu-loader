@@ -139,13 +139,18 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
             File.WriteAllText(Path.Combine(mapsDir, "Guarulhos.map.txt"), "[map]\nbaseDir=Guarulhos\n");
             File.WriteAllText(Path.Combine(mapsDir, "CCS Beta.map.txt"), "[map]\nbaseDir=CCS\n");
 
-            File.WriteAllText(Path.Combine(busesDir, "urbanuss.ini"), "[mod]\nname=Busscar Urbanuss\nbaseDir=urbanuss\n");
-            Directory.CreateDirectory(Path.Combine(busesDir, "urbanuss", "skins"));
-            File.WriteAllBytes(Path.Combine(busesDir, "urbanuss", "preview.png"), new byte[] { 1, 2, 3, 4 });
-            File.WriteAllText(Path.Combine(busesDir, "urbanuss", "skins", "sp_trans.txt"), "[skin]\nskin001=pintura.png\n");
-            File.WriteAllBytes(Path.Combine(busesDir, "urbanuss", "skins", "pintura.png"), new byte[] { 5, 6, 7, 8 });
+            File.WriteAllText(Path.Combine(busesDir, "urbanuss.ini"), "[mod]\nname=Busscar Urbanuss\npreview=foto.png\n[config]\nbaseDir=urbanuss\n[folders]\nskins=Pinturas\n");
+            Directory.CreateDirectory(Path.Combine(busesDir, "urbanuss", "Pinturas"));
+            File.WriteAllBytes(Path.Combine(busesDir, "urbanuss", "foto.png"), new byte[] { 1, 2, 3, 4 });
+            File.WriteAllText(Path.Combine(busesDir, "urbanuss", "Pinturas", "sp_trans.txt"), "[skin]\nskin001=pintura.png\n");
+            File.WriteAllBytes(Path.Combine(busesDir, "urbanuss", "Pinturas", "pintura.png"), new byte[] { 5, 6, 7, 8 });
 
-            File.WriteAllText(Path.Combine(busesDir, "sem_skin.ini"), "[mod]\nname=Simples\nbaseDir=simples\n");
+            File.WriteAllText(Path.Combine(busesDir, "sem_skin.ini"), "[mod]\nname=Simples\n[config]\nbaseDir=simples\n");
+            Directory.CreateDirectory(Path.Combine(busesDir, "simples"));
+
+            File.WriteAllText(Path.Combine(busesDir, "solta.ini"), "[mod]\nname=Com Imagem Solta\n[config]\nbaseDir=solta\n");
+            Directory.CreateDirectory(Path.Combine(busesDir, "solta", "skins"));
+            File.WriteAllBytes(Path.Combine(busesDir, "solta", "skins", "vermelho.png"), new byte[] { 9, 8, 7, 6 });
 
             IReadOnlyList<LocalMapInfo> maps = LocalModCatalog.ScanMaps(mapsDir);
             Assert.Equal(2, maps.Count);
@@ -154,12 +159,19 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
             Assert.Null(LocalModCatalog.FindMap(mapsDir, "Inexistente"));
 
             IReadOnlyList<LocalBusInfo> buses = LocalModCatalog.ScanBuses(busesDir);
-            Assert.Equal(2, buses.Count);
+            Assert.Equal(3, buses.Count);
             LocalBusInfo urbanuss = buses.Single(b => b.Id == "urbanuss.ini");
             Assert.Equal("Busscar Urbanuss", urbanuss.DisplayName);
             Assert.NotNull(urbanuss.PreviewPath);
+            Assert.Equal("Pinturas", urbanuss.SkinsSubDir);
             Assert.Equal(new[] { "sp_trans.txt" }, urbanuss.Skins);
             Assert.NotNull(LocalModCatalog.FindSkinPreview(urbanuss, "sp_trans.txt"));
+
+            LocalBusInfo loose = buses.Single(b => b.Id == "solta.ini");
+            Assert.Equal(new[] { "vermelho.png" }, loose.Skins);
+            Assert.NotNull(LocalModCatalog.FindSkinPreview(loose, "vermelho.png"));
+            GameSelection withLoose = GameSelection.CreateLocal(maps[0], loose, "vermelho.png");
+            Assert.Equal("vermelho.png", withLoose.Vehicle.Skin);
 
             GameSelection withSkin = GameSelection.CreateLocal(maps[0], urbanuss, "sp_trans.txt");
             Assert.Equal("urbanuss.ini", withSkin.Vehicle.VehicleId);
