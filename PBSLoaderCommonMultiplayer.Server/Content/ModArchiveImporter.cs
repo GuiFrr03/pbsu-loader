@@ -16,9 +16,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Content
     internal static class ModArchiveImporter
     {
         public const string StateFileName = ".zips-importados.json";
-        public const int MaxEntriesPerZip = 50_000;
-        public const long MaxSingleEntryBytes = 512L << 20;
-        public const long MaxTotalUncompressedBytes = 4L << 30;
+        public const int MaxEntriesPerZip = 100_000;
+        public const long MaxSingleEntryBytes = 2L << 30;
+        public const long MaxTotalUncompressedBytes = 16L << 30;
 
         sealed record ImportedZipRecord(long Size, long LastWriteUtcTicks);
 

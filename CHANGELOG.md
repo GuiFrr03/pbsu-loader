@@ -2,6 +2,13 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## mp-servidor 0.6.1 (2026-12-13)
+
+Suporte a mapas pesados com tiles `.3ds` acima de 512 MB na importação automática de `.zip`:
+
+- **Limites ampliados no `ModArchiveImporter`:** eleva o limite por arquivo único no `.zip` de 512 MB para **2 GB**, o total descomprimido por `.zip` de 4 GB para **16 GB** e o máximo de entradas para **100.000** (alinhado ao `ContentManifest`), permitindo importar mapas extensos com tiles `.3ds` de 550+ MB sem rejeitar o `.zip`.
+- **Leitura de centróides em streaming (`ThreeDsReader.ReadObjectCentroids`):** amplia o limite de leitura em streaming (zero carga em RAM) de 256 MB para **2 GB** para extrair faixas de tráfego AI e semáforos também em tiles grandes.
+
 ## PBSLoaderCommonMultiplayer 0.5.2 (2026-12-13)
 
 Atalhos rápidos em tela durante a partida multiplayer:

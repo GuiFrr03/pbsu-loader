@@ -44,6 +44,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
         const ushort ChunkUvs = 0x4140;
 
         public const long MaxFileBytes = 256L << 20;
+        public const long MaxCentroidFileBytes = 2L << 30;
 
         public static ThreeDsScene ReadFile(string path)
         {
@@ -61,7 +62,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
         {
             var result = new List<(string, System.Numerics.Vector3)>();
             var info = new FileInfo(path);
-            if (!info.Exists || info.Length < 6 || info.Length > MaxFileBytes) return result;
+            if (!info.Exists || info.Length < 6 || info.Length > MaxCentroidFileBytes) return result;
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new BinaryReader(stream, Encoding.Latin1);
             if (reader.ReadUInt16() != ChunkMain) return result;
