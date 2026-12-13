@@ -293,6 +293,55 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
             Assert.Equal(RejectReason.ServerShutdown, Rejected.Decode(transport.Disconnected[30]!).Reason);
         }
 
+        [Fact]
+        public void WalkerStateRoundTripsAndRelaysAcrossPrivateRoomAndDedicatedSession()
+        {
+            // 1. Wire round-trip (ativo e inativo)
+            var active = new PlayerWalkerState(5, WalkerFlags.Active | WalkerFlags.Crouching | WalkerFlags.Running,
+                new Vector3(123.5f, 4.25f, -987.25f), 275.4f, 3.8f);
+            byte[] activeWire = active.Encode();
+            Assert.Equal(19, activeWire.Length);
+            PlayerWalkerState decoded = PlayerWalkerState.Decode(activeWire);
+            Assert.Equal((ushort)5, decoded.PlayerId);
+            Assert.True(decoded.IsActive);
+            Assert.True(decoded.IsCrouching);
+            Assert.True(decoded.IsRunning);
+            Assert.Equal(123.5f, decoded.Position.X, 2);
+            Assert.Equal(275.4f, decoded.YawDegrees, 1);
+            Assert.Equal(3.8f, decoded.SpeedMs, 1);
+
+            byte[] inactiveWire = new PlayerWalkerState(5, WalkerFlags.None, Vector3.Zero, 0f, 0f).Encode();
+            Assert.Equal(4, inactiveWire.Length);
+            Assert.False(PlayerWalkerState.Decode(inactiveWire).IsActive);
+
+            // 2. Relé no PrivateRoomEngine (inclui reenvio para recém-chegado e limpeza ao sair a pé)
+            var transport = new FakeHostTransport();
+            using ServerIdentity identity = ServerIdentity.Create();
+            var engine = new PrivateRoomEngine(transport, identity, new PrivateRoomConfig("Sala", "Mapa"), nowMs: 100);
+            ushort id1 = JoinPeer(engine, transport, 10, "Host", "", new VehicleChoice("a.ini", "s.txt", 1), 110);
+            JoinPeer(engine, transport, 20, "Amigo", "", new VehicleChoice("b.ini", "s.txt", 1), 120);
+
+            transport.ClearSent();
+            engine.OnPacket(10, new PlayerWalkerState(0, WalkerFlags.Active, new Vector3(10, 1, 20), 90f, 1.5f).Encode(), 200);
+            PlayerWalkerState relayed = PlayerWalkerState.Decode(Assert.Single(transport.OfType(20, MessageType.WalkerState)));
+            Assert.Equal(id1, relayed.PlayerId);
+            Assert.True(relayed.IsActive);
+
+            // Terceiro jogador entra depois e já recebe o pedestre ativo.
+            transport.ClearSent();
+            JoinPeer(engine, transport, 30, "Terceiro", "", new VehicleChoice("c.ini", "s.txt", 1), 250);
+            Assert.Single(transport.OfType(30, MessageType.WalkerState));
+
+            // 3. Relé no GameSession (mp-servidor dedicado)
+            var harness = new Server.SessionHarness();
+            int p1 = harness.Join("Um", vehicle: new VehicleChoice("a.ini", "s.txt", 1));
+            int p2 = harness.Join("Dois", vehicle: new VehicleChoice("b.ini", "s.txt", 1));
+            harness.Session.OnPacket(p1, new PlayerWalkerState(0, WalkerFlags.Active, new Vector3(5, 0, 8), 180f, 2.0f).Encode(), harness.Now);
+            Assert.NotEmpty(harness.Transport.To(p2, MessageType.WalkerState));
+            int p3 = harness.Join("Tres", vehicle: new VehicleChoice("c.ini", "s.txt", 1));
+            Assert.NotEmpty(harness.Transport.To(p3, MessageType.WalkerState));
+        }
+
         static ushort JoinPeer(PrivateRoomEngine engine, FakeHostTransport transport, int peerId, string name, string password, VehicleChoice vehicle, long nowMs)
         {
             Assert.Null(engine.AcceptConnection(peerId, new Hello(ProtocolLimits.Version, name).Encode(), nowMs));

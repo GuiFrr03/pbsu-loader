@@ -40,7 +40,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Dictionary<ushort, Entry> _entries = new();
         readonly List<ushort> _stale = new();
 
-        internal void Update(IReadOnlyCollection<RemotePuppet> puppets)
+        internal void Update(IReadOnlyCollection<RemotePuppet> puppets, RemoteWalkerManager? walkers = null)
         {
             Camera? camera = ActiveScreenCamera();
             bool active = Sdk.Fase == Fase.Dirigindo && camera != null && !camera.WasCollected && !Telas.AlgumaAberta && puppets.Count > 0;
@@ -63,14 +63,19 @@ namespace PBSLoaderCommonMultiplayer.Client
                 present.Add(id);
                 Entry entry = GetOrCreate(puppet);
 
-                Transform? root = puppet.Root;
+                Transform? walkerRoot = null;
+                float headHeight = 0f;
+                bool onFoot = walkers != null && walkers.TryGetHeadAnchor(id, out walkerRoot, out headHeight) && walkerRoot != null;
+                Transform? root = onFoot ? walkerRoot : puppet.Root;
                 if (root == null)
                 {
                     SetActive(entry.Root, false);
                     continue;
                 }
 
-                Vector3 worldPos = root.TransformPoint(new Vector3(0f, puppet.RoofHeight + RoofMarginMetres, 0f));
+                Vector3 worldPos = onFoot
+                    ? root.position + Vector3.up * (headHeight + 0.28f)
+                    : root.TransformPoint(new Vector3(0f, puppet.RoofHeight + RoofMarginMetres, 0f));
                 float dist = Vector3.Distance(camera!.transform.position, worldPos);
                 if (dist > MaxDistanceMetres)
                 {
@@ -95,10 +100,12 @@ namespace PBSLoaderCommonMultiplayer.Client
                     ? 1f
                     : Mathf.Clamp01(1f - (dist - FadeStartMetres) / (MaxDistanceMetres - FadeStartMetres));
 
-                string ghostTag = !puppet.CollidersEnabled && dist < 80f ? "  ·  sem colisão" : "";
+                string statusTag = onFoot
+                    ? "  ·  a pé"
+                    : (!puppet.CollidersEnabled && dist < 80f ? "  ·  sem colisão" : "");
                 string text = dist >= DistanceLabelThresholdMetres
-                    ? $"{puppet.Player.Name}  ·  {Mathf.RoundToInt(dist)} m{ghostTag}"
-                    : puppet.Player.Name + ghostTag;
+                    ? $"{puppet.Player.Name}  ·  {Mathf.RoundToInt(dist)} m{statusTag}"
+                    : puppet.Player.Name + statusTag;
                 if (entry.LastText != text)
                 {
                     entry.LastText = text;

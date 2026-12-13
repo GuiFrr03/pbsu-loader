@@ -19,6 +19,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly LocalVehicleCapture _capture;
         readonly TrafficLightSync _trafficLights;
         readonly TrafficPuppetManager _traffic;
+        readonly RemoteWalkerManager _walkers;
         readonly LocalVisualProvider? _p2pVisuals;
         readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
@@ -41,6 +42,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _capture = new LocalVehicleCapture(Anchor);
             _trafficLights = new TrafficLightSync(Anchor, CurrentTrafficClockSeconds);
             _traffic = new TrafficPuppetManager(Anchor);
+            _walkers = new RemoteWalkerManager(connection, Roster, Anchor);
             Puppets = new PuppetDirector(Roster, Anchor, content, contentRoot);
             if (content == null)
                 _p2pVisuals = new LocalVisualProvider(connection, Roster, Puppets, vehicle, contentRoot);
@@ -97,6 +99,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _p2pVisuals?.OnVehicleSwitched(newVehicle);
             Puppets.ResetScene();
             _traffic.ResetScene();
+            _walkers.ResetScene();
             _trafficLights.Reset();
             _capture.Reset();
             Anchor.Release();
@@ -140,6 +143,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                 catch (MalformedPacketException)
                 {
                 }
+                return;
+            }
+            if (type == MessageType.WalkerState)
+            {
+                try { _walkers.Apply(PlayerWalkerState.Decode(packet), UnityEngine.Time.unscaledTime); } catch (MalformedPacketException) { }
                 return;
             }
             if (type == MessageType.VisualOffer && _p2pVisuals != null)
@@ -207,7 +215,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 }
             }
 
-            Puppets.Tick(nowMs, localProtected);
+            _walkers.Tick(time, UnityEngine.Time.unscaledDeltaTime);
+            Puppets.Tick(nowMs, localProtected, _walkers);
             if (Sdk.Fase != Fase.Dirigindo)
             {
                 _p2pVisuals?.Tick(0, false, time);
@@ -258,6 +267,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Roster.PlayerAdded -= LogJoined;
             Roster.PlayerRemoved -= LogLeft;
             Roster.Clear();
+            _walkers.Dispose();
             _traffic.Dispose();
             _trafficLights.Reset();
             Anchor.Release();

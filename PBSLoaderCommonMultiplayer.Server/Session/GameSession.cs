@@ -238,6 +238,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                     if (slot.ControlBucket.TryTake(nowMs)) HandleSetSign(slot, SetSign.Decode(packet), nowMs);
                     else Fault(slot, nowMs, invalid: false);
                     break;
+                case MessageType.WalkerState:
+                    if (slot.WalkerBucket.TryTake(nowMs)) HandleWalkerState(slot, PlayerWalkerState.Decode(packet), nowMs);
+                    else Fault(slot, nowMs, invalid: false);
+                    break;
                 default:
                     Fault(slot, nowMs, invalid: true);
                     break;
@@ -263,6 +267,11 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             List<PlayerDescriptor> others = Joined().Where(s => s != slot).Select(s => s.Describe()).ToList();
             _transport.Send(slot.PeerId, new Welcome(slot.PlayerId, SnapshotRateHz, others).Encode(), Delivery.ReliableOrdered);
             _transport.Send(slot.PeerId, new ServerClock(unchecked((uint)nowMs)).Encode(), Delivery.Unreliable);
+            foreach (PlayerSlot other in Joined())
+            {
+                if (other != slot && other.LastWalker is { IsActive: true } walker)
+                    _transport.Send(slot.PeerId, walker.Encode(), Delivery.ReliableOrdered);
+            }
             Broadcast(new PlayerJoined(slot.Describe()).Encode(), except: slot);
             Log("joined", slot);
         }
@@ -292,6 +301,11 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             }
             slot.Vehicle = change.Vehicle;
             slot.LastSnapshot = null;
+            if (slot.LastWalker is { IsActive: true })
+            {
+                slot.LastWalker = null;
+                Broadcast(new PlayerWalkerState(slot.PlayerId, WalkerFlags.None, System.Numerics.Vector3.Zero, 0f, 0f).Encode(), except: slot);
+            }
             Broadcast(new VehicleChanged(slot.PlayerId, change.Vehicle).Encode(), except: slot);
             Log("vehicle_changed", slot);
         }
@@ -305,6 +319,21 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             }
             slot.Sign = sign.Text;
             Broadcast(new SignChanged(slot.PlayerId, sign.Text).Encode(), except: slot);
+        }
+
+        void HandleWalkerState(PlayerSlot slot, PlayerWalkerState walker, long nowMs)
+        {
+            if (walker.IsActive && !walker.IsValidPosition())
+            {
+                Fault(slot, nowMs, invalid: true);
+                return;
+            }
+            PlayerWalkerState stamped = walker with { PlayerId = slot.PlayerId };
+            slot.LastWalker = stamped.IsActive ? stamped : null;
+            byte[] encoded = stamped.Encode();
+            Delivery delivery = stamped.IsActive ? Delivery.Unreliable : Delivery.ReliableOrdered;
+            foreach (PlayerSlot other in Joined())
+                if (other != slot) _transport.Send(other.PeerId, encoded, delivery);
         }
 
         void Fault(PlayerSlot slot, long nowMs, bool invalid)

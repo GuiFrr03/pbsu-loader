@@ -115,7 +115,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _audio.PruneUnused(activeVehicles);
         }
 
-        internal void Tick(long nowMs, bool localProtected = false)
+        internal void Tick(long nowMs, bool localProtected = false, RemoteWalkerManager? walkers = null)
         {
             _frame.Restart();
             _library.Tick(nowMs);
@@ -178,7 +178,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
             }
-            _nameplates.Update(_puppets.Values);
+            _nameplates.Update(_puppets.Values, walkers);
             double remaining = BudgetMs - _frame.Elapsed.TotalMilliseconds;
             if (remaining > 0 || _skippedWork)
             {

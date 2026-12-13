@@ -2,6 +2,15 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.6.3 / mp-servidor 0.6.4 (2026-12-13)
+
+Suporte a jogadores andando a pé (**FreeWalk**) visíveis no multiplayer (tanto em Salas Privadas P2P quanto em servidores dedicados):
+
+- **Protocolo e relé de pedestre (`WalkerMessages` / `PrivateRoomEngine` / `GameSession`):** nova mensagem compacta `WalkerState` (19 bytes andando / 4 bytes ao voltar para o ônibus), encaminhada a 12 Hz tanto pela Sala Privada P2P quanto pelo `mp-servidor 0.6.4`, inclusive reenviando jogadores já a pé para quem entra na sala.
+- **Boneco real do jogo com animação nativa (`RemoteWalkerManager` / `PuppetNameplates`):**
+  - Detecta automaticamente quando o jogador desce do ônibus com o mod `FreeWalk` (`AndarAPe_Jogador`, sem dependência obrigatória entre DLLs).
+  - Renderiza nos outros jogadores um **pedestre real do Proton Bus** (`MEPAI_Traffic_System_Controller.ReturnRandomPeopleNovo`), com animação nativa de caminhada/parado via `Animator`, interpolação suave, agachamento e o nick do jogador flutuando acima da cabeça do boneco (`· a pé`) enquanto fora do volante.
+
 ## PBSLoaderCommonMultiplayer 0.6.2 (2026-12-13)
 
 Correção no carregamento do veículo de convidados na Sala Privada P2P e estabilidade no Radmin VPN:

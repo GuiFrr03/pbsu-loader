@@ -30,6 +30,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             ConnectedAtMs = nowMs;
             SnapshotBucket = new TokenBucket(capacity: 10, refillPerSecond: 25, nowMs);
             ControlBucket = new TokenBucket(capacity: 20, refillPerSecond: 10, nowMs);
+            WalkerBucket = new TokenBucket(capacity: 15, refillPerSecond: 20, nowMs);
             AbuseBucket = new TokenBucket(capacity: 20, refillPerSecond: 2, nowMs);
         }
 
@@ -47,9 +48,11 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         public VehicleChoice? Vehicle { get; set; }
         public string Sign { get; set; } = "";
         public VehicleSnapshot? LastSnapshot { get; set; }
+        public PlayerWalkerState? LastWalker { get; set; }
 
         public TokenBucket SnapshotBucket { get; }
         public TokenBucket ControlBucket { get; }
+        public TokenBucket WalkerBucket { get; }
 
         /// <summary>Cada falta (pacote inválido, taxa estourada) gasta uma ficha; sem fichas, o jogador sai.</summary>
         public TokenBucket AbuseBucket { get; }

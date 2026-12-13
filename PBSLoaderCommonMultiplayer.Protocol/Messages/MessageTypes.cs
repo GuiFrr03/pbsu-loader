@@ -34,6 +34,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         VisualRequest = 19,
         /// <summary>Bloco binário de um pacote visual P2P enviado pelo canal confiável.</summary>
         VisualChunk = 20,
+        /// <summary>Estado de jogador caminhando a pé (FreeWalk): posição no mapa, direção, velocidade e agachamento.</summary>
+        WalkerState = 21,
     }
 
     /// <summary>Só o código vai pela rede.</summary>

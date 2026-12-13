@@ -49,6 +49,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             public VehicleChoice Vehicle = new("default.ini", "default.txt", 1);
             public string Sign = "";
             public VehicleSnapshot? LatestSnapshot;
+            public PlayerWalkerState? LatestWalker;
             public string? VisualShaHex;
             public byte[]? VisualShaBytes;
             public uint VisualTotalBytes;
@@ -229,6 +230,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                     case MessageType.VisualChunk:
                         HandleVisualChunk(slot, VisualChunk.Decode(packet), nowMs);
                         break;
+                    case MessageType.WalkerState:
+                        HandleWalkerState(slot, PlayerWalkerState.Decode(packet));
+                        break;
                 }
             }
             catch (MalformedPacketException)
@@ -328,11 +332,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             var joined = new PlayerJoined(new PlayerDescriptor(slot.PlayerId, slot.Name, slot.Vehicle, slot.Sign)).Encode();
             BroadcastExcept(slot.PeerId, joined, reliable: true);
 
-            // Reenvia ofertas visuais já conhecidas dos outros jogadores para o recém-chegado.
+            // Reenvia ofertas visuais já conhecidas e jogadores a pé ativos para o recém-chegado.
             foreach (Slot other in _slots.Values)
             {
-                if (!other.Joined || other.PeerId == slot.PeerId || other.VisualShaBytes == null) continue;
-                _transport.Send(slot.PeerId, new VisualOffer(other.PlayerId, other.VisualShaBytes, other.VisualTotalBytes).Encode(), reliable: true);
+                if (!other.Joined || other.PeerId == slot.PeerId) continue;
+                if (other.VisualShaBytes != null)
+                    _transport.Send(slot.PeerId, new VisualOffer(other.PlayerId, other.VisualShaBytes, other.VisualTotalBytes).Encode(), reliable: true);
+                if (other.LatestWalker is { IsActive: true } walker)
+                    _transport.Send(slot.PeerId, walker.Encode(), reliable: true);
             }
         }
 
@@ -358,6 +365,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                 slot.VisualShaHex = null;
                 slot.VisualShaBytes = null;
                 slot.VisualTotalBytes = 0;
+                if (slot.LatestWalker is { IsActive: true })
+                {
+                    slot.LatestWalker = null;
+                    BroadcastExcept(slot.PeerId, new PlayerWalkerState(slot.PlayerId, WalkerFlags.None, System.Numerics.Vector3.Zero, 0f, 0f).Encode(), reliable: true);
+                }
                 PruneUnusedVisuals();
             }
             BroadcastExcept(slot.PeerId, new VehicleChanged(slot.PlayerId, slot.Vehicle).Encode(), reliable: true);
@@ -368,6 +380,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             if (!TextRules.IsValidSign(sign.Text)) return;
             slot.Sign = sign.Text;
             BroadcastExcept(slot.PeerId, new SignChanged(slot.PlayerId, slot.Sign).Encode(), reliable: true);
+        }
+
+        void HandleWalkerState(Slot slot, PlayerWalkerState walker)
+        {
+            if (walker.IsActive && !walker.IsValidPosition()) return;
+            PlayerWalkerState stamped = walker with { PlayerId = slot.PlayerId };
+            slot.LatestWalker = stamped.IsActive ? stamped : null;
+            BroadcastExcept(slot.PeerId, stamped.Encode(), reliable: !stamped.IsActive);
         }
 
         void HandleVisualOffer(Slot slot, VisualOffer offer)
