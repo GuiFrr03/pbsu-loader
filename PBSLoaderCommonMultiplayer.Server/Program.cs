@@ -10,6 +10,7 @@ using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Server.Bots;
 using PBSLoaderCommonMultiplayer.Server.Config;
 using PBSLoaderCommonMultiplayer.Server.Content;
+using PBSLoaderCommonMultiplayer.Server.Listing;
 using PBSLoaderCommonMultiplayer.Server.Logging;
 using PBSLoaderCommonMultiplayer.Server.Traffic;
 using PBSLoaderCommonMultiplayer.Server.Transport;
@@ -139,6 +140,11 @@ namespace PBSLoaderCommonMultiplayer.Server
                         return 1;
                     }
                     Console.WriteLine($"Servidor \"{config.ServerName}\" na porta UDP {host.Port}, mapa {config.MapName}, até {config.MaxPlayers} jogadores. Identidade: {identity.ShortFingerprint}. Ctrl+C encerra.");
+                    using DirectoryAnnouncer? announcer = config.Directory.Public
+                        ? new DirectoryAnnouncer(config, host.Port, identity, () => host.Session.JoinedCount, () => catalog.Latest?.Digest,
+                            Console.WriteLine, Console.Error.WriteLine)
+                        : null;
+                    announcer?.Start();
                     var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
                     host.Run(stop, report.MaybePrint);
                 }

@@ -2,6 +2,20 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.5.0 / mp-servidor 0.6.0 (2026-12-13)
+
+Lista Pública de Servidores (MP8) integrada ao diretório oficial (`https://diretorio.pbs-loader.tech`, backend em [`Sebola3461/pbs-loader-diretorio`](https://github.com/Sebola3461/pbs-loader-diretorio)):
+
+- **Contrato assinado em ECDSA P-256 (`DirectoryProtocol` / `DirectoryClient` / `ServerList`):**
+  - Servidores assinam os anúncios (`POST /v1/announce`) e a remoção limpa (`DELETE /v1/announce`) usando a própria chave `identidade.key` (IEEE P1363 64 B, compatível bit a bit com o backend Node.js/Fastify), sem necessidade de contas ou chaves extras.
+  - `ServerList.ApplyDirectory` adiciona a nova origem `ServerOrigin.Public`, remove servidores que saíram do ar, deduplica automaticamente contra Favoritos e Rede Local (tanto por endereço quanto por chave pública + porta) e dispara ping UDP direto para latência real e verificação de identidade.
+- **Anúncio automático no servidor (`mp-servidor 0.6.0`, seção `[diretorio]` / `DirectoryAnnouncer`):**
+  - Nova seção `[diretorio]` no `servidor.toml` (`publico = false`, `endereco_publico = ""`, `url = "https://diretorio.pbs-loader.tech"`).
+  - Quando `publico = true`, envia heartbeat assinado a cada 45 s (com contagem real de jogadores, mapa, senha e hash do catálogo) e envia remoção assinada ao encerrar (`Ctrl+C`/`SIGTERM`). Falhas no diretório nunca derrubam a sala.
+- **Lista Pública na tela de Servidores (`PBSLoaderCommonMultiplayer 0.5.0`, `ServerScreen` / `MultiplayerFlow`):**
+  - Consulta assíncrona ao diretório ao abrir/atualizar a tela de Servidores (sem bloquear Favoritos ou Rede Local caso o diretório esteja fora do ar), com URL configurável em `MelonPreferences` (`UrlDiretorio`).
+  - Novas abas de filtro na tela (`Todos`, `Públicos`, `Favoritos`, `LAN`) com contadores ao vivo, prévia imediata dos servidores públicos enquanto o ping UDP responde e botão **Salvar favorito** em 1 clique para qualquer servidor público ou LAN.
+
 ## PBSLoaderCommonMultiplayer 0.4.0 / mp-servidor 0.5.0 (2026-12-12)
 
 Tráfego AI sincronizado pelo servidor (trilhos 1D leves) e correção definitiva dos semáforos:

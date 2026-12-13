@@ -17,15 +17,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly MelonPreferences_Entry<int> _cacheQuotaMb;
         readonly MelonPreferences_Entry<int> _maxLod0;
         readonly MelonPreferences_Entry<int> _remoteAudioVolume;
+        readonly MelonPreferences_Entry<string> _directoryUrl;
 
         internal MultiplayerFlow()
         {
             string modRoot = Path.Combine(MelonEnvironment.UserDataDirectory, PBSLoaderCommonMultiplayerMod.ModName);
             ContentRoot = Path.Combine(modRoot, "conteudo");
             Trust = new ServerTrustStore(modRoot);
-            Servers = new ServerScreen(Trust, OpenContent);
-            Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
-            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Skins.Abrir());
             MelonPreferences_Category preferences = MelonPreferences.CreateCategory(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer");
             _animateLoading = preferences.CreateEntry("AnimarCarregamento", true, "Animar o carregamento dos ônibus",
                 "O anel do contorno sobe e desce enquanto o ônibus de outro jogador carrega. Desligado, ele fica parado.");
@@ -35,6 +33,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                 "Quantos ônibus próximos sobem para o modelo completo ao mesmo tempo (padrão 6).");
             _remoteAudioVolume = preferences.CreateEntry("VolumeOutrosJogadores", 75, "Volume dos outros jogadores (%)",
                 "Volume de 0 a 100 para motor, portas e sinais sonoros dos ônibus de outros jogadores (0 desliga).");
+            _directoryUrl = preferences.CreateEntry("UrlDiretorio", DirectoryProtocol.DefaultDirectoryUrl, "URL do diretório público",
+                "Endereço HTTP/HTTPS da lista pública de servidores (deixe vazio para desativar).");
+            Servers = new ServerScreen(Trust, OpenContent, () => _directoryUrl.Value);
+            Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
+            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, () => Content.Skins.Abrir());
             Players = new PlayersPanel(() => Join.Game, _animateLoading);
             Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Jogar com outras pessoas num servidor", Servers.Open, 10);

@@ -8,7 +8,7 @@ using PBSLoaderCommonMultiplayer.Protocol.Wire;
 
 namespace PBSLoaderCommonMultiplayer.Protocol.Servers
 {
-    /// <summary>De onde a entrada veio. Um favorito achado também na rede local continua favorito.</summary>
+    /// <summary>De onde a entrada veio. Um favorito achado também na rede local ou no diretório continua favorito.</summary>
     public enum ServerOrigin
     {
         /// <summary>Adicionada pelo jogador e guardada.</summary>
@@ -16,6 +16,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
 
         /// <summary>Respondeu ao broadcast; some ao fechar a lista.</summary>
         Lan,
+
+        /// <summary>Anunciada no diretório público de servidores.</summary>
+        Public,
     }
 
     /// <summary>Situação de uma entrada da lista.</summary>
@@ -64,6 +67,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
         /// <summary>Última resposta; fica visível durante uma nova consulta.</summary>
         public InfoResponse? Info { get; internal set; }
 
+        /// <summary>Metadados anunciados pelo diretório público (usados enquanto a consulta UDP direta ainda não respondeu).</summary>
+        public DirectoryServer? DirectoryInfo { get; internal set; }
+
         /// <summary>Tempo de ida e volta da última resposta, em milissegundos.</summary>
         public int? PingMs { get; internal set; }
 
@@ -94,6 +100,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
 
         /// <summary>Máximo de entradas vindas da rede local, contra uma rede que responda com endereços sem fim.</summary>
         public const int MaxLanEntries = 64;
+
+        /// <summary>Máximo de entradas vindas do diretório público.</summary>
+        public const int MaxPublicEntries = DirectoryProtocol.MaxServers;
 
         readonly Func<long> _nowMs;
         readonly Func<uint> _nextToken;
@@ -158,6 +167,41 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
 
         /// <summary>Tira a entrada da lista.</summary>
         public void Remove(ServerEntry entry) => _entries.Remove(entry);
+
+        /// <summary>
+        /// Incorpora a lista recebida do diretório público: atualiza metadados, remove entradas públicas que saíram do ar
+        /// e agenda consulta UDP direta nos novos servidores sem duplicar favoritos nem entradas da rede local.
+        /// </summary>
+        public void ApplyDirectory(IReadOnlyList<DirectoryServer> servers)
+        {
+            if (servers == null) throw new ArgumentNullException(nameof(servers));
+            long now = _nowMs();
+
+            var incomingAddresses = new HashSet<ServerAddress>(servers.Select(s => s.Address));
+            var incomingFingerprints = new HashSet<string>(servers.Select(s => s.Fingerprint), StringComparer.OrdinalIgnoreCase);
+
+            _entries.RemoveAll(e => e.Origin == ServerOrigin.Public
+                && !incomingAddresses.Contains(e.Address)
+                && (e.DirectoryInfo == null || !incomingFingerprints.Contains(e.DirectoryInfo.Fingerprint)));
+
+            foreach (DirectoryServer item in servers)
+            {
+                ServerEntry? existing = _entries.FirstOrDefault(e => e.Address == item.Address)
+                    ?? FindByIdentity(item.PublicKey, item.Address.Port);
+                if (existing != null)
+                {
+                    existing.DirectoryInfo = item;
+                    if (existing.Origin == ServerOrigin.Public && existing.State == ServerState.NoResponse && existing.EndPoint != null && !existing.Pending)
+                        existing.NextQueryAtMs = existing.SentAtMs == long.MinValue ? now : Math.Max(now, existing.SentAtMs + MinRequeryMs);
+                    continue;
+                }
+
+                if (_entries.Count(e => e.Origin == ServerOrigin.Public) >= MaxPublicEntries) break;
+                var entry = new ServerEntry(item.Address, ServerOrigin.Public) { DirectoryInfo = item };
+                if (IPAddress.TryParse(item.Address.Host, out IPAddress? ip)) Resolved(entry, ip);
+                _entries.Add(entry);
+            }
+        }
 
         /// <summary>Entradas cujo nome precisa virar IP. Cada uma aparece uma vez; a resposta volta por <see cref="Resolved"/>.</summary>
         public IReadOnlyList<ServerEntry> TakeResolves()
@@ -233,7 +277,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
             if (asked != null)
             {
                 Apply(asked, response, now - asked.SentAtMs);
-                if (asked.Origin == ServerOrigin.Favorite) RemoveLanDuplicates(asked);
+                if (asked.Origin == ServerOrigin.Favorite) RemoveNonFavoriteDuplicates(asked);
                 return true;
             }
             if (_broadcastToken == 0 || response.Token != _broadcastToken || now - _broadcastSentAtMs > QueryTimeoutMs) return false;
@@ -251,21 +295,24 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Servers
             return true;
         }
 
+        ServerEntry? FindByIdentity(byte[] publicKey, int port) =>
+            _entries.FirstOrDefault(e => e.Address.Port == port
+                && ((e.Info is { ProtocolVersion: ProtocolLimits.Version } info && info.ServerPublicKey.AsSpan().SequenceEqual(publicKey))
+                    || (e.DirectoryInfo != null && e.DirectoryInfo.PublicKey.AsSpan().SequenceEqual(publicKey))));
+
         bool HasEntryWithSameIdentity(InfoResponse response, int port)
         {
             if (response.ProtocolVersion != ProtocolLimits.Version) return false;
-            return _entries.Any(e => e.Address.Port == port
-                && e.Info is { ProtocolVersion: ProtocolLimits.Version } info
-                && info.ServerPublicKey.AsSpan().SequenceEqual(response.ServerPublicKey));
+            return FindByIdentity(response.ServerPublicKey, port) != null;
         }
 
-        void RemoveLanDuplicates(ServerEntry favorite)
+        void RemoveNonFavoriteDuplicates(ServerEntry favorite)
         {
             if (favorite.Info is not { ProtocolVersion: ProtocolLimits.Version } info) return;
-            _entries.RemoveAll(e => e.Origin == ServerOrigin.Lan
+            _entries.RemoveAll(e => e.Origin != ServerOrigin.Favorite
                 && e.Address.Port == favorite.Address.Port
-                && e.Info is { ProtocolVersion: ProtocolLimits.Version } other
-                && other.ServerPublicKey.AsSpan().SequenceEqual(info.ServerPublicKey));
+                && ((e.Info is { ProtocolVersion: ProtocolLimits.Version } other && other.ServerPublicKey.AsSpan().SequenceEqual(info.ServerPublicKey))
+                    || (e.DirectoryInfo != null && e.DirectoryInfo.PublicKey.AsSpan().SequenceEqual(info.ServerPublicKey))));
         }
 
         /// <summary>Marca como sem resposta as consultas vencidas. Chamar a cada quadro.</summary>

@@ -40,3 +40,12 @@ habilitado = true
 max_veiculos = 40
 raio_metros = 220
 max_por_jogador = 24
+
+[diretorio]
+# true = anuncia automaticamente o servidor na Lista Pública dentro do jogo (heartbeat assinado a cada 45 s).
+publico = false
+# Opcional: domínio ou IP público que os jogadores devem usar (ex.: "jogar.meuservidor.com").
+# Deixe vazio "" para usar o IP público detectado automaticamente pelo diretório.
+endereco_publico = ""
+# Endereço do diretório público (padrão oficial).
+url = "https://diretorio.pbs-loader.tech"

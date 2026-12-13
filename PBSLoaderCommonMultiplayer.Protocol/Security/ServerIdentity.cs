@@ -129,6 +129,11 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Security
             return Verify(publicKey, BuildChallengePayload(protocolVersion, nonce, catalogSha256), signature);
         }
 
+        internal byte[] SignRaw(byte[] payload) => Sign(payload);
+
+        internal static bool VerifyRaw(ReadOnlySpan<byte> publicKey, byte[] payload, ReadOnlySpan<byte> signature) =>
+            Verify(publicKey, payload, signature);
+
         public static string FingerprintOf(ReadOnlySpan<byte> publicKey)
         {
             if (publicKey.Length != PublicKeyBytes) throw new ArgumentException("public key size", nameof(publicKey));

@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using MelonLoader;
 using PBSLoaderCommonInterface;
@@ -21,20 +24,37 @@ namespace PBSLoaderCommonMultiplayer.Client
         const string NameKey = "nome";
         const string DefaultName = "Jogador";
 
+        enum ServerFilter
+        {
+            All = 0,
+            Public = 1,
+            Favorite = 2,
+            Lan = 3,
+        }
+
         static readonly Stopwatch Clock = Stopwatch.StartNew();
 
         readonly Gaveta _saved;
         readonly ServerTrustStore _trust;
         readonly ServerQueryTransport _transport;
         readonly Action<ServerEntry> _openContent;
+        readonly Func<string> _directoryUrl;
+        readonly HttpClient _http;
+        CancellationTokenSource? _directoryCts;
+        ServerFilter _filter = ServerFilter.All;
+        bool _directoryLoading;
+        string? _directoryError;
         string _newAddress = "";
         string _playerName;
         string? _transportError;
 
-        internal ServerScreen(ServerTrustStore trust, Action<ServerEntry> openContent)
+        internal ServerScreen(ServerTrustStore trust, Action<ServerEntry> openContent, Func<string>? directoryUrl = null)
         {
             _trust = trust;
             _openContent = openContent;
+            _directoryUrl = directoryUrl ?? (() => DirectoryProtocol.DefaultDirectoryUrl);
+            _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd("PBSLoaderCommonMultiplayer/0.5.0");
             _saved = Salvos.Global(PBSLoaderCommonMultiplayerMod.ModName);
             Servers = new ServerList(() => Clock.ElapsedMilliseconds, () => BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
             Servers.LoadFavorites(_saved.Ler<string[]>(FavoritesKey, Array.Empty<string>()));
@@ -87,6 +107,63 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             Servers.Refresh();
             if (_transportError == null) _transport.Broadcast(Servers.TakeBroadcast(), ServerAddress.DefaultPort);
+            FetchDirectory();
+        }
+
+        void FetchDirectory()
+        {
+            _directoryCts?.Cancel();
+            _directoryCts?.Dispose();
+            _directoryCts = null;
+
+            string url = (_directoryUrl() ?? "").Trim();
+            if (url.Length == 0)
+            {
+                _directoryLoading = false;
+                _directoryError = null;
+                Servers.ApplyDirectory(Array.Empty<DirectoryServer>());
+                return;
+            }
+            if (!DirectoryProtocol.IsValidDirectoryUrl(url))
+            {
+                _directoryLoading = false;
+                _directoryError = "URL do diretório público inválida nas preferências.";
+                return;
+            }
+
+            var cts = new CancellationTokenSource();
+            _directoryCts = cts;
+            _directoryLoading = true;
+            _directoryError = null;
+            CancellationToken token = cts.Token;
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    IReadOnlyList<DirectoryServer> list = await DirectoryClient.FetchAsync(_http, url, token).ConfigureAwait(false);
+                    Telas.NaThreadPrincipal(() =>
+                    {
+                        if (token.IsCancellationRequested) return;
+                        _directoryLoading = false;
+                        _directoryError = null;
+                        Servers.ApplyDirectory(list);
+                    });
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    MelonLogger.Warning($"[Multiplayer] Diretório ({url}): {e.GetType().Name}: {e.Message}");
+                    Telas.NaThreadPrincipal(() =>
+                    {
+                        if (token.IsCancellationRequested) return;
+                        _directoryLoading = false;
+                        _directoryError = "Lista pública indisponível no momento.";
+                    });
+                }
+            });
         }
 
         /// <summary>Chamado a cada quadro: entrega respostas, vence prazos, resolve nomes e envia as consultas em dia.</summary>
@@ -186,18 +263,30 @@ namespace PBSLoaderCommonMultiplayer.Client
             });
         }
 
+        IReadOnlyList<ServerEntry> FilteredEntries() => _filter switch
+        {
+            ServerFilter.Public => Servers.Entries.Where(e => e.Origin == ServerOrigin.Public).ToList(),
+            ServerFilter.Favorite => Servers.Entries.Where(e => e.Origin == ServerOrigin.Favorite).ToList(),
+            ServerFilter.Lan => Servers.Entries.Where(e => e.Origin == ServerOrigin.Lan).ToList(),
+            _ => Servers.Entries,
+        };
+
+        int CountOrigin(ServerOrigin origin) => Servers.Entries.Count(e => e.Origin == origin);
+
         TelaCheia Build()
         {
             TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "servidores", "Servidores");
             screen.Trilha = "Multiplayer";
             screen.Etapas = Steps;
             screen.Etapa = 0;
-            screen.Lista(() => Servers.Entries, e => e.Info?.ServerName ?? e.Address.ToString(), e => Selected = e, e => e == Selected,
+            screen.Lista(FilteredEntries, e => e.Info?.ServerName ?? e.DirectoryInfo?.Name ?? e.Address.ToString(), e => Selected = e, e => e == Selected,
                     Summary, "Nenhum servidor na lista. Clique em Adicionar ou abra um servidor na rede local.", busca: true)
                 .Situacao(() => null, () => _transportError)
                 .AcaoDaLista("Adicionar", OpenAddServerModal, Icones.Adicionar, destaque: true)
                 .AcaoDaLista("Atualizar", Refresh, Icones.Atualizar)
-                .Previa(() => null, () => "Escolha um servidor na lista ou clique em Adicionar")
+                .Previa(() => null, () => _directoryLoading
+                    ? "Carregando lista pública de servidores…"
+                    : "Escolha um servidor na lista ou clique em Adicionar")
                 .Resumo(BuildServerHero, "Servidor")
                 .Voltar(() => screen.Fechar())
                 .Avancar(() => "Escolher ônibus", () => Blocker() == null, OpenSelectedContent)
@@ -211,18 +300,30 @@ namespace PBSLoaderCommonMultiplayer.Client
             ServerEntry? entry = Selected;
             if (entry == null) return null;
 
-            string origin = entry.Origin == ServerOrigin.Favorite ? "Favorito" : "Rede local";
-            string title = entry.Info?.ServerName ?? entry.Address.ToString();
-            string subtitle = entry.Info != null
-                ? $"Mapa: {entry.Info.MapName}  ·  {entry.Address}"
+            string origin = OriginText(entry.Origin);
+            string title = entry.Info?.ServerName ?? entry.DirectoryInfo?.Name ?? entry.Address.ToString();
+            string? mapName = entry.Info?.MapName ?? entry.DirectoryInfo?.Map;
+            string subtitle = !string.IsNullOrEmpty(mapName)
+                ? $"Mapa: {mapName}  ·  {entry.Address}"
                 : entry.Address.ToString();
+
+            string playersText = entry.Info != null
+                ? $"{entry.Info.Players}/{entry.Info.MaxPlayers}"
+                : entry.DirectoryInfo != null
+                    ? $"{entry.DirectoryInfo.Players}/{entry.DirectoryInfo.MaxPlayers}"
+                    : "—";
+            string accessText = entry.Info != null
+                ? (entry.Info.PasswordRequired ? "Com senha" : "Aberto")
+                : entry.DirectoryInfo != null
+                    ? (entry.DirectoryInfo.PasswordRequired ? "Com senha" : "Aberto")
+                    : "—";
 
             (string, string)[] metrics =
             {
                 ("Situação", StateText(entry)),
-                ("Jogadores", entry.Info == null ? "—" : $"{entry.Info.Players}/{entry.Info.MaxPlayers}"),
+                ("Jogadores", playersText),
                 ("Ping", entry.PingMs is int ms ? $"{ms} ms" : "—"),
-                ("Acesso", entry.Info == null ? "—" : entry.Info.PasswordRequired ? "Com senha" : "Aberto"),
+                ("Acesso", accessText),
             };
 
             string? highlight;
@@ -252,7 +353,16 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void BuildDetails(Painel details)
         {
-            details.Secao("Seu perfil")
+            details.Secao("Filtrar lista")
+                .Abas(() => (int)_filter, i => _filter = (ServerFilter)Math.Clamp(i, 0, 3),
+                    () => $"Todos ({Servers.Entries.Count})",
+                    () => $"Públicos ({CountOrigin(ServerOrigin.Public)})",
+                    () => $"Favoritos ({CountOrigin(ServerOrigin.Favorite)})",
+                    () => $"LAN ({CountOrigin(ServerOrigin.Lan)})")
+                .Se(() => _directoryLoading || _directoryError != null)
+                .Texto(() => _directoryLoading ? "Carregando lista pública…" : _directoryError!)
+                .FimSe()
+                .Secao("Seu perfil")
                 .Campo("Seu nome", () => _playerName, v => PlayerName = v,
                     $"até {Protocol.ProtocolLimits.MaxNameChars} letras",
                     v => TextRules.NormalizePlayerName(v) == null ? "Nome vazio, longo demais ou com caractere inválido." : null)
@@ -268,10 +378,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Se(() => Selected != null)
                 .Secao("Servidor selecionado")
                 .Valor("Endereço", () => Selected!.Address.ToString())
-                .Valor("Origem", () => Selected!.Origin == ServerOrigin.Favorite ? "Favorito" : "Rede local")
+                .Valor("Origem", () => OriginText(Selected!.Origin))
                 .Valor("Identidade", () => IdentityShortText(Selected!))
                 .FimSe()
-                .Se(() => Selected?.Origin == ServerOrigin.Lan)
+                .Se(() => Selected != null && Selected.Origin != ServerOrigin.Favorite)
                 .Botoes(("Salvar favorito", SaveSelectedAsFavorite))
                 .FimSe()
                 .Se(() => Selected?.Origin == ServerOrigin.Favorite)
@@ -352,12 +462,26 @@ namespace PBSLoaderCommonMultiplayer.Client
             };
         }
 
+        static string OriginText(ServerOrigin origin) => origin switch
+        {
+            ServerOrigin.Favorite => "Favorito",
+            ServerOrigin.Public => "Público",
+            _ => "Rede local",
+        };
+
         static string Summary(ServerEntry e)
         {
-            string lan = e.Origin == ServerOrigin.Lan ? " · rede local" : "";
+            string tag = e.Origin switch
+            {
+                ServerOrigin.Lan => " · rede local",
+                ServerOrigin.Public => " · público",
+                _ => "",
+            };
             if (e.State == ServerState.Online && e.Info != null)
-                return $"{e.Info.MapName} · {e.Info.Players}/{e.Info.MaxPlayers} · {e.PingMs} ms{lan}";
-            return StateText(e) + lan;
+                return $"{e.Info.MapName} · {e.Info.Players}/{e.Info.MaxPlayers} · {e.PingMs} ms{tag}";
+            if (e.DirectoryInfo != null)
+                return $"{e.DirectoryInfo.Map} · {e.DirectoryInfo.Players}/{e.DirectoryInfo.MaxPlayers} · {StateText(e)}{tag}";
+            return StateText(e) + tag;
         }
 
         static string StateText(ServerEntry e) => e.State switch
@@ -370,6 +494,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             _ => "Nome não encontrado",
         };
 
-        public void Dispose() => _transport.Dispose();
+        public void Dispose()
+        {
+            _directoryCts?.Cancel();
+            _directoryCts?.Dispose();
+            _directoryCts = null;
+            _http.Dispose();
+            _transport.Dispose();
+        }
     }
 }

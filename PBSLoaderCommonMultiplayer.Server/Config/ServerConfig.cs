@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
+using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonMultiplayer.Server.Traffic;
 using Tomlyn;
@@ -29,7 +30,15 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
 
         public TrafficConfig Traffic { get; init; } = TrafficConfig.Default;
 
+        public DirectoryConfig Directory { get; init; } = DirectoryConfig.Default;
+
         public string IdentityFile { get; init; } = "";
+    }
+
+    /// <summary>Seção [diretorio]: anúncio opcional do servidor na lista pública do multiplayer.</summary>
+    internal sealed record DirectoryConfig(bool Public, string PublicHost, string Url)
+    {
+        public static readonly DirectoryConfig Default = new(false, "", DirectoryProtocol.DefaultDirectoryUrl);
     }
 
     /// <summary>
@@ -72,6 +81,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TomlTable log = Section(root, "log", errors);
             TomlTable content = Section(root, "conteudo", errors);
             TomlTable traffic = Section(root, "trafego", errors);
+            TomlTable directory = Section(root, "diretorio", errors);
 
             string name = Text(server, "servidor.nome", "nome", "Servidor PBSU", errors);
             int port = Integer(server, "servidor.porta", "porta", 7777, 1024, 65535, errors);
@@ -84,6 +94,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
 
             ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
             TrafficConfig trafficConfig = ReadTraffic(traffic, errors);
+            DirectoryConfig directoryConfig = ReadDirectory(directory, errors);
 
             CheckServerText(name, "servidor.nome", errors);
             CheckServerText(mapName, "mapa.nome", errors);
@@ -101,6 +112,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             {
                 Content = contentConfig,
                 Traffic = trafficConfig,
+                Directory = directoryConfig,
                 IdentityFile = resolvedIdentity,
             }, errors);
         }
@@ -110,6 +122,29 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             string file = Path.GetFullPath(filePath);
             string folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)) + Path.DirectorySeparatorChar;
             return file.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static DirectoryConfig ReadDirectory(TomlTable directory, List<string> errors)
+        {
+            bool isPublic = Flag(directory, "diretorio.publico", "publico", DirectoryConfig.Default.Public, errors);
+            string publicHost = Text(directory, "diretorio.endereco_publico", "endereco_publico", DirectoryConfig.Default.PublicHost, errors);
+            string url = Text(directory, "diretorio.url", "url", DirectoryConfig.Default.Url, errors);
+            if (url.Length == 0) url = DirectoryProtocol.DefaultDirectoryUrl;
+
+            if (publicHost.Length > 0)
+            {
+                string checkText = publicHost.Contains(':') && !publicHost.StartsWith("[", StringComparison.Ordinal)
+                    ? $"[{publicHost}]:7777"
+                    : $"{publicHost}:7777";
+                if (!ServerAddress.TryParse(checkText, out ServerAddress? parsed, out _) || parsed == null)
+                    errors.Add("diretorio.endereco_publico deve ser um domínio ou IP válido (sem porta)");
+                else
+                    publicHost = parsed.Host;
+            }
+            if (!DirectoryProtocol.IsValidDirectoryUrl(url))
+                errors.Add($"diretorio.url deveria ser um endereço http:// ou https:// de até {CatalogJson.MaxUrlChars} caracteres, sem ?consulta, #fragmento nem usuário");
+
+            return new DirectoryConfig(isPublic, publicHost, url.TrimEnd('/'));
         }
 
         static TrafficConfig ReadTraffic(TomlTable traffic, List<string> errors)
