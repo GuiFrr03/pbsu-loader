@@ -148,26 +148,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             _font = CreateFont();
         }
 
-        static Font CreateFont()
-        {
-            foreach (string name in new[] { "Segoe UI", "Bahnschrift", "Arial" })
-            {
-                try
-                {
-                    Font? font = Font.CreateDynamicFontFromOSFont(name, 16);
-                    if (font != null)
-                    {
-                        font.hideFlags = HideFlags.DontUnloadUnusedAsset;
-                        return font;
-                    }
-                }
-                catch
-                {
-                    // Fonte ausente no sistema; tenta a próxima.
-                }
-            }
-            return Resources.GetBuiltinResource<Font>("Arial.ttf");
-        }
+        static Font CreateFont() =>
+            UiFonts.CreateOsFont(new[] { "Segoe UI", "Bahnschrift", "Arial" }, 20)
+            ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 
         Entry GetOrCreate(RemotePuppet puppet)
         {

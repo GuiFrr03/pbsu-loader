@@ -25,20 +25,27 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         sealed class DockButton
         {
-            public DockButton(RectTransform rect, CanvasGroup group, Image background, Image accentBar, GameObject tooltip)
+            public DockButton(RectTransform rect, CanvasGroup group, Image background, Image accentBar, Text iconText,
+                GameObject tooltip, RectTransform tooltipRect, Text tooltipLabel)
             {
                 Rect = rect;
                 Group = group;
                 Background = background;
                 AccentBar = accentBar;
+                IconText = iconText;
                 Tooltip = tooltip;
+                TooltipRect = tooltipRect;
+                TooltipLabel = tooltipLabel;
             }
 
             public RectTransform Rect { get; }
             public CanvasGroup Group { get; }
             public Image Background { get; }
             public Image AccentBar { get; }
+            public Text IconText { get; }
             public GameObject Tooltip { get; }
+            public RectTransform TooltipRect { get; }
+            public Text TooltipLabel { get; }
             public float Hover;
         }
 
@@ -71,12 +78,25 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
 
             EnsureBuilt();
-            if (!_canvas!.activeSelf) _canvas.SetActive(true);
+            bool reopened = !_canvas!.activeSelf;
+            if (reopened)
+            {
+                _canvas.SetActive(true);
+                RefreshText(_busButton);
+                RefreshText(_playersButton);
+            }
 
             Vector2 mouse = Input.mousePosition;
             float dt = Math.Min(0.1f, Time.unscaledDeltaTime);
             UpdateButton(_busButton, mouse, dt, active: false);
             UpdateButton(_playersButton, mouse, dt, active: _isPlayersOpen());
+        }
+
+        static void RefreshText(DockButton? btn)
+        {
+            if (btn == null) return;
+            if (btn.IconText != null && !btn.IconText.WasCollected) btn.IconText.SetAllDirty();
+            if (btn.TooltipLabel != null && !btn.TooltipLabel.WasCollected) btn.TooltipLabel.SetAllDirty();
         }
 
         static void UpdateButton(DockButton? btn, Vector2 mouse, float dt, bool active)
@@ -89,15 +109,28 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (btn.AccentBar.gameObject.activeSelf != (active || over))
                 btn.AccentBar.gameObject.SetActive(active || over);
             if (btn.Tooltip.activeSelf != over)
+            {
                 btn.Tooltip.SetActive(over);
+                if (over)
+                {
+                    if (btn.TooltipLabel != null && !btn.TooltipLabel.WasCollected) btn.TooltipLabel.SetAllDirty();
+                    if (btn.TooltipRect != null && !btn.TooltipRect.WasCollected) LayoutRebuilder.ForceRebuildLayoutImmediate(btn.TooltipRect);
+                }
+            }
         }
 
         void EnsureBuilt()
         {
-            if (_canvas != null && !_canvas.WasCollected) return;
+            bool fontsAlive = (_textFont != null && !_textFont.WasCollected);
+            if (_canvas != null && !_canvas.WasCollected && fontsAlive) return;
+            if (_canvas != null && !_canvas.WasCollected)
+            {
+                UnityEngine.Object.Destroy(_canvas);
+                _canvas = null;
+            }
 
-            _iconFont = CreateFont(new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" }, 20);
-            _textFont = CreateFont(new[] { "Bahnschrift", "Segoe UI", "Arial" }, 14)
+            _iconFont = UiFonts.CreateOsFont(new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" }, 24);
+            _textFont = UiFonts.CreateOsFont(new[] { "Bahnschrift", "Segoe UI", "Arial" }, 20)
                 ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 
             _canvas = new GameObject("PBSLoaderCommonMultiplayer_Dock") { layer = 5 };
@@ -176,20 +209,22 @@ namespace PBSLoaderCommonMultiplayer.Client
             iconRect.offsetMin = Vector2.zero;
             iconRect.offsetMax = Vector2.zero;
             var iconText = iconGo.AddComponent<Text>();
-            bool hasIconFont = _iconFont != null && !_iconFont.WasCollected;
+            bool hasIconFont = _iconFont != null && !_iconFont.WasCollected && glyph.Length > 0 && _iconFont.HasCharacter(glyph[0]);
             iconText.font = hasIconFont ? _iconFont : _textFont;
             iconText.fontSize = hasIconFont ? 19 : 12;
             iconText.fontStyle = hasIconFont ? FontStyle.Normal : FontStyle.Bold;
             iconText.alignment = TextAnchor.MiddleCenter;
+            iconText.horizontalOverflow = HorizontalWrapMode.Overflow;
+            iconText.verticalOverflow = VerticalWrapMode.Overflow;
             iconText.color = Color.white;
             iconText.text = hasIconFont ? glyph : fallbackLabel;
             iconText.raycastTarget = false;
 
-            GameObject tooltip = CreateTooltip(rect, tooltipText);
-            return new DockButton(rect, group, bg, accentImg, tooltip);
+            (GameObject tooltip, RectTransform tooltipRect, Text tooltipLabel) = CreateTooltip(rect, tooltipText);
+            return new DockButton(rect, group, bg, accentImg, iconText, tooltip, tooltipRect, tooltipLabel);
         }
 
-        GameObject CreateTooltip(RectTransform buttonRect, string text)
+        (GameObject Root, RectTransform Rect, Text Label) CreateTooltip(RectTransform buttonRect, string text)
         {
             var go = new GameObject("Dica");
             go.transform.SetParent(buttonRect, false);
@@ -237,27 +272,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             padLe.preferredWidth = 10f;
 
             go.SetActive(false);
-            return go;
-        }
-
-        static Font? CreateFont(string[] names, int size)
-        {
-            foreach (string name in names)
-            {
-                try
-                {
-                    Font? font = Font.CreateDynamicFontFromOSFont(name, size);
-                    if (font != null)
-                    {
-                        font.hideFlags = HideFlags.DontUnloadUnusedAsset;
-                        return font;
-                    }
-                }
-                catch
-                {
-                }
-            }
-            return null;
+            return (go, rect, label);
         }
 
         public void Dispose()

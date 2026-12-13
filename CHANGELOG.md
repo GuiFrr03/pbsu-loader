@@ -2,6 +2,12 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.5.3 (2026-12-13)
+
+Correção visual nos botões laterais do multiplayer e nos nicks:
+
+- **Fontes e ícones no IL2CPP (`UiFonts` / `MultiplayerDock` / `PuppetNameplates`):** usa a icall nativa `UnityEngine.Font::Internal_CreateDynamicFont` (mesma técnica do `PBSLoaderCommonInterface`) com `DontDestroyOnLoad` + rebuild automático ao reexibir o dock, corrigindo os botões de **Trocar ônibus / pintura** e **Jogadores no servidor** que podiam ficar em branco após trocas de cena e passando a exibir os ícones reais de ônibus e globo da `Segoe Fluent Icons` / `Segoe MDL2 Assets`.
+
 ## mp-servidor 0.6.1 (2026-12-13)
 
 Suporte a mapas pesados com tiles `.3ds` acima de 512 MB na importação automática de `.zip`:
