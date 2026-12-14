@@ -26,7 +26,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// </summary>
     internal sealed class LocalVisualProvider : IDisposable
     {
-        const float CaptureSettleSeconds = 1.8f;
+        const float CaptureSettleSeconds = 0.5f;
         const int P2pMaxTextureSize = 1024;
         const int SendChunkBytes = 8 * 1024;
         const int MaxUploadChunksPerTick = 2;
@@ -273,7 +273,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
                 using (var raw = new RawVisualExport(tempFolder))
                 {
-                    BusCapture.Capture(busRoot, raw, LitPath, maxTextureSize: P2pMaxTextureSize);
+                    BusCapture.Capture(busRoot, raw, LitPath, maxTextureSize: P2pMaxTextureSize, liveCapture: true);
                 }
 
                 _prepareTask = Task.Run(() =>
@@ -441,7 +441,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             catch
             {
             }
-            string raw = $"{vehicle.VehicleId.ToLowerInvariant()}|{vehicle.Skin.ToLowerInvariant()}|{len}|{ticks}";
+            string raw = $"v2|{vehicle.VehicleId.ToLowerInvariant()}|{vehicle.Skin.ToLowerInvariant()}|{len}|{ticks}";
             string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).Substring(0, 16).ToLowerInvariant();
             return Path.Combine(_cacheDir, $"local_{hash}.ref");
         }

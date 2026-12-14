@@ -112,7 +112,15 @@ namespace PBSLoaderCommonMultiplayer.Client
                 pivot.localScale = Vector3.one;
                 foreach (Transform part in group.WheelParts)
                 {
-                    if (part != null && !part.WasCollected) part.SetParent(pivot, worldPositionStays: true);
+                    if (part == null || part.WasCollected) continue;
+                    // Reparentamento em espaço local evita corrupção de escala negativa (-1) no SetParent(worldPositionStays: true).
+                    Vector3 oldPos = part.localPosition;
+                    Quaternion oldRot = part.localRotation;
+                    Vector3 oldScale = part.localScale;
+                    part.SetParent(pivot, worldPositionStays: false);
+                    part.localPosition = oldPos - center;
+                    part.localRotation = oldRot;
+                    part.localScale = oldScale;
                 }
                 group.WheelPivot = pivot;
 
@@ -126,7 +134,14 @@ namespace PBSLoaderCommonMultiplayer.Client
                     susp.localScale = Vector3.one;
                     foreach (Transform part in group.SuspensionParts)
                     {
-                        if (part != null && !part.WasCollected) part.SetParent(susp, worldPositionStays: true);
+                        if (part == null || part.WasCollected) continue;
+                        Vector3 oldPos = part.localPosition;
+                        Quaternion oldRot = part.localRotation;
+                        Vector3 oldScale = part.localScale;
+                        part.SetParent(susp, worldPositionStays: false);
+                        part.localPosition = oldPos;
+                        part.localRotation = oldRot;
+                        part.localScale = oldScale;
                     }
                     group.SuspensionPivot = susp;
                 }

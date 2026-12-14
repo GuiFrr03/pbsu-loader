@@ -111,12 +111,20 @@ namespace PBSLoaderCommonMultiplayer.Client
                     var pivotObj = new GameObject($"Porta_{(leaf.Info.IsLeft ? "L" : "R")}{leaf.Info.DoorNumber}x{leaf.Info.Leaf}");
                     Transform pivot = pivotObj.transform;
                     pivot.SetParent(container, false);
-                    pivot.localPosition = new Vector3(hingeX, hingeY, hingeZ);
+                    Vector3 hinge = new(hingeX, hingeY, hingeZ);
+                    pivot.localPosition = hinge;
                     pivot.localRotation = Quaternion.identity;
                     pivot.localScale = Vector3.one;
                     foreach (Transform part in leaf.Parts)
                     {
-                        if (part != null && !part.WasCollected) part.SetParent(pivot, worldPositionStays: true);
+                        if (part == null || part.WasCollected) continue;
+                        Vector3 oldPos = part.localPosition;
+                        Quaternion oldRot = part.localRotation;
+                        Vector3 oldScale = part.localScale;
+                        part.SetParent(pivot, worldPositionStays: false);
+                        part.localPosition = oldPos - hinge;
+                        part.localRotation = oldRot;
+                        part.localScale = oldScale;
                     }
                     leaf.Pivot = pivot;
                     leaf.Ready = true;

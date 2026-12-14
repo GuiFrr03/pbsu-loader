@@ -2,6 +2,19 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.8.2 (2026-12-13)
+
+Correção das rodas girando com cambagem e peças soltas/deslocadas nas Salas Privadas P2P:
+
+- **Alinhamento das rodas na captura P2P (`BusCapture`, `LocalVisualProvider`):**
+  - Alinha automaticamente o eixo geométrico de cada grupo de roda (pneu + aro + calota) para `±X` em torno do cubo durante a captura ao vivo, eliminando esterço ou cambagem gravados no pacote quando o jogador já mexeu no volante ou nasceu em terreno inclinado.
+  - Reduz o atraso de captura pós-anúncio (`1,8 s` → `0,5 s`) e atualiza a chave de cache (`v2|...`) para regerar automaticamente pacotes P2P antigos já salvos em disco.
+- **Fim das peças soltas, quebradas ou fora do lugar (`BusCapture`, `PuppetWheels`, `PuppetDoors`):**
+  - Herda marcações funcionais de ancestrais (`_wheel_`, `_rdoor_`, `_articulation`, `_tex_`, limpadores e chuva) para que calotas, vidros de porta e acessórios acompanhem o pivô principal sem ficar flutuando.
+  - Filtra passageiros, cobrador, motorista e objetos auxiliares invisíveis/dinâmicos na captura P2P.
+  - Aplica *bake* direto nos vértices quando uma peça tem matriz cisalhada (escala não uniforme num ancestral + rotação num filho), evitando distorções no `ApplyMatrix`.
+  - Troca o reparentamento de rodas e portas para espaço local (`worldPositionStays: false`), evitando corrupção de rotação/escala em peças espelhadas (`scale.x = -1`).
+
 ## PBSLoaderCommonMultiplayer 0.8.1 (2026-12-13)
 
 Correção do tráfego AI virando cubos brancos e causando lag intenso após trocar de ônibus dentro do servidor:
