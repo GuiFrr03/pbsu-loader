@@ -339,7 +339,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     : "Avance para escolher a linha e entrar na partida.");
         }
 
-        ItemState? StateOf(ContentRow row) => Session?.State(row.ManifestSha256);
+        ItemState? StateOf(ContentRow? row) => row == null ? null : Session?.State(row.ManifestSha256);
 
         internal string RowSummary(ContentRow row)
         {

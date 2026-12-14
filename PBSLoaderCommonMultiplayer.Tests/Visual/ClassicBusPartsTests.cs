@@ -197,6 +197,23 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             Assert.Null(ClassicBusParts.WheelOf(partName));
 
         [Theory]
+        [InlineData("_wheel_fl_", 4.5f, 2, -4.87f, null, 0)]
+        [InlineData("_wheel_rl1_", -1.5f, 2, -4.87f, null, 0)]
+        [InlineData("_wheel_rl2_", -8.9f, 2, -4.87f, null, 1)]
+        [InlineData("Roda_wheel_rr2_ref003_", -8.9f, 2, -4.87f, null, 1)]
+        [InlineData("_wheel_suspension_rl2_", -8.9f, 2, -4.87f, null, 1)]
+        [InlineData("_wheel_caliper_rr2_", -8.9f, 2, -4.87f, null, 1)]
+        [InlineData("_wheel_rl2_", -11.67f, 3, -6.12f, -13.75f, 1)]
+        [InlineData("_wheel_rl3_", -18.82f, 3, -6.12f, -13.75f, 2)]
+        [InlineData("_wheel_rr2_", float.NaN, 2, null, null, 1)]
+        [InlineData("_wheel_rl3_", float.NaN, 3, null, null, 2)]
+        [InlineData("_steering_wheel_", -8.9f, 2, -4.87f, null, 0)]
+        [InlineData("_t1_Carroceria", 1.0f, 2, -4.87f, null, 1)]
+        [InlineData("_t2_Carroceria", -1.0f, 3, -6.12f, -13.75f, 2)]
+        public void ArticulatedWheelSectionsAreInferred(string partName, float centerZ, int sectionCount, float? joint1Z, float? joint2Z, int expected) =>
+            Assert.Equal(expected, ClassicBusParts.InferPartSection(partName, centerZ, sectionCount, joint1Z, joint2Z));
+
+        [Theory]
         [InlineData("_rdoor_1x1_.001", false, 1, 1)]
         [InlineData("_skin001_.001_ref001__rdoor_2x2_", false, 2, 2)]
         [InlineData("_t1_ldoor_2x1_ref004_", true, 2, 1)]

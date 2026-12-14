@@ -350,5 +350,50 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             Assert.Equal(3, bus.Visual!.Count); // LOD0, LOD1 e LOD2 gerados automaticamente!
             Assert.Contains("sem o jogo", report.ToString());
         }
+
+        [Fact]
+        public void HeadlessExporterAssignsArticulatedRearAxleWheelsToTrailerSection()
+        {
+            using var folder = new TempFolder();
+            string busesDir = folder.Sub("buses");
+            string rawDir = folder.Sub("raw");
+
+            // Em .3ds (antes do Reorientate (x,y,z)->(x,z,y)), a coordenada Y do arquivo vira Z do Unity.
+            float[] TriAtUnityZ(float z) => new[] { 0f, z, 0f, 1f, z, 0f, 0f, z, 1f };
+            ushort[] face = { 0, 1, 2 };
+            float[] uv = { 0f, 0f, 1f, 0f, 0f, 1f };
+
+            byte[] modelBytes = BuildSynthetic3ds(
+                new[] { ("BodyMat", (byte)255, (byte)255, (byte)255, (ushort)0, (string?)null) },
+                new[]
+                {
+                    ("Carroceria", TriAtUnityZ(1.0f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_t1_Carroceria", TriAtUnityZ(-8.0f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_t2_Carroceria", TriAtUnityZ(-17.0f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_wheel_fl_", TriAtUnityZ(4.5f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_wheel_rl1_", TriAtUnityZ(-2.5f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_wheel_rl2_", TriAtUnityZ(-11.67f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_wheel_suspension_rr2_", TriAtUnityZ(-11.67f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_wheel_caliper_rl2_", TriAtUnityZ(-11.67f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                    ("_wheel_rr3_", TriAtUnityZ(-18.82f), face, uv, new[] { ("BodyMat", new ushort[] { 0 }) }),
+                });
+            folder.Write("buses/Biart/models/bus.3ds", modelBytes);
+            folder.Write("buses/Biart/models1.txt", Encoding.Latin1.GetBytes("[part1_3ds]\nmodel1=models/bus.3ds\n"));
+
+            ClassicModIni ini = ClassicModIni.Parse(
+                "[config]\nbaseDir=Biart\nmodels1=models1.txt\n[data]\ntemplate=biarticulated\n[posJoint1]\nposZ=-6.12\n[posJoint2]\nposZ=-13.75\n");
+
+            bool ok = HeadlessBusExporter.TryExport(busesDir, "Biart.ini", ini, "Biart", rawDir, out string reason);
+            Assert.True(ok, reason);
+
+            VisualPackage package = VisualLodBuilder.ReadRaw(rawDir);
+            Assert.Equal(3, package.Sections.Count);
+            Assert.Contains(package.Parts, p => p.Name == "_wheel_fl_" && p.Section == 0);
+            Assert.Contains(package.Parts, p => p.Name == "_wheel_rl1_" && p.Section == 0);
+            Assert.Contains(package.Parts, p => p.Name == "_wheel_rl2_" && p.Section == 1);
+            Assert.Contains(package.Parts, p => p.Name == "_wheel_suspension_rr2_" && p.Section == 1);
+            Assert.Contains(package.Parts, p => p.Name == "_wheel_caliper_rl2_" && p.Section == 1);
+            Assert.Contains(package.Parts, p => p.Name == "_wheel_rr3_" && p.Section == 2);
+        }
     }
 }

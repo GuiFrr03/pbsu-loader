@@ -18,7 +18,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     public static class VehicleSkin
     {
         public const long MaxDescriptorBytes = 64L << 10;
-        public const long MaxImageBytes = 24L << 20;
+        public const long MaxImageBytes = 32L << 20;
+
+        /// <summary>
+        /// Maior largura ou altura aceita para pinturas de ônibus (articulados e mods modernos usam atlas 8K como 8192×4500;
+        /// o teto bloqueia bombas de dimensão mantendo compatibilidade com o limite de textura das GPUs atuais).
+        /// </summary>
+        public const int MaxSide = 16384;
 
         static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg" };
         static readonly string[] DefaultSkinFolders = { "skins", "Skins", "skin", "Skin", "Pinturas", "pinturas", "textures/skins", "Texturas/Skins" };
@@ -27,6 +33,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
         /// <summary>Se a extensão é PNG ou JPG (formatos decodificados pelo Unity sem perda de compatibilidade).</summary>
         public static bool IsSupportedImage(string path) =>
             ImageExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+        /// <summary>Se a imagem é PNG ou JPG com dimensões lidas do cabeçalho entre 1 e <see cref="MaxSide"/>.</summary>
+        public static bool HasAcceptableSize(ReadOnlySpan<byte> image) =>
+            VehiclePreview.TryReadSize(image, out int width, out int height)
+            && width is > 0 and <= MaxSide
+            && height is > 0 and <= MaxSide;
 
         /// <summary>
         /// Procura os arquivos de imagem da pintura na pasta local de um ônibus instalado (ou na pasta de mods do jogador).
@@ -130,14 +142,24 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             var byPath = new Dictionary<string, ManifestFile>(StringComparer.OrdinalIgnoreCase);
             foreach (ManifestFile file in manifest.Files) byPath[file.Path] = file;
 
+            ContentRejectedException? firstRejection = null;
             foreach (KeyValuePair<string, string> pair in slots)
             {
                 if (!IsSupportedImage(pair.Value)) continue;
                 string? relative = ContentPaths.NormalizeFilePath(skinsPrefix + pair.Value);
                 if (relative == null || !byPath.TryGetValue(relative, out ManifestFile? imageFile)) continue;
-                string? cached = await EnsureImageAsync(client, imageFile, cacheFolder, stagingFolder, token).ConfigureAwait(false);
-                if (cached != null) result[pair.Key] = cached;
+                try
+                {
+                    string? cached = await EnsureImageAsync(client, imageFile, cacheFolder, stagingFolder, token).ConfigureAwait(false);
+                    if (cached != null) result[pair.Key] = cached;
+                }
+                catch (ContentRejectedException e)
+                {
+                    // Um slot secundário inválido não deve impedir a aplicação dos demais slots da pintura.
+                    firstRejection ??= e;
+                }
             }
+            if (result.Count == 0 && firstRejection != null) throw firstRejection;
             return result.Count > 0 ? result : null;
         }
 
@@ -156,7 +178,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             {
                 if (File.Exists(cached) && ContentHash.OfFile(cached) == file.Sha256) return cached;
                 byte[] bytes = await DownloadVerifiedAsync(client, file, stagingFolder, token).ConfigureAwait(false);
-                if (!VehiclePreview.HasAcceptableSize(bytes)) throw new ContentRejectedException("skin image dimensions not accepted");
+                if (!HasAcceptableSize(bytes)) throw new ContentRejectedException("skin image dimensions not accepted");
                 string temporary = cached + ContentPaths.TemporarySuffix;
                 File.WriteAllBytes(temporary, bytes);
                 try

@@ -141,7 +141,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     token.ThrowIfCancellationRequested();
                     if (!File.Exists(pair.Value) || new FileInfo(pair.Value).Length > VehicleSkin.MaxImageBytes) continue;
                     byte[] bytes = await File.ReadAllBytesAsync(pair.Value, token).ConfigureAwait(false);
-                    if (!VehiclePreview.HasAcceptableSize(bytes)) continue;
+                    if (!VehicleSkin.HasAcceptableSize(bytes)) continue;
                     images[pair.Key] = bytes;
                 }
                 return images.Count > 0 ? images : null;
@@ -209,6 +209,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (!ImageConversion.LoadImage(texture, bytes, true))
             {
                 UnityEngine.Object.Destroy(texture);
+                MelonLogger.Warning($"[Multiplayer] falha ao decodificar textura da pintura \"{entry.SkinName}\" de {entry.Vehicle?.Id}");
                 return null;
             }
             texture.filterMode = FilterMode.Trilinear;

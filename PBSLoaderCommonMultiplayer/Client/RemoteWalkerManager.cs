@@ -5,6 +5,7 @@ using MelonLoader;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonUtils;
+using PBSLoaderCommonUtils.Mapas;
 using UnityEngine;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -90,7 +91,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     LastPacketTime = nowSeconds,
                 };
                 _avatars[state.PlayerId] = avatar;
-                SpawnAvatar(avatar);
+                if (CanSpawnInScene()) SpawnAvatar(avatar);
                 return;
             }
 
@@ -227,6 +228,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 }
                 if (avatar.Root == null || avatar.Root.WasCollected)
                 {
+                    if (!CanSpawnInScene()) continue;
                     SpawnAvatar(avatar);
                     if (avatar.Root == null) continue;
                 }
@@ -262,6 +264,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
+        bool CanSpawnInScene() =>
+            Sdk.Fase == Fase.Dirigindo && !Mapa.CarregandoTiles && _anchor.SceneName.Length > 0;
+
         void SpawnAvatar(WalkerAvatar avatar)
         {
             GameObject? go = null;
@@ -274,7 +279,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                     PedsMEPSegueWayPointSoPedestre? ped = go.GetComponent<PedsMEPSegueWayPointSoPedestre>();
                     if (ped != null && !ped.WasCollected)
                     {
-                        ped.Setup3DModel();
+                        // PedsMEPSegueWayPointSoPedestre.Awake já chama Setup3DModel() ao instanciar o prefab;
+                        // chamar de novo sem checar duplica o modelo 3D dentro do mesmo objeto.
+                        if (ped.modeloEmPe == null || ped.modeloEmPe.WasCollected)
+                            ped.Setup3DModel();
                         avatar.Anim = ped.anim ?? go.GetComponentInChildren<Animator>(true);
                         avatar.IdAnimAnda = ped.idAnimAnda;
                         avatar.IdAnimSentado = ped.idAnimSentado;

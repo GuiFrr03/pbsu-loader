@@ -84,6 +84,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             }
 
             int sectionCount = SectionCountFromTemplate(ini.Get("data", "template"));
+            (float? joint1Z, float? joint2Z) = ResolveJointSplits(ini, allObjects, sectionCount);
             var sections = new List<VisualSection>(sectionCount);
             sections.Add(new VisualSection(SafeName(iniFile, "secao_0"), MeshMerger.Identity));
             for (int s = 1; s < sectionCount; s++)
@@ -116,7 +117,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
                 if (obj.Mesh.VertexCount == 0 || obj.Mesh.TriangleCount == 0) continue;
 
                 string partName = SafeName(obj.Name, "peca_" + parts.Count);
-                int section = SectionOf(obj.Name, sectionCount);
+                int section = ClassicBusParts.InferPartSection(obj.Name, MeshCenterZ(obj.Mesh), sectionCount, joint1Z, joint2Z);
                 string? light = ClassicBusLights.MarkOf(obj.Name);
                 bool partTransparent = IsTransparentName(obj.Name);
                 bool partEmissive = obj.Name.Contains("emissive", StringComparison.OrdinalIgnoreCase);
@@ -322,11 +323,57 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             return 1;
         }
 
-        static int SectionOf(string name, int sectionCount)
+        static (float? Joint1Z, float? Joint2Z) ResolveJointSplits(ClassicModIni ini, List<(ThreeDsObject Obj, string ModelDir)> allObjects, int sectionCount)
         {
-            if (sectionCount >= 3 && name.Contains("_t2_", StringComparison.OrdinalIgnoreCase)) return 2;
-            if (sectionCount >= 2 && name.Contains("_t1_", StringComparison.OrdinalIgnoreCase)) return 1;
-            return 0;
+            if (sectionCount <= 1) return (null, null);
+            float? joint1Z = TryParseFloat(ini.Get("posJoint1", "posZ"));
+            float? joint2Z = sectionCount >= 3 ? TryParseFloat(ini.Get("posJoint2", "posZ")) : null;
+
+            // Se o .ini omitiu posJoint, estima o plano da junta a partir dos limites Z das carrocerias de cada seção.
+            if (!joint1Z.HasValue || (sectionCount >= 3 && !joint2Z.HasValue))
+            {
+                float[] minZ = { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
+                float[] maxZ = { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
+                foreach ((ThreeDsObject obj, _) in allObjects)
+                {
+                    if (obj.Mesh.VertexCount == 0 || ClassicBusParts.IsWheelRelated(obj.Name) || ClassicBusParts.ArticulationOf(obj.Name) != null)
+                        continue;
+                    int s = sectionCount >= 3 && obj.Name.Contains("_t2_", StringComparison.OrdinalIgnoreCase) ? 2
+                        : obj.Name.Contains("_t1_", StringComparison.OrdinalIgnoreCase) ? 1
+                        : 0;
+                    float[] pos = obj.Mesh.Positions;
+                    for (int i = 2; i < pos.Length; i += 3)
+                    {
+                        float z = pos[i];
+                        if (z < minZ[s]) minZ[s] = z;
+                        if (z > maxZ[s]) maxZ[s] = z;
+                    }
+                }
+                if (!joint1Z.HasValue && float.IsFinite(minZ[0]) && float.IsFinite(maxZ[1]))
+                    joint1Z = (minZ[0] + maxZ[1]) * 0.5f;
+                if (sectionCount >= 3 && !joint2Z.HasValue && float.IsFinite(minZ[1]) && float.IsFinite(maxZ[2]))
+                    joint2Z = (minZ[1] + maxZ[2]) * 0.5f;
+            }
+            return (joint1Z, joint2Z);
+        }
+
+        static float? TryParseFloat(string? raw) =>
+            raw != null && float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && float.IsFinite(value)
+                ? value
+                : null;
+
+        static float MeshCenterZ(MeshData mesh)
+        {
+            float[] pos = mesh.Positions;
+            if (pos.Length < 3) return float.NaN;
+            float min = float.PositiveInfinity, max = float.NegativeInfinity;
+            for (int i = 2; i < pos.Length; i += 3)
+            {
+                float z = pos[i];
+                if (z < min) min = z;
+                if (z > max) max = z;
+            }
+            return float.IsFinite(min) ? (min + max) * 0.5f : float.NaN;
         }
 
         static readonly System.Text.RegularExpressions.Regex RouteNodePattern = new(

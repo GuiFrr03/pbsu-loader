@@ -282,6 +282,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             PuppetAssets assets = entry.Assets;
             IReadOnlyList<VisualPart> parts = assets.Package.Parts;
             Dictionary<int, int> wiperRestFrames = ClassicBusParts.WiperRestFrames(parts.Select(p => p.Name));
+            (bool remapHeadlessWheels, float? joint1Z, float? joint2Z) = InferHeadlessJointSplits(assets);
             int next = 0;
             slot.Job = () =>
             {
@@ -291,7 +292,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     return false;
                 }
                 for (int end = Math.Min(parts.Count, next + PartsPerStep); next < end; next++)
-                    AddPart(slot, assets, next, parts[next], wiperRestFrames);
+                    AddPart(slot, assets, next, parts[next], wiperRestFrames, remapHeadlessWheels, joint1Z, joint2Z);
                 if (next < parts.Count) return true;
                 CompletePending(slot);
                 return false;
@@ -327,11 +328,22 @@ namespace PBSLoaderCommonMultiplayer.Client
             _pendingModel = null;
         }
 
-        void AddPart(ModelSlot slot, PuppetAssets assets, int partIndex, VisualPart part, IReadOnlyDictionary<int, int> wiperRestFrames)
+        void AddPart(ModelSlot slot, PuppetAssets assets, int partIndex, VisualPart part, IReadOnlyDictionary<int, int> wiperRestFrames,
+            bool remapHeadlessWheels, float? joint1Z, float? joint2Z)
         {
             if (part.Section >= slot.Containers.Count) return;
             // Oculta camadas de chuva e quadros extras de limpador também em pacotes já exportados antes da correção.
             if (ClassicBusParts.ShouldHideOnPuppet(part.Name, wiperRestFrames)) return;
+
+            int section = part.Section;
+            // Compatibilidade com pacotes headless antigos que deixaram rodas do vagão traseiro (_wheel_rl2_, _wheel_rr3_) na seção 0.
+            if (remapHeadlessWheels && section == 0 && ClassicBusParts.IsWheelRelated(part.Name) && part.Mesh < assets.Meshes.Length)
+            {
+                Mesh? wheelMesh = assets.Meshes[part.Mesh];
+                float centerZ = wheelMesh != null ? TransformZ(wheelMesh.bounds.center, part.Matrix) : float.NaN;
+                int inferred = ClassicBusParts.InferPartSection(part.Name, centerZ, slot.Containers.Count, joint1Z, joint2Z);
+                if (inferred > 0 && inferred < slot.Containers.Count) section = inferred;
+            }
 
             var materials = new Material[part.Materials.Length];
             for (int i = 0; i < materials.Length; i++) materials[i] = assets.Materials[part.Materials[i]];
@@ -353,7 +365,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             else
             {
                 var go = new GameObject(part.Name);
-                go.transform.SetParent(slot.Containers[part.Section].transform, false);
+                go.transform.SetParent(slot.Containers[section].transform, false);
                 if (!ApplyMatrix(go.transform, part.Matrix))
                 {
                     UnityEngine.Object.Destroy(go);
@@ -365,9 +377,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 renderer = meshRenderer;
 
                 if (ClassicBusParts.WheelOf(part.Name) is { } wheel)
-                    slot.Wheels.Register(part.Section, wheel, go.transform);
+                    slot.Wheels.Register(section, wheel, go.transform);
                 else if (ClassicBusParts.DoorOf(part.Name) is { } door)
-                    slot.Doors.Register(part.Section, door, go.transform);
+                    slot.Doors.Register(section, door, go.transform);
             }
 
             DisplaySlot display = ClassicBusParts.DisplayOf(part.Name);
@@ -393,6 +405,55 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (lit != null) slot.AddLight(renderer, i, flag, materials[i], lit);
             }
         }
+
+        static (bool Remap, float? Joint1Z, float? Joint2Z) InferHeadlessJointSplits(PuppetAssets assets)
+        {
+            IReadOnlyList<VisualSection> sections = assets.Package.Sections;
+            if (sections.Count < 2) return (false, null, null);
+            for (int s = 1; s < sections.Count; s++)
+            {
+                if (!IsIdentityMatrix(sections[s].RestMatrix)) return (false, null, null);
+            }
+
+            float[] minZ = { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
+            float[] maxZ = { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
+            foreach (VisualPart part in assets.Package.Parts)
+            {
+                if (part.Section < 0 || part.Section >= 3 || part.Mesh < 0 || part.Mesh >= assets.Meshes.Length) continue;
+                if (ClassicBusParts.IsWheelRelated(part.Name) || ClassicBusParts.ArticulationOf(part.Name) != null) continue;
+                Mesh? mesh = assets.Meshes[part.Mesh];
+                if (mesh == null) continue;
+                Bounds b = mesh.bounds;
+                Vector3 c = b.center;
+                Vector3 e = b.extents;
+                for (int dx = -1; dx <= 1; dx += 2)
+                for (int dy = -1; dy <= 1; dy += 2)
+                for (int dz = -1; dz <= 1; dz += 2)
+                {
+                    float z = TransformZ(new Vector3(c.x + dx * e.x, c.y + dy * e.y, c.z + dz * e.z), part.Matrix);
+                    if (z < minZ[part.Section]) minZ[part.Section] = z;
+                    if (z > maxZ[part.Section]) maxZ[part.Section] = z;
+                }
+            }
+
+            float? joint1Z = float.IsFinite(minZ[0]) && float.IsFinite(maxZ[1]) ? (minZ[0] + maxZ[1]) * 0.5f : null;
+            float? joint2Z = sections.Count >= 3 && float.IsFinite(minZ[1]) && float.IsFinite(maxZ[2]) ? (minZ[1] + maxZ[2]) * 0.5f : null;
+            return (true, joint1Z, joint2Z);
+        }
+
+        static bool IsIdentityMatrix(float[] m)
+        {
+            if (m.Length != 16) return false;
+            for (int i = 0; i < 16; i++)
+            {
+                float expected = (i % 5 == 0) ? 1f : 0f;
+                if (MathF.Abs(m[i] - expected) > 1e-3f) return false;
+            }
+            return true;
+        }
+
+        static float TransformZ(Vector3 point, float[] m) =>
+            m[2] * point.x + m[6] * point.y + m[10] * point.z + m[14];
 
         // A matriz do pacote pode espelhar a peça (determinante negativo): a escala de X leva o sinal.
         static bool ApplyMatrix(Transform t, float[] m)

@@ -300,8 +300,13 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _p2pVisuals?.Tick(0, false, time);
                 return;
             }
-            _trafficLights.Tick(time);
-            _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime, localProtected);
+            // Aguarda GerenciaModMapa1.CarregaTile concluir o tile antes de tocar semáforos ou suprimir o tráfego nativo,
+            // evitando interferir na ocultação de triggers/waypoints e no carregamento de prefabs AI do mapa.
+            if (!PBSLoaderCommonUtils.Mapas.Mapa.CarregandoTiles)
+            {
+                _trafficLights.Tick(time);
+                _traffic.Tick(time, UnityEngine.Time.unscaledDeltaTime, localProtected);
+            }
             SyncSign(time);
             if (sections > 0 && _capture.Generation != _announcedGeneration) Announce(sections);
             // Captura e anúncio do visual P2P rodam só depois de Announce(sections) para nunca preceder ChangeVehicle na rede.

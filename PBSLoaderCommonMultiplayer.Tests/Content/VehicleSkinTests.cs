@@ -30,7 +30,14 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
             _mods.Folder.Write("buses/Onibus A/skins/Placa.png", ContentData.PngHeader(512, 256, 300, seed: 12));
             _mods.Folder.Write("buses/Onibus A/skins/Bomba.txt",
                 Encoding.UTF8.GetBytes("[skin]\nskin001=Bomba.png\n"));
-            _mods.Folder.Write("buses/Onibus A/skins/Bomba.png", ContentData.PngHeader(9000, 9000, 300, seed: 13));
+            _mods.Folder.Write("buses/Onibus A/skins/Bomba.png", ContentData.PngHeader(20000, 20000, 300, seed: 13));
+
+            // Pintura 8K de articulado (ex.: 8192×4500) e pintura mista (um slot válido + um slot bomba).
+            _mods.Folder.Write("buses/Onibus A/skins/Articulado8K.txt",
+                Encoding.UTF8.GetBytes("[skin]\nskin001=Articulado8K.png\nskin002=Placa.png\n"));
+            _mods.Folder.Write("buses/Onibus A/skins/Articulado8K.png", ContentData.PngHeader(8192, 4500, 400, seed: 15));
+            _mods.Folder.Write("buses/Onibus A/skins/Mista.txt",
+                Encoding.UTF8.GetBytes("[skin]\nskin001=Metrópole.png\nskin002=Bomba.png\n"));
 
             // Ônibus com pasta de pintura customizada ([folders] skins=Pinturas) e imagem solta no Onibus B.
             _mods.Folder.Write("buses/Onibus B/skins/solta.png", ContentData.PngHeader(256, 256, 300, seed: 14));
@@ -140,6 +147,18 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
                 CatalogVehicle busA = await Vehicle(client, "Onibus A.ini");
                 await Assert.ThrowsAsync<ContentRejectedException>(() =>
                     VehicleSkin.GetAsync(client, busA, "Bomba.txt", Cache, Staging, CancellationToken.None));
+
+                // Pinturas 8K de articulados (até 16384px) são aceitas; slot inválido isolado não aborta os demais.
+                Dictionary<string, string>? wide = await VehicleSkin.GetAsync(client, busA, "Articulado8K.txt", Cache, Staging, CancellationToken.None);
+                Assert.NotNull(wide);
+                Assert.Equal(2, wide!.Count);
+                Assert.True(VehicleSkin.HasAcceptableSize(ContentData.PngHeader(8192, 4500, 400, seed: 15)));
+                Assert.False(VehicleSkin.HasAcceptableSize(ContentData.PngHeader(16385, 4096, 400, seed: 16)));
+
+                Dictionary<string, string>? mixed = await VehicleSkin.GetAsync(client, busA, "Mista.txt", Cache, Staging, CancellationToken.None);
+                Assert.NotNull(mixed);
+                Assert.Single(mixed!);
+                Assert.True(mixed!.ContainsKey("skin001"));
 
                 Assert.Null(await VehicleSkin.GetAsync(client, busA, "nao_existe.txt", Cache, Staging, CancellationToken.None));
                 Assert.Null(await VehicleSkin.GetAsync(client, busA, "../traversal.txt", Cache, Staging, CancellationToken.None));

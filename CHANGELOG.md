@@ -2,6 +2,24 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.8.3 / mp-servidor 0.7.1 (2026-12-14)
+
+Correções de estabilidade em servidores dedicados, articulados, modo a pé e carregamento de mapas:
+
+- **Fim do boneco duplicado ao andar a pé (`RemoteWalkerManager`):**
+  - `PedsMEPSegueWayPointSoPedestre.Awake()` já instancia o modelo 3D ao criar o pedestre; `SpawnAvatar()` agora só chama `Setup3DModel()` quando `modeloEmPe` ainda não existe, eliminando os dois bonecos sobrepostos na mesma posição.
+  - A criação de avatares remotos também aguarda `Sdk.Fase == Fase.Dirigindo` e o término de `Mapa.CarregandoTiles`.
+- **Proteção contra triggers/pontos de tráfego roxos ao carregar o mapa (`SessionClient`, `TrafficPuppetManager`):**
+  - `SessionClient` e `TrafficPuppetManager` agora aguardam `Mapa.CarregandoTiles` (`GerenciaTiles.contadorCenasCarregando == 0`) antes de sincronizar semáforos, zerar `maxCars`/`maxBuses` ou remover veículos AI nativos — evitando interferir em `GerenciaModMapa1.CarregaTile` enquanto o jogo oculta os meshes de triggers e waypoints.
+  - Silencia `playOnAwake` e `mute` nos `AudioSource` de clones de tráfego AI para eliminar spam de `"Can not play a disabled audio source"` no log.
+- **Pinturas 8K de articulados não ficavam aplicadas / ônibus branco (`VehicleSkin`, `VisualSkinLibrary`):**
+  - Aumentado o teto de dimensão das pinturas de `4096 px` (herdado de `VehiclePreview`) para `VehicleSkin.MaxSide = 16384` (e `MaxImageBytes = 32 MiB`), permitindo pinturas reais de articulados como `8192×4500`, `7884×2677` e `7680×4320`.
+  - Se um slot secundário de uma pintura `.txt` for rejeitado, `VehicleSkin.GetAsync` segue aplicando os demais slots válidos em vez de abortar a pintura inteira.
+- **Último eixo de articulados/biarticulados em servidores (`ClassicBusParts`, `HeadlessBusExporter`, `RemotePuppet`):**
+  - `HeadlessBusExporter` passa a ler `[posJoint1]` / `[posJoint2]` do `.ini` (com fallback pelos limites Z das carrocerias e pelo número do eixo) e associar peças de roda/suspensão/pinça sem prefixo `_t1_`/`_t2_` (como `_wheel_rl2_`, `_wheel_rr2_`, `_wheel_rr3_`) ao vagão traseiro correto em todos os LODs.
+  - `RemotePuppet` inclui um ajuste automático no cliente para pacotes *headless* já existentes nos servidores, corrigindo o último eixo imediatamente sem exigir reexportação manual.
+- **Correção defensiva na tela de conteúdo (`ContentScreens`):** `StateOf(ContentRow?)` agora tolera linha nula durante avaliações de UI.
+
 ## PBSLoaderCommonMultiplayer 0.8.2 (2026-12-13)
 
 Correção das rodas girando com cambagem e peças soltas/deslocadas nas Salas Privadas P2P:

@@ -49,6 +49,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         static readonly Regex WheelPattern = new(@"_wheel_(?<slot>(?:fl|fr|rl|rr|ml|mr)\d?)(?:_|\b)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+        static readonly Regex WheelAnySlotPattern = new(@"_wheel_(?:[a-z]+_)*?(?<slot>(?:fl|fr|rl|rr|ml|mr)\d?)(?:_|\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
         static readonly Regex DoorPattern = new(@"_(?<side>[rl])door_(?<num>\d+)x(?<leaf>\d+)(?:_|\b)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -245,6 +248,46 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 return new WheelPart(slot, steers, IsSuspension: false);
             }
             return null;
+        }
+
+        /// <summary>Se a peça pertence a um conjunto de roda (pneu, aro, suspensão, pinça de freio), excluindo o volante.</summary>
+        public static bool IsWheelRelated(string? partName) =>
+            !string.IsNullOrEmpty(partName)
+            && !partName.Contains("steering_wheel", StringComparison.OrdinalIgnoreCase)
+            && (WheelOf(partName) != null || partName.Contains("_wheel_", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// Determina a seção (0 = frente, 1 = vagão traseiro T1, 2 = vagão traseiro T2) de uma peça em ônibus articulados
+        /// e biarticulados. Peças marcadas com <c>_t1_</c>/<c>_t2_</c> seguem a marca explícita; rodas, suspensões e pinças
+        /// sem essa marca (como <c>_wheel_rl2_</c> ou <c>_wheel_rr3_</c>) são associadas pela coordenada Z em relação às
+        /// juntas (<paramref name="joint1Z"/>, <paramref name="joint2Z"/>) ou, na ausência delas, pelo número do eixo.
+        /// </summary>
+        public static int InferPartSection(string? partName, float centerZ, int sectionCount, float? joint1Z = null, float? joint2Z = null)
+        {
+            if (sectionCount <= 1 || string.IsNullOrEmpty(partName)) return 0;
+            if (sectionCount >= 3 && partName.Contains("_t2_", StringComparison.OrdinalIgnoreCase)) return 2;
+            if (sectionCount >= 2 && partName.Contains("_t1_", StringComparison.OrdinalIgnoreCase)) return 1;
+            if (!IsWheelRelated(partName)) return 0;
+
+            if (joint1Z.HasValue && float.IsFinite(centerZ))
+            {
+                if (sectionCount >= 3 && joint2Z.HasValue && centerZ < joint2Z.Value) return 2;
+                if (centerZ < joint1Z.Value) return 1;
+                return 0;
+            }
+
+            Match match = WheelAnySlotPattern.Match(partName);
+            if (match.Success)
+            {
+                string slot = match.Groups["slot"].Value;
+                if (slot.Length >= 3 && char.IsDigit(slot[slot.Length - 1]))
+                {
+                    int axle = slot[slot.Length - 1] - '0';
+                    if (sectionCount >= 3 && axle >= 3) return 2;
+                    if (sectionCount >= 2 && axle >= 2) return 1;
+                }
+            }
+            return 0;
         }
 
         /// <summary>Identifica uma peça de folha de porta (<c>_rdoor_1x1_</c>, <c>_ldoor_2x2_</c>), ignorando botões e rampas.</summary>

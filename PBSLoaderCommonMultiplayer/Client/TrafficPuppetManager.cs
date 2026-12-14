@@ -4,6 +4,7 @@ using Il2Cpp;
 using MelonLoader;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
+using PBSLoaderCommonUtils.Mapas;
 using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
 
@@ -149,7 +150,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal void Tick(float nowSeconds, float deltaSeconds, bool localProtected = false)
         {
-            if (_anchor.SceneName.Length == 0) return;
+            if (_anchor.SceneName.Length == 0 || Mapa.CarregandoTiles) return;
             if (_sceneReadyAt < 0f) _sceneReadyAt = nowSeconds;
 
             if (_active.Count == 0) return;
@@ -446,7 +447,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             foreach (AudioSource src in go.GetComponentsInChildren<AudioSource>(true))
             {
-                if (src != null && !src.WasCollected) { src.Stop(); src.enabled = false; }
+                if (src != null && !src.WasCollected)
+                {
+                    src.playOnAwake = false;
+                    src.mute = true;
+                    src.Stop();
+                    src.enabled = false;
+                }
             }
         }
 
@@ -466,6 +473,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         static void KeepNativeSuppressed()
         {
+            if (Mapa.CarregandoTiles) return;
             try
             {
                 MEPAI_Traffic_System_Controller.maxCars = 0;
