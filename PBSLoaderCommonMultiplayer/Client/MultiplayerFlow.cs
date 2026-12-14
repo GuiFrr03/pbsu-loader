@@ -15,7 +15,10 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class MultiplayerFlow : IDisposable
     {
         ContentSession? _session;
+        SessionClient? _attachedGame;
         readonly MelonPreferences_Entry<bool> _animateLoading;
+        readonly MelonPreferences_Entry<bool> _chatVisible;
+        readonly MelonPreferences_Entry<bool> _feedVisible;
         readonly MelonPreferences_Entry<int> _cacheQuotaMb;
         readonly MelonPreferences_Entry<int> _maxLod0;
         readonly MelonPreferences_Entry<int> _remoteAudioVolume;
@@ -29,6 +32,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             MelonPreferences_Category preferences = MelonPreferences.CreateCategory(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer");
             _animateLoading = preferences.CreateEntry("AnimarCarregamento", true, "Animar o carregamento dos ônibus",
                 "O anel do contorno sobe e desce enquanto o ônibus de outro jogador carrega. Desligado, ele fica parado.");
+            _chatVisible = preferences.CreateEntry("ChatVisivel", true, "Mostrar chat na tela",
+                "Exibe o chat multiplayer ao lado direito do radar (use a tecla configurada, padrão T, para digitar).");
+            _feedVisible = preferences.CreateEntry("FeedEventosVisivel", true, "Mostrar feed de eventos",
+                "Exibe entradas, saídas e trocas de ônibus no canto superior direito durante a partida.");
             _cacheQuotaMb = preferences.CreateEntry("CacheVisualMB", 5120, "Cota do cache visual (MB)",
                 "Espaço máximo em disco para os pacotes de visualização dos ônibus remotos (padrão 5120 MB = 5 GB).");
             _maxLod0 = preferences.CreateEntry("MaximoLod0", 6, "Máximo de ônibus em detalhe total (LOD0)",
@@ -41,8 +48,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
             PrivateRooms = new PrivateRoomScreens(() => Servers.PlayerName, () => Servers.Password, () => Servers.Screen.Abrir(), EnterPrivateLine, SwitchPrivateVehicle, () => Servers.OpenProfileModal());
             Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, ReopenVehicleSelection, modRoot, ContentRoot);
-            Players = new PlayersPanel(() => Join.Game, () => Join.SessionDisplayName, () => Join.MapDisplayName, _animateLoading, _remoteAudioVolume, OpenInSessionVehicleSwitch, () => Join.LeaveToMenu(), () => Join.ActiveHost);
+            Players = new PlayersPanel(() => Join.Game, () => Join.SessionDisplayName, () => Join.MapDisplayName, _animateLoading, _remoteAudioVolume, _chatVisible, _feedVisible, OpenInSessionVehicleSwitch, () => Join.LeaveToMenu(), () => Join.ActiveHost);
             Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle(), PlayersDockTooltip);
+            Chat = new ChatHud(() => Join.Joined, () => _chatVisible.Value, text => Join.Game?.SendChat(text));
+            Feed = new EventFeedHud(() => Join.Joined, () => _feedVisible.Value);
             Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Servidores ou sala privada com amigos", Servers.Open, 10);
             PainelMods.Nome(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", Icones.Globo);
@@ -78,6 +87,10 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal MultiplayerDock Dock { get; }
 
+        internal ChatHud Chat { get; }
+
+        internal EventFeedHud Feed { get; }
+
         internal CommunityPrompt Community { get; }
 
         internal ContentSession? Session => _session;
@@ -87,7 +100,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             Community.Tick();
             Servers.Tick();
             Join.Tick();
+            SyncSessionEvents();
             Dock.Tick();
+            Chat.Tick();
+            Feed.Tick();
             if (Content.InSessionMode && !Join.Joined)
             {
                 Content.InSessionMode = false;
@@ -106,6 +122,40 @@ namespace PBSLoaderCommonMultiplayer.Client
             int maxLod0 = Math.Clamp(_maxLod0.Value, 0, 32);
             if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };
         }
+
+        void SyncSessionEvents()
+        {
+            SessionClient? current = Join.Game;
+            if (ReferenceEquals(current, _attachedGame)) return;
+
+            if (_attachedGame != null)
+            {
+                _attachedGame.ChatReceived -= OnChatReceived;
+                _attachedGame.FeedEvent -= OnFeedEvent;
+            }
+            _attachedGame = current;
+            if (current == null)
+            {
+                Chat.Clear();
+                Feed.Clear();
+                return;
+            }
+            current.ChatReceived += OnChatReceived;
+            current.FeedEvent += OnFeedEvent;
+            string welcome = Join.ActiveHost != null
+                ? $"Sala privada \"{Join.SessionDisplayName}\" aberta"
+                : $"Conectado a {Join.SessionDisplayName}";
+            Feed.Push(welcome, FeedEventKind.System);
+        }
+
+        void OnChatReceived(ChatMessage message)
+        {
+            SessionClient? game = Join.Game;
+            if (game == null) return;
+            Chat.AddMessage(message, game.Roster.OwnId ?? 0);
+        }
+
+        void OnFeedEvent(string text, FeedEventKind kind) => Feed.Push(text, kind);
 
         void ReopenVehicleSelection(bool wasPrivate)
         {
@@ -216,6 +266,14 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         public void Dispose()
         {
+            if (_attachedGame != null)
+            {
+                _attachedGame.ChatReceived -= OnChatReceived;
+                _attachedGame.FeedEvent -= OnFeedEvent;
+                _attachedGame = null;
+            }
+            Chat.Dispose();
+            Feed.Dispose();
             Dock.Dispose();
             Join.Dispose();
             PrivateRooms.Dispose();

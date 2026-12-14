@@ -58,6 +58,20 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Validation
         /// <summary>Texto do letreiro: pode ser vazio, sem caractere invisível.</summary>
         public static bool IsValidSign(string? value) => IsDisplayText(value, ProtocolLimits.MaxSignBytes);
 
+        /// <summary>
+        /// Mensagem de chat aparada quando válida: de 1 a <see cref="ProtocolLimits.MaxChatChars"/> caracteres,
+        /// até <see cref="ProtocolLimits.MaxChatBytes"/> bytes UTF-8, sem caracteres invisíveis nem quebras de linha.
+        /// </summary>
+        public static string? NormalizeChatMessage(string? message)
+        {
+            if (message == null) return null;
+            string cleaned = message.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+            if (cleaned.Length == 0 || cleaned.Length > ProtocolLimits.MaxChatChars) return null;
+            if (Encoding.UTF8.GetByteCount(cleaned) > ProtocolLimits.MaxChatBytes) return null;
+            if (HasHiddenCharacters(cleaned)) return null;
+            return cleaned;
+        }
+
         /// <summary>Texto só para mostrar ao jogador: pode ser vazio, até <paramref name="maxBytes"/> em UTF-8, sem caractere invisível.</summary>
         public static bool IsDisplayText(string? value, int maxBytes) =>
             value != null && Encoding.UTF8.GetByteCount(value) <= maxBytes && !HasHiddenCharacters(value);

@@ -30,6 +30,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             Func<string?> mapName,
             MelonPreferences_Entry<bool> animate,
             MelonPreferences_Entry<int> remoteVolume,
+            MelonPreferences_Entry<bool> chatVisible,
+            MelonPreferences_Entry<bool> feedVisible,
             Action openVehicleSwitch,
             Action leaveToMenu,
             Func<PrivateRoomHost?>? activeHost = null)
@@ -74,6 +76,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Se(() => _tab == 1)
                 .Secao("Áudio e visual")
                 .Preferencia(remoteVolume, 0f, 100f, 5f)
+                .Preferencia(chatVisible)
+                .Preferencia(feedVisible)
                 .Preferencia(animate)
                 .SecaoRecolhivel("Diagnóstico técnico", () => _showDiagnostics, v => _showDiagnostics = v)
                 .FimSe()

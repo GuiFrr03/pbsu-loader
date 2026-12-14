@@ -242,6 +242,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                     if (slot.WalkerBucket.TryTake(nowMs)) HandleWalkerState(slot, PlayerWalkerState.Decode(packet), nowMs);
                     else Fault(slot, nowMs, invalid: false);
                     break;
+                case MessageType.ChatSend:
+                    HandleChat(slot, ChatSend.Decode(packet), nowMs);
+                    break;
                 default:
                     Fault(slot, nowMs, invalid: true);
                     break;
@@ -334,6 +337,31 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             Delivery delivery = stamped.IsActive ? Delivery.Unreliable : Delivery.ReliableOrdered;
             foreach (PlayerSlot other in Joined())
                 if (other != slot) _transport.Send(other.PeerId, encoded, delivery);
+        }
+
+        void HandleChat(PlayerSlot slot, ChatSend send, long nowMs)
+        {
+            if (!slot.ChatBucket.TryTake(nowMs))
+            {
+                Stats.RateLimited++;
+                return;
+            }
+            string? text = TextRules.NormalizeChatMessage(send.Text);
+            if (text == null) return;
+            byte[] encoded = new ChatMessage(slot.PlayerId, ChatKind.Player, slot.Name, text).Encode();
+            foreach (PlayerSlot other in Joined())
+                _transport.Send(other.PeerId, encoded, Delivery.ReliableOrdered);
+            Log("chat", slot, reason: text);
+        }
+
+        /// <summary>Difunde uma mensagem de sistema para todos os jogadores conectados.</summary>
+        public void BroadcastSystemMessage(string text)
+        {
+            string? clean = TextRules.NormalizeChatMessage(text);
+            if (clean == null) return;
+            byte[] encoded = new ChatMessage(0, ChatKind.System, "", clean).Encode();
+            foreach (PlayerSlot slot in Joined())
+                _transport.Send(slot.PeerId, encoded, Delivery.ReliableOrdered);
         }
 
         void Fault(PlayerSlot slot, long nowMs, bool invalid)

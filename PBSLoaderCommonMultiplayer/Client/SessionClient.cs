@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using MelonLoader;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
@@ -23,6 +24,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly LocalVisualProvider? _p2pVisuals;
         readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
+        readonly Dictionary<ushort, (string VehicleId, string Skin)> _knownVehicles = new();
         double _serverClockOffsetSeconds;
         bool _hasServerClock;
         int _announcedGeneration = -1;
@@ -46,10 +48,24 @@ namespace PBSLoaderCommonMultiplayer.Client
             Puppets = new PuppetDirector(Roster, Anchor, content, contentRoot);
             if (content == null)
                 _p2pVisuals = new LocalVisualProvider(connection, Roster, Puppets, vehicle, contentRoot);
-            Roster.PlayerAdded += LogJoined;
-            Roster.PlayerRemoved += LogLeft;
+            foreach (RemotePlayer p in Roster.Players)
+                _knownVehicles[p.Id] = (p.Vehicle.VehicleId, p.Vehicle.Skin);
+            Roster.PlayerAdded += OnPlayerAdded;
+            Roster.PlayerRemoved += OnPlayerRemoved;
+            Roster.PlayerVehicleChanged += OnPlayerVehicleChanged;
             SpawnProtectionHooks.LocalRepositionRequested += OnLocalReposition;
             connection.SessionPacket = Receive;
+        }
+
+        internal event Action<ChatMessage>? ChatReceived;
+
+        internal event Action<string, FeedEventKind>? FeedEvent;
+
+        internal void SendChat(string text)
+        {
+            string? clean = Protocol.Validation.TextRules.NormalizeChatMessage(text);
+            if (clean == null) return;
+            _connection.Send(new ChatSend(clean).Encode(), reliable: true);
         }
 
         internal bool IsPrivateRoom => _p2pVisuals != null;
@@ -115,14 +131,57 @@ namespace PBSLoaderCommonMultiplayer.Client
             TriggerLocalProtection(source);
         }
 
-        static void LogJoined(RemotePlayer p) => MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) entrou com {p.Vehicle.VehicleId}");
+        void OnPlayerAdded(RemotePlayer p)
+        {
+            _knownVehicles[p.Id] = (p.Vehicle.VehicleId, p.Vehicle.Skin);
+            MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) entrou com {p.Vehicle.VehicleId}");
+            FeedEvent?.Invoke($"{p.Name} entrou com {ShortVehicleName(p.Vehicle.VehicleId)}", FeedEventKind.Join);
+        }
 
-        static void LogLeft(RemotePlayer p) => MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) saiu");
+        void OnPlayerRemoved(RemotePlayer p)
+        {
+            _knownVehicles.Remove(p.Id);
+            MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) saiu");
+            FeedEvent?.Invoke($"{p.Name} saiu da sessão", FeedEventKind.Leave);
+        }
+
+        void OnPlayerVehicleChanged(RemotePlayer p)
+        {
+            (string VehicleId, string Skin) next = (p.Vehicle.VehicleId, p.Vehicle.Skin);
+            bool changed = !_knownVehicles.TryGetValue(p.Id, out (string VehicleId, string Skin) prev)
+                || !string.Equals(prev.VehicleId, next.VehicleId, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(prev.Skin, next.Skin, StringComparison.OrdinalIgnoreCase);
+            _knownVehicles[p.Id] = next;
+            if (!changed) return;
+            FeedEvent?.Invoke($"{p.Name} trocou para {ShortVehicleName(p.Vehicle.VehicleId)}", FeedEventKind.Vehicle);
+        }
+
+        static string ShortVehicleName(string vehicleId)
+        {
+            string clean = vehicleId.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+                ? vehicleId.Substring(0, vehicleId.Length - 4)
+                : vehicleId;
+            return clean.Length > 34 ? clean.Substring(0, 33) + "…" : clean;
+        }
 
         void Receive(ReadOnlySpan<byte> packet)
         {
             long nowMs = _clockMs();
             MessageType? type = MessageCodec.PeekType(packet);
+            if (type == MessageType.ChatMessage)
+            {
+                try
+                {
+                    ChatMessage chat = ChatMessage.Decode(packet);
+                    ChatReceived?.Invoke(chat);
+                    if (chat.Kind == ChatKind.System)
+                        FeedEvent?.Invoke(chat.Text, FeedEventKind.System);
+                }
+                catch (MalformedPacketException)
+                {
+                }
+                return;
+            }
             if (type == MessageType.ServerClock)
             {
                 try
@@ -266,8 +325,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             _connection.SessionPacket = null;
             _p2pVisuals?.Dispose();
             Puppets.Dispose();
-            Roster.PlayerAdded -= LogJoined;
-            Roster.PlayerRemoved -= LogLeft;
+            Roster.PlayerAdded -= OnPlayerAdded;
+            Roster.PlayerRemoved -= OnPlayerRemoved;
+            Roster.PlayerVehicleChanged -= OnPlayerVehicleChanged;
             Roster.Clear();
             _walkers.Dispose();
             _traffic.Dispose();

@@ -2,6 +2,20 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.8.0 / mp-servidor 0.7.0 (2026-12-13)
+
+Adicionado **Chat Multiplayer** e **Feed de Eventos** em tempo real durante a partida (tanto em servidores dedicados quanto em Salas Privadas P2P):
+
+- **Protocolo e relé de chat (`ChatMessages` / `GameSession` / `PrivateRoomEngine`):**
+  - Novas mensagens confiáveis `ChatSend` (22) e `ChatMessage` (23) com normalização de texto (`TextRules.NormalizeChatMessage`, até 160 caracteres) e *rate limit* anti-spam sem desconectar o jogador.
+  - Suporte a mensagens de sistema (`ChatKind.System`), incluindo aviso automático na sala privada quando o Host expulsa um jogador.
+- **Chat HUD ao lado direito do radar (`ChatHud`):**
+  - Posicionado em `272..692 x 24..286` (alinhado com o radar no canto inferior esquerdo, sem sobrepor o dock lateral nem a HUD de condução).
+  - Em repouso exibe apenas mensagens recentes com *fade-out* automático e sem roubar cliques; ao apertar **`T`** (atalho configurável em Atalhos), abre o histórico rolável e a caixa de texto suspendendo todos os controles de teclado do ônibus até enviar (`Enter`) ou fechar (`Esc`).
+- **Feed de eventos no canto superior direito (`EventFeedHud`):**
+  - Cartões discretos com faixa colorida e animação suave mostrando entradas, saídas, trocas de ônibus e avisos da sessão (sem interceptar cliques).
+- **Controles na Central da Sessão (`PlayersPanel`):** novas opções **Mostrar chat na tela** e **Mostrar feed de eventos** diretamente na aba **Opções** (`Ctrl+Alt+J`).
+
 ## PBSLoaderCommonMultiplayer 0.7.1 (2026-12-13)
 
 - **Convite da comunidade atualizado para o grupo oficial no Facebook (`CommunityPrompt`):** substitui o aviso anterior do Discord pelo novo grupo no Facebook (com link ofuscado no código-fonte) e reseta a chave de "Não mostrar novamente" (`avisoGrupoFacebookOculto`, limpando também a flag antiga `avisoSuporteOculto`) para que todos vejam o novo convite.

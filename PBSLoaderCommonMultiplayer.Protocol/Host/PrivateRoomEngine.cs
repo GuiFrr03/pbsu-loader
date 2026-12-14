@@ -53,6 +53,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             public string? VisualShaHex;
             public byte[]? VisualShaBytes;
             public uint VisualTotalBytes;
+            public long LastChatRefillMs;
+            public double ChatTokens = 5.0;
         }
 
         sealed class IncomingVisual
@@ -233,6 +235,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                     case MessageType.WalkerState:
                         HandleWalkerState(slot, PlayerWalkerState.Decode(packet));
                         break;
+                    case MessageType.ChatSend:
+                        HandleChat(slot, ChatSend.Decode(packet), nowMs);
+                        break;
                 }
             }
             catch (MalformedPacketException)
@@ -245,8 +250,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
         {
             Slot? target = _slots.Values.FirstOrDefault(s => s.Joined && s.PlayerId == playerId);
             if (target == null) return false;
+            string kickedName = target.Name;
             _transport.Disconnect(target.PeerId, new Rejected(RejectReason.Kicked).Encode());
             OnPeerDisconnected(target.PeerId);
+            BroadcastAll(new ChatMessage(0, ChatKind.System, "", $"{kickedName} foi expulso da sala.").Encode(), reliable: true);
             return true;
         }
 
@@ -388,6 +395,25 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             PlayerWalkerState stamped = walker with { PlayerId = slot.PlayerId };
             slot.LatestWalker = stamped.IsActive ? stamped : null;
             BroadcastExcept(slot.PeerId, stamped.Encode(), reliable: !stamped.IsActive);
+        }
+
+        void HandleChat(Slot slot, ChatSend send, long nowMs)
+        {
+            if (slot.LastChatRefillMs > 0 && nowMs > slot.LastChatRefillMs)
+                slot.ChatTokens = Math.Min(5.0, slot.ChatTokens + (nowMs - slot.LastChatRefillMs) / 1000.0);
+            slot.LastChatRefillMs = nowMs;
+            if (slot.ChatTokens < 1.0) return;
+            slot.ChatTokens -= 1.0;
+
+            string? text = TextRules.NormalizeChatMessage(send.Text);
+            if (text == null) return;
+            BroadcastAll(new ChatMessage(slot.PlayerId, ChatKind.Player, slot.Name, text).Encode(), reliable: true);
+        }
+
+        void BroadcastAll(byte[] packet, bool reliable)
+        {
+            foreach (Slot s in _slots.Values)
+                if (s.Joined) _transport.Send(s.PeerId, packet, reliable);
         }
 
         void HandleVisualOffer(Slot slot, VisualOffer offer)

@@ -36,6 +36,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         VisualChunk = 20,
         /// <summary>Estado de jogador caminhando a pé (FreeWalk): posição no mapa, direção, velocidade e agachamento.</summary>
         WalkerState = 21,
+        /// <summary>Mensagem de chat enviada do cliente para o servidor/host.</summary>
+        ChatSend = 22,
+        /// <summary>Mensagem de chat ou aviso de sistema difundido pelo servidor/host para os jogadores.</summary>
+        ChatMessage = 23,
     }
 
     /// <summary>Só o código vai pela rede.</summary>
