@@ -39,17 +39,24 @@ namespace PBSLoaderCommonMultiplayer.Client
                 "Endereço HTTP/HTTPS da lista pública de servidores (deixe vazio para desativar).");
             Servers = new ServerScreen(Trust, OpenContent, () => _directoryUrl.Value, () => PrivateRooms!.OpenCreateRoom());
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
-            PrivateRooms = new PrivateRoomScreens(() => Servers.PlayerName, () => Servers.Password, () => Servers.Screen.Abrir(), EnterPrivateLine, SwitchPrivateVehicle);
+            PrivateRooms = new PrivateRoomScreens(() => Servers.PlayerName, () => Servers.Password, () => Servers.Screen.Abrir(), EnterPrivateLine, SwitchPrivateVehicle, () => Servers.OpenProfileModal());
             Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, ReopenVehicleSelection, modRoot, ContentRoot);
-            Players = new PlayersPanel(() => Join.Game, _animateLoading, OpenInSessionVehicleSwitch, () => Join.ActiveHost);
-            Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle());
+            Players = new PlayersPanel(() => Join.Game, () => Join.SessionDisplayName, () => Join.MapDisplayName, _animateLoading, _remoteAudioVolume, OpenInSessionVehicleSwitch, () => Join.LeaveToMenu(), () => Join.ActiveHost);
+            Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle(), PlayersDockTooltip);
             Community = new CommunityPrompt();
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Servidores ou sala privada com amigos", Servers.Open, 10);
             PainelMods.Nome(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", Icones.Globo);
             PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Trocar ônibus / pintura", OpenInSessionVehicleSwitch,
-                "Troca de ônibus ou pintura sem sair do servidor atual");
-            PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Jogadores no servidor", () => Players.Toggle(),
-                $"Abre ou fecha o painel de jogadores ({PlayersPanel.Shortcut})");
+                "Troca de ônibus ou pintura sem sair da sessão atual");
+            PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Sessão Multiplayer", () => Players.Toggle(),
+                $"Abre ou fecha o painel da sessão ({PlayersPanel.Shortcut})");
+        }
+
+        string PlayersDockTooltip()
+        {
+            int count = Players.TotalOnline();
+            string role = Join.ActiveHost != null ? "Host · " : "";
+            return $"Sessão Multiplayer · {role}{count} online ({PlayersPanel.Shortcut})";
         }
 
         internal string ContentRoot { get; }
@@ -108,7 +115,15 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void OpenInSessionVehicleSwitch()
         {
-            if (!Join.Joined) return;
+            if (!Join.Joined)
+            {
+                PBSLoaderCommonUtils.Interface.Avisos.Notificar(
+                    PBSLoaderCommonMultiplayerMod.ModName, "troca",
+                    PBSLoaderCommonUtils.Interface.Gravidade.Info,
+                    "Fora de partida",
+                    "A troca rápida de ônibus só está disponível durante uma partida multiplayer.");
+                return;
+            }
             if (Join.IsPrivateRoom && Join.PrivateMap != null)
             {
                 PrivateRooms.OpenInSessionSwitch(Join.PrivateMap);

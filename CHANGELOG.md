@@ -2,6 +2,29 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonInterface 0.12.0 / PBSLoaderCommonMultiplayer 0.7.0 (2026-12-13)
+
+Revisão geral de UI/UX, reorganização de fluxos e avisos contextuais na interface comum e em todas as telas do multiplayer:
+
+- **Novos componentes na `PBSLoaderCommonInterface 0.12.0` (`Paineis`, `TelaCheia`, `TelaCheiaVista`):**
+  - Caixas de alerta inline (`Painel.Alerta` + `NivelAlerta.Info / Aviso / Perigo`) com faixa lateral colorida, ícone e ocultação automática quando o texto está vazio.
+  - Barra de filtros por chips integrada na coluna esquerda da `TelaCheia` (`TelaCheia.Filtros`) e texto vazio dinâmico (`TelaCheia.TextoVazio`), além de busca abrangendo título e metadados da linha.
+  - Botões de ação estilizados (`Painel.BotaoAcao` e `Painel.BotaoPerigo`), seções recolhíveis com título dinâmico (`Painel.SecaoRecolhivel(Func<string>, ...)`) e novos ícones públicos em `Icones`.
+  - Correção da chave de atalho registrada em `Paineis.Criar` (`Painel_<id>` em vez de `Painel.<id>`), eliminando o erro de chave com ponto no Tomlet.
+- **Hub `Servidores` redesenhado (`ServerScreen`):**
+  - Filtros (`Todos / Públicos / Favoritos / LAN`) movidos para a coluna da lista com mensagens de estado vazio específicas por filtro.
+  - Cartão central de boas-vindas quando nenhum servidor está selecionado explicando os modos Dedicado e Sala Privada (P2P).
+  - Coluna direita limpa sem duplicação do cartão central: perfil compacto com modal **Alterar nome**, validação preventiva de nome e senha obrigatória antes de avançar, alertas destacados para lista pública indisponível / chave TOFU alterada e confirmação ao remover favoritos.
+- **`Criar sala privada` guiada e com alerta inteligente de rede (`PrivateRoomScreens`):**
+  - Rótulo explícito para **Limite de jogadores** (`4 / 8 / 12 / 16`), opções de porta UDP e IP secundário organizadas em seção recolhível **Opções avançadas** (fechada por padrão), e alerta automático indicando se há VPN (Radmin/Hamachi) ou somente rede local (LAN).
+- **Seleção de Ônibus, Pintura e Troca em Partida (`ContentScreens`, `PrivateRoomScreens`):**
+  - Terminologia unificada (`Ônibus`), remoção de campos duplicados, alertas destacados de mapa obrigatório e espaço livre insuficiente antes de downloads grandes.
+  - **Opções de condução** recolhíveis (com resumo dinâmico no título, ex.: `Automático` / `Manual · Cobrador`) disponíveis tanto na tela de ônibus quanto na de pintura.
+  - Modo **Troca de ônibus** durante a partida esconde a barra de 4 etapas, exibe aviso de recarregamento do mapa e pede confirmação antes de trocar (tranquilizando o Host de que a sala continua aberta).
+- **Central `Sessão Multiplayer` (`PlayersPanel`, `MultiplayerDock`, `JoinFlow`):**
+  - Reorganizado em 2 abas (**Jogadores** e **Opções**): lista limpa com status natural (incluindo `a pé`), controles do Host com aviso sobre encerramento da sala, botão **Sair da sessão** / **Encerrar sala** com confirmação, slider direto de **Volume dos outros jogadores (%)** na aba Opções e diagnóstico técnico em seção recolhível.
+  - Tooltip do dock lateral atualizado ao vivo com a contagem de jogadores e indicador de Host.
+
 ## PBSLoaderCommonMultiplayer 0.6.3 / mp-servidor 0.6.4 (2026-12-13)
 
 Suporte a jogadores andando a pé (**FreeWalk**) visíveis no multiplayer (tanto em Salas Privadas P2P quanto em servidores dedicados):

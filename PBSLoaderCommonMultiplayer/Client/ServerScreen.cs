@@ -22,7 +22,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 {
     internal sealed class ServerScreen : IDisposable
     {
-        internal static readonly string[] Steps = { "Servidor", "Veículo", "Pintura", "Linha" };
+        internal static readonly string[] Steps = { "Servidor", "Ônibus", "Pintura", "Linha" };
         const string FavoritesKey = "favoritos";
         const string NameKey = "nome";
         const string DefaultName = "Jogador";
@@ -213,12 +213,62 @@ namespace PBSLoaderCommonMultiplayer.Client
             SaveFavorites();
         }
 
+        internal void OpenProfileModal(Action? onConfirmed = null)
+        {
+            Telas.PedirTexto(
+                "Seu nome no multiplayer",
+                $"Este nome aparece acima do seu ônibus e na lista de jogadores (até {Protocol.ProtocolLimits.MaxNameChars} caracteres).",
+                "ex.: MotoristaSP",
+                _playerName,
+                "Salvar nome",
+                ValidatePlayerName,
+                text =>
+                {
+                    PlayerName = (text ?? "").Trim();
+                    onConfirmed?.Invoke();
+                },
+                icone: Icones.Contato);
+        }
+
+        static string? ValidatePlayerName(string? text) =>
+            TextRules.NormalizePlayerName(text ?? "") == null
+                ? $"Digite de 1 a {Protocol.ProtocolLimits.MaxNameChars} caracteres válidos (sem caracteres de controle)."
+                : null;
+
+        internal bool IsNameValid() => TextRules.NormalizePlayerName(_playerName) != null;
+
+        internal bool IsDefaultName() => string.Equals(_playerName.Trim(), DefaultName, StringComparison.OrdinalIgnoreCase);
+
+        string PlayerNameDisplay() => IsNameValid() ? _playerName.Trim() : "(nome inválido)";
+
+        void TryOpenCreatePrivateRoom()
+        {
+            if (!IsNameValid())
+            {
+                OpenProfileModal(_openCreatePrivateRoom);
+                return;
+            }
+            _openCreatePrivateRoom();
+        }
+
+        void ConfirmRemoveSelected()
+        {
+            ServerEntry? entry = Selected;
+            if (entry == null || entry.Origin != ServerOrigin.Favorite) return;
+            string name = entry.Info?.ServerName ?? entry.DirectoryInfo?.Name ?? entry.Address.ToString();
+            Telas.Confirmar(
+                "Remover dos favoritos",
+                $"Deseja remover \"{name}\" ({entry.Address}) da sua lista de favoritos?",
+                "Remover",
+                RemoveSelected);
+        }
+
         internal void OpenAddServerModal()
         {
             Telas.PedirTexto(
-                "Adicionar servidor",
-                "Digite o endereço do servidor para salvar nos favoritos.\nSem porta, usa a porta padrão 7777.",
-                "ex.: jogar.exemplo.com ou 192.168.0.10:7777",
+                "Adicionar servidor ou sala por IP",
+                "Digite o endereço de um servidor dedicado ou o IP que um amigo enviou da sala privada.\nSem porta, usa a porta padrão 7777.",
+                "ex.: jogar.exemplo.com ou 26.10.20.30:7777",
                 "",
                 "Adicionar",
                 ValidateNewAddress,
@@ -280,6 +330,16 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         int CountOrigin(ServerOrigin origin) => Servers.Entries.Count(e => e.Origin == origin);
 
+        string EmptyListMessage() => _filter switch
+        {
+            ServerFilter.Public => _directoryError != null
+                ? "Lista pública indisponível no momento. Tente Atualizar ou use Favoritos / LAN."
+                : "Nenhum servidor público listado agora. Clique em Atualizar ou crie uma sala privada.",
+            ServerFilter.Favorite => "Nenhum servidor favorito salvo. Clique em Adicionar IP ou salve um servidor da lista.",
+            ServerFilter.Lan => "Nenhuma sala ou servidor encontrado na rede local (LAN, Radmin VPN ou Hamachi).",
+            _ => "Nenhum servidor encontrado. Clique em Criar sala, Adicionar IP ou Atualizar.",
+        };
+
         TelaCheia Build()
         {
             TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "servidores", "Servidores");
@@ -287,18 +347,25 @@ namespace PBSLoaderCommonMultiplayer.Client
             screen.Etapas = Steps;
             screen.Etapa = 0;
             screen.Lista(FilteredEntries, e => e.Info?.ServerName ?? e.DirectoryInfo?.Name ?? e.Address.ToString(), e => Selected = e, e => e == Selected,
-                    Summary, "Nenhum servidor na lista. Clique em Adicionar ou abra um servidor na rede local.", busca: true)
+                    Summary, "Nenhum servidor na lista.", busca: true)
+                .Filtros(() => (int)_filter, i => _filter = (ServerFilter)Math.Clamp(i, 0, 3),
+                    () => $"Todos ({Servers.Entries.Count})",
+                    () => $"Públicos ({CountOrigin(ServerOrigin.Public)})",
+                    () => $"Favoritos ({CountOrigin(ServerOrigin.Favorite)})",
+                    () => $"LAN ({CountOrigin(ServerOrigin.Lan)})")
+                .TextoVazio(EmptyListMessage)
                 .Situacao(() => null, () => _transportError)
-                .AcaoDaLista("Criar sala", _openCreatePrivateRoom, Icones.Onibus, destaque: true)
-                .AcaoDaLista("Adicionar", OpenAddServerModal, Icones.Adicionar)
+                .AcaoDaLista("Criar sala", TryOpenCreatePrivateRoom, Icones.Pessoas, destaque: true)
+                .AcaoDaLista("Adicionar IP", OpenAddServerModal, Icones.Adicionar)
                 .AcaoDaLista("Atualizar", Refresh, Icones.Atualizar)
                 .Previa(() => null, () => _directoryLoading
                     ? "Carregando lista pública de servidores…"
-                    : "Escolha um servidor na lista ou clique em Adicionar")
-                .Resumo(BuildServerHero, "Servidor")
+                    : "Escolha um servidor na lista ou crie uma sala privada")
+                .Resumo(BuildServerHero, "Multiplayer")
                 .Voltar(() => screen.Fechar())
-                .Avancar(() => "Escolher ônibus", () => Blocker() == null, OpenSelectedContent)
-                .Status(() => Blocker() ?? $"{Selected!.Info!.ServerName}: {Selected.Info.Players}/{Selected.Info.MaxPlayers} jogadores");
+                .Avancar(() => Selected != null && IsPrivateRoom(Selected) ? "Escolher meu ônibus" : "Escolher ônibus",
+                    () => Blocker() == null, OpenSelectedContent)
+                .Status(() => Blocker() ?? $"{Selected!.Info!.ServerName} · {Selected.Info.Players}/{Selected.Info.MaxPlayers} jogadores");
             BuildDetails(screen.Detalhes);
             return screen;
         }
@@ -306,7 +373,48 @@ namespace PBSLoaderCommonMultiplayer.Client
         ResumoCentral? BuildServerHero()
         {
             ServerEntry? entry = Selected;
-            if (entry == null) return null;
+            if (entry == null)
+            {
+                int online = Servers.Entries.Count(e => e.State == ServerState.Online);
+                (string, string)[] hubMetrics =
+                {
+                    ("Motorista", PlayerNameDisplay()),
+                    ("Servidores no ar", $"{online}/{Servers.Entries.Count}"),
+                    ("Dedicados", "Mods automáticos"),
+                    ("Sala privada", "Ônibus livres"),
+                };
+                string hubHighlight;
+                bool hubAlert = false;
+                if (!IsNameValid())
+                {
+                    hubAlert = true;
+                    hubHighlight = "Seu nome de motorista está inválido. Clique em Alterar nome à direita antes de entrar ou criar uma sala.";
+                }
+                else if (_directoryError != null)
+                {
+                    hubAlert = true;
+                    hubHighlight = _directoryError + " Favoritos, rede local (LAN / Radmin) e Adicionar IP continuam funcionando.";
+                }
+                else if (_directoryLoading)
+                {
+                    hubHighlight = "Consultando lista pública de servidores e rede local…";
+                }
+                else if (IsDefaultName())
+                {
+                    hubHighlight = "Dica: clique em Alterar nome à direita para trocar \"Jogador\" pelo seu apelido antes de dirigir com amigos.";
+                }
+                else
+                {
+                    hubHighlight = "Selecione um servidor à esquerda para ver detalhes, clique em Adicionar IP para colar o endereço de um amigo ou crie uma Sala Privada P2P.";
+                }
+                return new ResumoCentral(
+                    "Multiplayer",
+                    "Servidores e Salas Privadas",
+                    "Dirija em servidores dedicados da comunidade ou abra uma sala privada direto com amigos via LAN, Radmin VPN ou Hamachi.",
+                    hubMetrics,
+                    hubHighlight,
+                    hubAlert);
+            }
 
             string origin = IsPrivateRoom(entry) ? "Sala privada (P2P)" : OriginText(entry.Origin);
             string title = entry.Info?.ServerName ?? entry.DirectoryInfo?.Name ?? entry.Address.ToString();
@@ -339,21 +447,29 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (HasKeyMismatch(entry))
             {
                 alert = true;
-                highlight = $"Identidade alterada! {IdentityText(entry)}. Confira com o dono antes de aceitar nos detalhes.";
+                highlight = $"Identidade alterada! {IdentityText(entry)}. Confira com o dono antes de aceitar à direita.";
             }
             else if (entry.State == ServerState.Online && entry.Info != null)
             {
                 if (IsPrivateRoom(entry))
                 {
                     bool hasMap = HasLocalMap(entry.Info.MapName);
-                    alert = !hasMap;
-                    highlight = hasMap
-                        ? "Sala privada P2P · Mapa instalado localmente (escolha qualquer ônibus seu)"
-                        : $"Mapa \"{entry.Info.MapName}\" não encontrado na sua pasta de mapas.";
+                    bool missingPassword = entry.Info.PasswordRequired && string.IsNullOrEmpty(Password);
+                    alert = !hasMap || missingPassword;
+                    highlight = !hasMap
+                        ? $"Mapa \"{entry.Info.MapName}\" não encontrado na sua pasta de mapas. Instale esse mapa para entrar nesta sala."
+                        : missingPassword
+                            ? "Esta sala exige senha. Digite a senha na coluna à direita para continuar."
+                            : "Sala privada P2P pronta · Mapa instalado localmente — escolha qualquer ônibus seu.";
+                }
+                else if (entry.Info.PasswordRequired && string.IsNullOrEmpty(Password))
+                {
+                    alert = true;
+                    highlight = "Este servidor exige senha. Digite a senha na coluna à direita para continuar.";
                 }
                 else
                 {
-                    string content = entry.Info.CatalogSha256 != null ? "disponível para baixar" : "indisponível";
+                    string content = entry.Info.CatalogSha256 != null ? "download automático" : "indisponível";
                     highlight = $"Identidade: {IdentityText(entry)}  ·  Conteúdo: {content}";
                 }
             }
@@ -372,39 +488,41 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void BuildDetails(Painel details)
         {
-            details.Secao("Filtrar lista")
-                .Abas(() => (int)_filter, i => _filter = (ServerFilter)Math.Clamp(i, 0, 3),
-                    () => $"Todos ({Servers.Entries.Count})",
-                    () => $"Públicos ({CountOrigin(ServerOrigin.Public)})",
-                    () => $"Favoritos ({CountOrigin(ServerOrigin.Favorite)})",
-                    () => $"LAN ({CountOrigin(ServerOrigin.Lan)})")
-                .Se(() => _directoryLoading || _directoryError != null)
-                .Texto(() => _directoryLoading ? "Carregando lista pública…" : _directoryError!)
-                .FimSe()
+            details
+                .Alerta(
+                    () => _directoryLoading ? "Atualizando lista pública de servidores…" : _directoryError,
+                    () => _directoryError != null ? NivelAlerta.Aviso : NivelAlerta.Info,
+                    () => _directoryError != null ? "Lista pública indisponível" : null)
+                .Alerta(
+                    () => !IsNameValid()
+                        ? "Defina um nome válido antes de entrar em servidores ou criar salas."
+                        : IsDefaultName()
+                            ? "Você ainda está usando o nome padrão \"Jogador\". Personalize para seus amigos te reconhecerem."
+                            : null,
+                    () => !IsNameValid() ? NivelAlerta.Perigo : NivelAlerta.Aviso,
+                    () => !IsNameValid() ? "Nome inválido" : "Seu apelido")
                 .Secao("Seu perfil")
-                .Campo("Seu nome", () => _playerName, v => PlayerName = v,
-                    $"até {Protocol.ProtocolLimits.MaxNameChars} letras",
-                    v => TextRules.NormalizePlayerName(v) == null ? "Nome vazio, longo demais ou com caractere inválido." : null)
+                .Valor("Motorista", PlayerNameDisplay)
+                .BotaoAcao("Alterar nome", () => OpenProfileModal(), icone: Icones.Contato)
                 .Se(() => Selected?.Info?.PasswordRequired == true)
-                .Secao("Acesso")
-                .Campo("Senha", () => Password, v => Password = v ?? "", "pedida por este servidor; não fica salva")
+                .Secao("Acesso protegido")
+                .Alerta(() => string.IsNullOrEmpty(Password) ? "Digite a senha pedida por este servidor para liberar a entrada." : null, NivelAlerta.Aviso)
+                .Campo("Senha", () => Password, v => Password = v ?? "", "não fica salva no disco")
                 .FimSe()
                 .Se(() => HasKeyMismatch(Selected))
                 .Secao("Segurança")
-                .Texto(() => "A chave de identidade mudou desde a última conexão.")
-                .Botoes(("Aceitar nova chave", ConfirmNewIdentity))
+                .Alerta(() => "A chave de identidade mudou desde a última conexão. Confirme com o dono antes de aceitar.", NivelAlerta.Perigo, "Identidade alterada")
+                .BotaoAcao("Revisar e aceitar nova chave", ConfirmNewIdentity, perigo: true, icone: Icones.Alerta)
                 .FimSe()
                 .Se(() => Selected != null)
-                .Secao("Servidor selecionado")
-                .Valor("Endereço", () => Selected!.Address.ToString())
-                .Valor("Origem", () => OriginText(Selected!.Origin))
+                .Secao("Ações do servidor")
                 .Valor("Identidade", () => IdentityShortText(Selected!))
                 .FimSe()
                 .Se(() => Selected != null && Selected.Origin != ServerOrigin.Favorite)
-                .Botoes(("Salvar favorito", SaveSelectedAsFavorite))
+                .BotaoAcao("Salvar nos favoritos", SaveSelectedAsFavorite, icone: Icones.Estrela)
                 .FimSe()
                 .Se(() => Selected?.Origin == ServerOrigin.Favorite)
-                .Botoes(("Remover dos favoritos", RemoveSelected))
+                .BotaoAcao("Remover dos favoritos", ConfirmRemoveSelected, perigo: true, icone: Icones.Excluir)
                 .FimSe();
         }
 
@@ -468,13 +586,16 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal string? Blocker()
         {
             if (_transportError != null) return _transportError;
-            if (Selected == null) return "Escolha um servidor na lista.";
+            if (!IsNameValid()) return "Defina um nome de motorista válido antes de entrar em um servidor.";
+            if (Selected == null) return "Escolha um servidor na lista ou clique em Criar sala.";
             return Selected.State switch
             {
                 ServerState.Online when Selected.Info!.CatalogSha256 == null => "Este servidor não oferece mapa e ônibus para baixar.",
                 ServerState.Online when IsPrivateRoom(Selected) && !HasLocalMap(Selected.Info!.MapName) =>
                     $"Mapa \"{Selected.Info.MapName}\" não encontrado na sua pasta de mapas. Instale esse mapa para entrar nesta sala.",
-                ServerState.Online when HasKeyMismatch(Selected) => "A chave deste servidor mudou desde a última vez. Confira com o dono ou aceite a nova chave nos detalhes.",
+                ServerState.Online when HasKeyMismatch(Selected) => "A chave deste servidor mudou desde a última vez. Confira com o dono ou aceite a nova chave à direita.",
+                ServerState.Online when Selected.Info!.PasswordRequired && string.IsNullOrEmpty(Password) =>
+                    "Este servidor exige senha. Digite a senha na coluna à direita.",
                 ServerState.Online => null,
                 ServerState.Incompatible => "O servidor usa outra versão do multiplayer. Atualize o mod ou peça ao dono do servidor.",
                 ServerState.NoResponse => "O servidor não respondeu. Confira o endereço e a porta, ou tente Atualizar.",

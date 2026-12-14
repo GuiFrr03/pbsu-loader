@@ -51,6 +51,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         readonly Func<bool> _isInMatch;
         readonly Func<bool> _isPlayersOpen;
+        readonly Func<string> _playersTooltip;
         readonly Action _onSwitchVehicle;
         readonly Action _onTogglePlayers;
 
@@ -60,12 +61,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         DockButton? _busButton;
         DockButton? _playersButton;
 
-        internal MultiplayerDock(Func<bool> isInMatch, Func<bool> isPlayersOpen, Action onSwitchVehicle, Action onTogglePlayers)
+        internal MultiplayerDock(Func<bool> isInMatch, Func<bool> isPlayersOpen, Action onSwitchVehicle, Action onTogglePlayers, Func<string>? playersTooltip = null)
         {
             _isInMatch = isInMatch;
             _isPlayersOpen = isPlayersOpen;
             _onSwitchVehicle = onSwitchVehicle;
             _onTogglePlayers = onTogglePlayers;
+            _playersTooltip = playersTooltip ?? (() => $"Sessão Multiplayer ({PlayersPanel.Shortcut})");
         }
 
         internal void Tick()
@@ -89,7 +91,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Vector2 mouse = Input.mousePosition;
             float dt = Math.Min(0.1f, Time.unscaledDeltaTime);
             UpdateButton(_busButton, mouse, dt, active: false);
-            UpdateButton(_playersButton, mouse, dt, active: _isPlayersOpen());
+            UpdateButton(_playersButton, mouse, dt, active: _isPlayersOpen(), dynamicTooltip: _playersTooltip());
         }
 
         static void RefreshText(DockButton? btn)
@@ -99,7 +101,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (btn.TooltipLabel != null && !btn.TooltipLabel.WasCollected) btn.TooltipLabel.SetAllDirty();
         }
 
-        static void UpdateButton(DockButton? btn, Vector2 mouse, float dt, bool active)
+        static void UpdateButton(DockButton? btn, Vector2 mouse, float dt, bool active, string? dynamicTooltip = null)
         {
             if (btn == null || btn.Rect == null || btn.Rect.WasCollected) return;
             bool over = RectTransformUtility.RectangleContainsScreenPoint(btn.Rect, mouse, null);
@@ -108,6 +110,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             btn.Background.color = Color.Lerp(PanelColor, HoverColor, active ? 1f : btn.Hover);
             if (btn.AccentBar.gameObject.activeSelf != (active || over))
                 btn.AccentBar.gameObject.SetActive(active || over);
+            if (dynamicTooltip != null && btn.TooltipLabel != null && !btn.TooltipLabel.WasCollected && btn.TooltipLabel.text != dynamicTooltip)
+            {
+                btn.TooltipLabel.text = dynamicTooltip;
+                if (over && btn.TooltipRect != null && !btn.TooltipRect.WasCollected) LayoutRebuilder.ForceRebuildLayoutImmediate(btn.TooltipRect);
+            }
             if (btn.Tooltip.activeSelf != over)
             {
                 btn.Tooltip.SetActive(over);
@@ -155,7 +162,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             _busButton = CreateButton(container, "TrocarOnibus", Icones.Onibus, "BUS", "Trocar ônibus / pintura",
                 yOffset: (ButtonSize + ButtonSpacing) * 0.5f, _onSwitchVehicle);
-            _playersButton = CreateButton(container, "Jogadores", Icones.Globo, "MP", $"Jogadores no servidor ({PlayersPanel.Shortcut})",
+            _playersButton = CreateButton(container, "Jogadores", Icones.Pessoas, "MP", _playersTooltip(),
                 yOffset: -(ButtonSize + ButtonSpacing) * 0.5f, _onTogglePlayers);
         }
 

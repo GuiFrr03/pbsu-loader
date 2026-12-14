@@ -77,6 +77,36 @@ namespace PBSLoaderCommonInterface
                 busca.text = _tela.Busca;
                 Kit.Tam(busca, -1, 40);
             }
+            if (_tela.RotulosFiltro != null && _tela.RotulosFiltro.Length > 0)
+            {
+                var fb = Kit.Novo("Filtros", col);
+                var fl = Kit.Linha(fb, 6);
+                fl.childForceExpandWidth = true;
+                Kit.Tam(fb, -1, 32);
+                var rotulos = _tela.RotulosFiltro;
+                var chips = new List<Kit.Botao>(rotulos.Length);
+                for (int i = 0; i < rotulos.Length; i++)
+                {
+                    int k = i;
+                    var ch = Kit.NovoChip(fb, _tela.Ler(rotulos[k]) ?? "", () =>
+                    {
+                        _tela.Rodar(() => _tela.EscolherFiltro?.Invoke(k));
+                        _proximaLeitura = 0f;
+                    }, altura: 32);
+                    Kit.Tam(ch.btn, -1, 32, 1);
+                    chips.Add(ch);
+                }
+                Kit.AoQuadro(fb.gameObject, () =>
+                {
+                    int ativa = -1;
+                    if (_tela.FiltroAtivo != null) { try { ativa = _tela.FiltroAtivo(); } catch { } }
+                    for (int k = 0; k < chips.Count; k++)
+                    {
+                        chips[k].Selecionado(k == ativa);
+                        chips[k].Rotulo(_tela.Ler(rotulos[k]) ?? "");
+                    }
+                });
+            }
             var contagem = Kit.Rotulo(col, "");
             Kit.Tam(contagem, -1, 16);
 
@@ -129,7 +159,8 @@ namespace PBSLoaderCommonInterface
             if (carregando == null && erro == null) LerLinhas();
             else _visiveis.Clear();
 
-            string aviso = carregando ?? erro ?? (_visiveis.Count == 0 ? (_todas.Count == 0 ? _tela.Vazio : "Nada encontrado na busca.") : null);
+            string textoVazio = (_tela.VazioDinamico != null ? _tela.Ler(_tela.VazioDinamico) : null) ?? _tela.Vazio;
+            string aviso = carregando ?? erro ?? (_visiveis.Count == 0 ? (_todas.Count == 0 ? textoVazio : "Nada encontrado na busca.") : null);
             bool mostrar = aviso != null;
             if (estado.gameObject.activeSelf != mostrar) estado.gameObject.SetActive(mostrar);
             if (mostrar && textoEstado.text != aviso) textoEstado.text = aviso;
@@ -149,7 +180,9 @@ namespace PBSLoaderCommonInterface
             _visiveis.Clear();
             string busca = _tela.Busca.Trim();
             for (int i = 0; i < _todas.Count; i++)
-                if (busca.Length == 0 || _todas[i].Nome.IndexOf(busca, StringComparison.OrdinalIgnoreCase) >= 0) _visiveis.Add(i);
+                if (busca.Length == 0
+                    || _todas[i].Nome.IndexOf(busca, StringComparison.OrdinalIgnoreCase) >= 0
+                    || _todas[i].Detalhe.IndexOf(busca, StringComparison.OrdinalIgnoreCase) >= 0) _visiveis.Add(i);
         }
 
         void RefazerLinhas()

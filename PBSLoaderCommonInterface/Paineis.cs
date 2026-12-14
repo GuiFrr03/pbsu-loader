@@ -7,6 +7,9 @@ using UnityEngine.UI;
 
 namespace PBSLoaderCommonInterface
 {
+    /// <summary>Gravidade visual de uma caixa de alerta dentro de um <see cref="Painel"/> ou coluna de detalhes.</summary>
+    public enum NivelAlerta { Info, Aviso, Perigo }
+
     /// <summary>
     /// Um painel de mod: uma janela pequena por cima do jogo, que não pausa nem tampa a direção, montada a partir do que o
     /// mod descreve (textos, valores, barras, botões, chaves, faixas). A PBSLoaderCommonInterface desenha no visual dela,
@@ -30,7 +33,7 @@ namespace PBSLoaderCommonInterface
         public void Fechar() { if (Aberto) { Aberto = false; Paineis.Esconder(this); } }
         public void Alternar() { if (Aberto) Fechar(); else Abrir(); }
 
-        internal enum Tipo { Secao, Texto, Valor, Barra, Botao, Chave, Faixa, Campo, Lista, Botoes, Busca, Abas, Recolhivel }
+        internal enum Tipo { Secao, Texto, Valor, Barra, Botao, Chave, Faixa, Campo, Lista, Botoes, Busca, Abas, Recolhivel, Alerta, BotaoAcao }
 
         internal readonly struct LinhaDaLista
         {
@@ -64,6 +67,10 @@ namespace PBSLoaderCommonInterface
             public (string rotulo, Action acao)[] Botoes;
             public Func<string>[] Rotulos;
             public Func<int> Ativa;
+            public Func<NivelAlerta> Nivel;
+            public Func<string> TituloDinamico;
+            public bool Perigo, Destaque;
+            public string Icone;
         }
 
         internal readonly List<Item> Itens = new();
@@ -95,6 +102,18 @@ namespace PBSLoaderCommonInterface
         /// <summary>Botão que roda <paramref name="acao"/>.</summary>
         public Painel Botao(string rotulo, Action acao, string textoDoBotao = "Executar", string descricao = null) =>
             Add(new Item { Tipo = Tipo.Botao, Rotulo = rotulo, Acao = acao, Texto = () => textoDoBotao, Descricao = descricao });
+        /// <summary>Botão destrutivo (vermelho) que roda <paramref name="acao"/>.</summary>
+        public Painel BotaoPerigo(string rotulo, Action acao, string textoDoBotao = "Remover", string descricao = null) =>
+            Add(new Item { Tipo = Tipo.Botao, Rotulo = rotulo, Acao = acao, Texto = () => textoDoBotao, Descricao = descricao, Perigo = true });
+        /// <summary>Botão de largura total (secundário, destaque primário ou destrutivo), com ícone opcional.</summary>
+        public Painel BotaoAcao(string rotulo, Action acao, bool perigo = false, bool destaque = false, string icone = null) =>
+            Add(new Item { Tipo = Tipo.BotaoAcao, Rotulo = rotulo, Acao = acao, Perigo = perigo, Destaque = destaque, Icone = icone });
+        /// <summary>Caixa de alerta em destaque (informação, aviso ou erro). Esconde automaticamente quando o texto for vazio.</summary>
+        public Painel Alerta(Func<string> texto, NivelAlerta nivel = NivelAlerta.Info, string titulo = null) =>
+            Add(new Item { Tipo = Tipo.Alerta, Texto = texto, Nivel = () => nivel, TituloDinamico = titulo != null ? () => titulo : null });
+        /// <summary>Caixa de alerta com gravidade e título recalculados a cada quadro. Esconde automaticamente quando o texto for vazio.</summary>
+        public Painel Alerta(Func<string> texto, Func<NivelAlerta> nivel, Func<string> titulo = null) =>
+            Add(new Item { Tipo = Tipo.Alerta, Texto = texto, Nivel = nivel ?? (() => NivelAlerta.Info), TituloDinamico = titulo });
         /// <summary>Chave liga/desliga: <paramref name="ler"/> diz o estado, <paramref name="mudar"/> recebe o novo.</summary>
         public Painel Chave(string rotulo, Func<bool> ler, Action<bool> mudar, string descricao = null) =>
             Add(new Item { Tipo = Tipo.Chave, Rotulo = rotulo, Ligado = ler, Mudar = mudar, Descricao = descricao });
@@ -185,6 +204,10 @@ namespace PBSLoaderCommonInterface
         public Painel SecaoRecolhivel(string titulo, Func<bool> aberta, Action<bool> mudar) =>
             Add(new Item { Tipo = Tipo.Recolhivel, Rotulo = titulo, Ligado = aberta, Mudar = mudar });
 
+        /// <summary>Versão de <see cref="SecaoRecolhivel(string, Func{bool}, Action{bool})"/> com título recalculado a cada quadro.</summary>
+        public Painel SecaoRecolhivel(Func<string> titulo, Func<bool> aberta, Action<bool> mudar) =>
+            Add(new Item { Tipo = Tipo.Recolhivel, TituloDinamico = titulo, Ligado = aberta, Mudar = mudar });
+
         /// <summary>
         /// Campo de busca que chama <paramref name="mudar"/> a cada letra (não espera Enter), para filtrar uma
         /// <see cref="Lista{T}"/> enquanto se digita.
@@ -248,7 +271,7 @@ namespace PBSLoaderCommonInterface
             var novo = new Painel(mod, id, titulo);
             _todos.Add(novo);
             if (atalho != null)
-                novo.Atalho = PBSLoaderCommonUtils.Entrada.Atalhos.Registrar(mod, "Painel." + id, "Painel: " + titulo, atalho, novo.Alternar,
+                novo.Atalho = PBSLoaderCommonUtils.Entrada.Atalhos.Registrar(mod, "Painel_" + id, "Painel: " + titulo, atalho, novo.Alternar,
                     "Abre e fecha o painel " + titulo);
             PainelMods.Acao(mod, titulo, novo.Abrir, "Abre o painel por cima do jogo");
             return novo;
@@ -489,11 +512,25 @@ namespace PBSLoaderCommonInterface
                 case Painel.Tipo.Botao:
                     {
                         var ctrl = Linha(j, it.Rotulo, it.Descricao, 150);
-                        var b = Kit.NovoBotao(ctrl, Ler(p, it.Texto), Ico.Avancar, Estilo.Secundario, () => Rodar(p, it.Acao), 34);
-                        b.icone.transform.SetAsLastSibling();
+                        var estilo = it.Perigo ? Estilo.Perigo : Estilo.Secundario;
+                        var b = Kit.NovoBotao(ctrl, Ler(p, it.Texto), it.Perigo ? Ico.Excluir : Ico.Avancar, estilo, () => Rodar(p, it.Acao), 34);
+                        if (!it.Perigo) b.icone.transform.SetAsLastSibling();
                         Kit.Tam(b.btn, 150, 34);
                         break;
                     }
+                case Painel.Tipo.BotaoAcao:
+                    {
+                        var caixa = Kit.Novo("BotaoAcao", j);
+                        var hl = Kit.Linha(caixa, 0);
+                        Kit.Pad(hl, 0, 0, 4, 4);
+                        var estilo = it.Perigo ? Estilo.Perigo : it.Destaque ? Estilo.Primario : Estilo.Secundario;
+                        var b = Kit.NovoBotao(caixa, it.Rotulo, it.Icone, estilo, () => Rodar(p, it.Acao), 36, 12, TextAnchor.MiddleCenter);
+                        b.le.flexibleWidth = 1;
+                        break;
+                    }
+                case Painel.Tipo.Alerta:
+                    MontarAlerta(j, p, it);
+                    break;
                 case Painel.Tipo.Chave:
                     {
                         var ctrl = Linha(j, it.Rotulo, it.Descricao, 60);
@@ -546,13 +583,15 @@ namespace PBSLoaderCommonInterface
                     }
                 case Painel.Tipo.Recolhivel:
                     {
-                        Kit.Espaco(j, 4);
-                        var b = Kit.NovoBotao(j, it.Rotulo, Ico.SetaDir, Estilo.Fantasma, () => Rodar(p, () => it.Mudar(!LerCondicao(p, it.Ligado))), 32, 13);
+                        Kit.Espaco(j, 6);
+                        string inicial = it.TituloDinamico != null ? Ler(p, it.TituloDinamico) : (it.Rotulo ?? "");
+                        var b = Kit.NovoBotao(j, inicial, Ico.SetaDir, Estilo.Secundario, () => Rodar(p, () => it.Mudar(!LerCondicao(p, it.Ligado))), 34, 12);
                         b.le.flexibleWidth = 1;
                         Kit.AoQuadro(b.go, () =>
                         {
                             string ic = LerCondicao(p, it.Ligado) ? Ico.Abaixo : Ico.SetaDir;
                             if (b.icone != null && b.icone.text != ic) b.icone.text = ic;
+                            if (it.TituloDinamico != null) b.Rotulo(Ler(p, it.TituloDinamico));
                         });
                         break;
                     }
@@ -587,6 +626,87 @@ namespace PBSLoaderCommonInterface
                         break;
                     }
             }
+        }
+
+        static void MontarAlerta(Transform j, Painel p, Painel.Item it)
+        {
+            var inv = Kit.Novo("AlertaWrap", j);
+            Kit.Pad(Kit.Coluna(inv, 0), 0, 0, 4, 4);
+
+            var card = Kit.Novo("Alerta", inv);
+            var fundo = Kit.Fundo(card, Theme.Solido, Theme.Cartao);
+            var borda = Kit.Contorno(card, Theme.Linha);
+            var cl = Kit.Coluna(card, 4);
+            Kit.Pad(cl, 15, 12, 9, 9);
+
+            var faixa = Kit.Novo("Faixa", card);
+            faixa.anchorMin = Vector2.zero;
+            faixa.anchorMax = new Vector2(0f, 1f);
+            faixa.pivot = new Vector2(0f, 0.5f);
+            faixa.sizeDelta = new Vector2(3f, 0f);
+            faixa.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            var faixaImg = Kit.Fundo(faixa, Theme.Solido, Theme.TextoDim);
+            faixaImg.raycastTarget = false;
+
+            var cab = Kit.Novo("Cab", card);
+            Kit.Linha(cab, 6, 0, TextAnchor.MiddleLeft);
+            var ico = Kit.Icone(cab, Ico.Info, 13, Theme.TextoDim);
+            var tit = Kit.Texto(cab, "", 12, Theme.Texto, true);
+            tit.horizontalOverflow = HorizontalWrapMode.Wrap;
+            tit.verticalOverflow = VerticalWrapMode.Overflow;
+            Kit.Tam(tit, -1, -1, 1);
+            cab.gameObject.SetActive(false);
+
+            var msg = Kit.Texto(card, "", 12, Theme.TextoDim);
+            msg.font = Theme.TextoCorrido;
+            msg.horizontalOverflow = HorizontalWrapMode.Wrap;
+            msg.verticalOverflow = VerticalWrapMode.Overflow;
+
+            NivelAlerta ultimoNivel = (NivelAlerta)(-1);
+            void Aplicar()
+            {
+                string texto = Ler(p, it.Texto);
+                bool mostrar = !string.IsNullOrWhiteSpace(texto);
+                if (inv.gameObject.activeSelf != mostrar) inv.gameObject.SetActive(mostrar);
+                if (!mostrar) return;
+                if (msg.text != texto) msg.text = texto;
+
+                string titulo = it.TituloDinamico != null ? Ler(p, it.TituloDinamico) : null;
+                bool temTit = !string.IsNullOrWhiteSpace(titulo);
+                if (cab.gameObject.activeSelf != temTit) cab.gameObject.SetActive(temTit);
+                if (temTit)
+                {
+                    string u = titulo.ToUpperInvariant();
+                    if (tit.text != u) tit.text = u;
+                }
+
+                NivelAlerta nv = NivelAlerta.Info;
+                if (it.Nivel != null) { try { nv = it.Nivel(); } catch { } }
+                if (nv == ultimoNivel) return;
+                ultimoNivel = nv;
+                Color ac = nv == NivelAlerta.Perigo ? Theme.AcentoVivo : nv == NivelAlerta.Aviso ? Theme.Aviso : Theme.TextoDim;
+                faixaImg.color = nv == NivelAlerta.Perigo ? Theme.Acento : ac;
+                fundo.color = nv == NivelAlerta.Perigo
+                    ? Theme.Tingir(Theme.Cartao, Theme.Acento, 0.20f)
+                    : nv == NivelAlerta.Aviso
+                        ? Theme.Tingir(Theme.Cartao, Theme.Aviso, 0.12f)
+                        : Theme.Cartao;
+                borda.color = nv == NivelAlerta.Perigo
+                    ? Theme.Tingir(Theme.Linha, Theme.Acento, 0.70f)
+                    : nv == NivelAlerta.Aviso
+                        ? Theme.Tingir(Theme.Linha, Theme.Aviso, 0.50f)
+                        : Theme.Linha;
+                ico.text = nv == NivelAlerta.Info ? Ico.Info : Ico.Alerta;
+                ico.color = ac;
+                tit.color = nv == NivelAlerta.Info ? Theme.Texto : ac;
+                msg.color = nv == NivelAlerta.Perigo ? Theme.Texto : Theme.TextoDim;
+            }
+
+            // Marcador sempre ativo mantém a atualização rodando mesmo quando a caixa fica oculta por texto vazio.
+            var marcador = Kit.Novo("AlertaSync", j);
+            marcador.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            Aplicar();
+            Kit.AoQuadro(marcador.gameObject, Aplicar);
         }
 
         static void MontarCampo(Transform j, Painel p, Painel.Item it)

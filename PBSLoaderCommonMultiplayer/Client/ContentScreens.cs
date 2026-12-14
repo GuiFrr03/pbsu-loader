@@ -21,6 +21,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         ContentCatalog? _rowsOf;
         ContentRow? _mapRow;
         IReadOnlyList<ContentRow> _vehicleRows = Array.Empty<ContentRow>();
+        bool _inSessionMode;
+        bool _showDrivingOptions;
 
         /// <summary><paramref name="enterLine"/> leva o ônibus e a pintura escolhidos para a tela de linha; devolve o motivo se não der.</summary>
         internal ContentScreens(Func<ContentSession?> session, Action backToServers, Func<ContentRow, string?, string?> enterLine)
@@ -36,7 +38,37 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal TelaCheia Skins { get; }
 
         /// <summary>Quando verdadeiro, as telas estão abertas durante uma partida ativa para trocar ônibus sem desconectar.</summary>
-        internal bool InSessionMode { get; set; }
+        internal bool InSessionMode
+        {
+            get => _inSessionMode;
+            set
+            {
+                _inSessionMode = value;
+                ConfigureChrome();
+            }
+        }
+
+        void ConfigureChrome()
+        {
+            if (_inSessionMode)
+            {
+                Vehicles.Titulo = "Trocar ônibus";
+                Vehicles.Trilha = "Multiplayer · Troca de ônibus";
+                Vehicles.Etapas = null;
+                Skins.Titulo = "Trocar pintura";
+                Skins.Trilha = "Multiplayer · Troca de ônibus";
+                Skins.Etapas = null;
+            }
+            else
+            {
+                Vehicles.Titulo = "Escolha o ônibus";
+                Vehicles.Trilha = "Multiplayer · Servidor dedicado";
+                Vehicles.Etapas = ServerScreen.Steps;
+                Skins.Titulo = "Escolha a pintura";
+                Skins.Trilha = "Multiplayer · Servidor dedicado";
+                Skins.Etapas = ServerScreen.Steps;
+            }
+        }
 
         internal ContentRow? SelectedVehicle { get; set; }
 
@@ -110,7 +142,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         TelaCheia BuildVehicles(Action backToServers)
         {
             TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "veiculo", "Escolha o ônibus");
-            screen.Trilha = "Multiplayer";
+            screen.Trilha = "Multiplayer · Servidor dedicado";
             screen.Etapas = ServerScreen.Steps;
             screen.Etapa = 1;
             screen.Lista(VehicleRows, r => r.Name, SelectVehicle, r => r == SelectedVehicle, RowSummary,
@@ -140,7 +172,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         TelaCheia BuildSkins()
         {
             TelaCheia screen = Telas.Criar(PBSLoaderCommonMultiplayerMod.ModName, "pintura", "Escolha a pintura");
-            screen.Trilha = "Multiplayer";
+            screen.Trilha = "Multiplayer · Servidor dedicado";
             screen.Etapas = ServerScreen.Steps;
             screen.Etapa = 2;
             screen.Lista(SkinRows, SkinDisplayName, SelectSkin, s => s == SelectedSkin, SkinDetail,
@@ -154,35 +186,75 @@ namespace PBSLoaderCommonMultiplayer.Client
             return screen;
         }
 
+        string? MapAlertMessage()
+        {
+            ContentRow? map = MapRow;
+            ItemState? state = map == null ? null : StateOf(map);
+            if (map == null || state == null || state.Installed || state.Downloading) return null;
+            if (state.Error != null) return state.Error;
+            if (state.Plan != null && Session != null && Session.FreeBytes > 0 && state.Plan.Fetch.BytesToDownload > Session.FreeBytes)
+                return $"Faltam {Bytes(state.Plan.Fetch.BytesToDownload)} para o mapa, mas há apenas {Bytes(Session.FreeBytes)} livres no disco.";
+            return "O mapa do servidor é obrigatório. Use o botão abaixo para instalar o mapa antes de entrar.";
+        }
+
+        NivelAlerta MapAlertLevel()
+        {
+            ContentRow? map = MapRow;
+            ItemState? state = map == null ? null : StateOf(map);
+            if (state?.Error != null) return NivelAlerta.Perigo;
+            if (state?.Plan != null && Session != null && Session.FreeBytes > 0 && state.Plan.Fetch.BytesToDownload > Session.FreeBytes)
+                return NivelAlerta.Perigo;
+            return NivelAlerta.Aviso;
+        }
+
+        string MapAlertTitle()
+        {
+            ContentRow? map = MapRow;
+            ItemState? state = map == null ? null : StateOf(map);
+            if (state?.Error != null) return "Erro no mapa";
+            if (state?.Plan != null && Session != null && Session.FreeBytes > 0 && state.Plan.Fetch.BytesToDownload > Session.FreeBytes)
+                return "Espaço insuficiente";
+            return "Mapa obrigatório";
+        }
+
         void BuildVehicleDetails(Painel details)
         {
-            details.Se(() => Session?.Catalog != null)
-                .Secao("Servidor e mapa")
+            details
+                .Se(() => InSessionMode)
+                .Alerta(() => "Trocar de ônibus recarrega o mapa e reinicia o trajeto atual, sem desconectar do servidor.", NivelAlerta.Aviso, "Troca durante a partida")
+                .FimSe()
+                .Se(() => Session?.Catalog != null)
+                .Secao("Mapa do servidor")
                 .Valor("Servidor", () => Session!.Catalog!.ServerName)
                 .Valor("Mapa", () => Session!.Catalog!.Map.Name)
                 .Valor("Situação", () => MapRow != null ? RowSummary(MapRow) : "—")
+                .Alerta(MapAlertMessage, MapAlertLevel, MapAlertTitle)
                 .FimSe()
                 .Se(() => MapRow != null && StateOf(MapRow)?.Downloading == true)
                 .Barra("Progresso do mapa", () => StateOf(MapRow!)!.Progress, () => Progress(StateOf(MapRow!)!))
-                .Botoes(("Cancelar download do mapa", () => ContentSession.CancelDownload(StateOf(MapRow!)!)))
+                .BotaoAcao("Cancelar download do mapa", () => ContentSession.CancelDownload(StateOf(MapRow!)!), perigo: true, icone: Icones.Fechar)
                 .FimSe()
-                .Se(() => SelectedVehicle != null && Session != null)
-                .Secao("Ônibus selecionado")
-                .Valor("Nome", () => SelectedVehicle!.Name)
-                .Valor("Tamanho", () => Bytes(SelectedVehicle!.TotalBytes))
-                .Valor("Pinturas", () => SelectedVehicle!.Vehicle!.Skins.Count.ToString(CultureInfo.InvariantCulture))
-                .Valor("Situação", () => RowSummary(SelectedVehicle!))
-                .FimSe()
-                .Se(() => !string.IsNullOrWhiteSpace(SelectedVehicle?.Vehicle?.AuthorUrl))
-                .Valor("Autor", () => SelectedVehicle!.Vehicle!.AuthorUrl!)
+                .Se(() => SelectedVehicle != null && StateOf(SelectedVehicle)?.Error != null)
+                .Alerta(() => StateOf(SelectedVehicle!)!.Error!, NivelAlerta.Perigo, "Erro no ônibus")
                 .FimSe()
                 .Se(() => SelectedVehicle != null && StateOf(SelectedVehicle)?.Downloading == true)
                 .Secao("Download do ônibus")
                 .Barra("Progresso", () => StateOf(SelectedVehicle!)!.Progress, () => Progress(StateOf(SelectedVehicle!)!))
-                .Botoes(("Cancelar download", () => ContentSession.CancelDownload(StateOf(SelectedVehicle!)!)))
+                .BotaoAcao("Cancelar download", () => ContentSession.CancelDownload(StateOf(SelectedVehicle!)!), perigo: true, icone: Icones.Fechar)
                 .FimSe()
-                .Secao("Opções do veículo");
+                .Se(() => !string.IsNullOrWhiteSpace(SelectedVehicle?.Vehicle?.AuthorUrl))
+                .Valor("Autor", () => SelectedVehicle!.Vehicle!.AuthorUrl!)
+                .FimSe()
+                .SecaoRecolhivel(() => $"Opções de condução · {VehicleOptionsSummary()}", () => _showDrivingOptions, v => _showDrivingOptions = v)
+                .Se(() => _showDrivingOptions);
             AddVehicleOptions(details);
+            details.FimSe();
+        }
+
+        internal static string VehicleOptionsSummary()
+        {
+            string gear = PrefBool("usarCambioManual", false) ? "Manual" : "Automático";
+            return PrefBool("usarCobrador", false) ? $"{gear} · Cobrador" : gear;
         }
 
         internal static void AddVehicleOptions(Painel details)
@@ -207,13 +279,21 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void BuildSkinDetails(Painel details)
         {
-            details.Se(() => SelectedVehicle != null && Session?.Catalog != null)
-                .Secao("Seleção")
+            details
+                .Se(() => InSessionMode)
+                .Alerta(() => "Trocar de ônibus recarrega o mapa e reinicia o trajeto atual, sem desconectar do servidor.", NivelAlerta.Aviso, "Troca durante a partida")
+                .FimSe()
+                .Se(() => SelectedVehicle != null && Session?.Catalog != null)
+                .Secao("Resumo")
                 .Valor("Servidor", () => Session!.Catalog!.ServerName)
                 .Valor("Mapa", () => Session!.Catalog!.Map.Name)
                 .Valor("Ônibus", () => SelectedVehicle!.Name)
                 .Valor("Pintura", () => SelectedSkin != null ? SkinDisplayName(SelectedSkin) : "—")
-                .FimSe();
+                .FimSe()
+                .SecaoRecolhivel(() => $"Opções de condução · {VehicleOptionsSummary()}", () => _showDrivingOptions, v => _showDrivingOptions = v)
+                .Se(() => _showDrivingOptions);
+            AddVehicleOptions(details);
+            details.FimSe();
         }
 
         ResumoCentral? BuildVehicleHero(ContentRow? row)
@@ -376,6 +456,17 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void SkinAction()
         {
             if (SelectedVehicle == null || SelectedSkin == null) return;
+            if (InSessionMode)
+            {
+                ContentRow vehicle = SelectedVehicle;
+                string skin = SelectedSkin;
+                Telas.Confirmar(
+                    "Trocar ônibus agora?",
+                    $"Carregar \"{vehicle.Name}\" ({SkinDisplayName(skin)})?\n\nO mapa será recarregado e o trajeto atual será reiniciado, sem sair do servidor.",
+                    "Trocar ônibus",
+                    () => _enterError = _enterLine(vehicle, skin));
+                return;
+            }
             _enterError = _enterLine(SelectedVehicle, SelectedSkin);
         }
 
@@ -435,6 +526,14 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (state.Plan == null) return;
             long download = state.Plan.Fetch.BytesToDownload;
             void Start() => session.Download(row.Kind, row.ManifestSha256, row.ItemName);
+            if (session.FreeBytes > 0 && download > session.FreeBytes)
+            {
+                Telas.Confirmar($"Espaço insuficiente para {row.Name}",
+                    $"O download precisa de {Bytes(download)}, mas há apenas {Bytes(session.FreeBytes)} livres no disco.\n\n" +
+                    "Libere espaço antes de baixar para evitar falha no meio da instalação.",
+                    "Tentar mesmo assim", Start);
+                return;
+            }
             if (download <= ConfirmAboveBytes)
             {
                 Start();

@@ -29,6 +29,24 @@ namespace PBSLoaderCommonInterface
         public const string Marca = Ico.Marca;
         /// <summary>X (fechar / cancelar).</summary>
         public const string Fechar = Ico.Fechar;
+        /// <summary>Pessoas (jogadores / sala privada).</summary>
+        public const string Pessoas = Ico.Pessoas;
+        /// <summary>Perfil / motorista.</summary>
+        public const string Contato = Ico.Contato;
+        /// <summary>Informação.</summary>
+        public const string Info = Ico.Info;
+        /// <summary>Sair / encerrar.</summary>
+        public const string Desligar = Ico.Desligar;
+        /// <summary>Configurações.</summary>
+        public const string Config = Ico.Config;
+        /// <summary>Pintura / pincel.</summary>
+        public const string Pintura = Ico.Pintura;
+        /// <summary>Casa / início.</summary>
+        public const string Casa = Ico.Casa;
+        /// <summary>Link / copiar endereço.</summary>
+        public const string Link = Ico.Link;
+        /// <summary>Áudio / volume.</summary>
+        public const string Som = Ico.Som;
     }
 
     /// <summary>Cartão estruturado mostrado no centro da <see cref="TelaCheia"/> quando não há imagem de prévia.</summary>
@@ -71,7 +89,11 @@ namespace PBSLoaderCommonInterface
         internal Func<IReadOnlyList<Painel.LinhaDaLista>> Linhas;
         internal Action<int> Escolher;
         internal string Vazio;
+        internal Func<string> VazioDinamico;
         internal bool ComBusca;
+        internal Func<int> FiltroAtivo;
+        internal Action<int> EscolherFiltro;
+        internal Func<string>[] RotulosFiltro;
         internal Func<string> Carregando, Erro;
         internal Action TentarDeNovo;
         internal readonly List<(string rotulo, string icone, Action acao, bool destaque)> AcoesDaLista = new();
@@ -135,6 +157,22 @@ namespace PBSLoaderCommonInterface
             Carregando = carregando;
             Erro = erro;
             TentarDeNovo = tentarDeNovo;
+            return this;
+        }
+
+        /// <summary>Barra de chips de filtro dentro da coluna da lista, logo abaixo da busca.</summary>
+        public TelaCheia Filtros(Func<int> ativa, Action<int> escolher, params Func<string>[] rotulos)
+        {
+            FiltroAtivo = ativa;
+            EscolherFiltro = escolher;
+            RotulosFiltro = rotulos;
+            return this;
+        }
+
+        /// <summary>Texto dinâmico exibido quando a lista está vazia (ex.: específico para o filtro ativo).</summary>
+        public TelaCheia TextoVazio(Func<string> vazio)
+        {
+            VazioDinamico = vazio;
             return this;
         }
 

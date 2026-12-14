@@ -59,6 +59,17 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal PrivateRoomHost? ActiveHost => _activeHost;
 
+        internal string SessionDisplayName =>
+            _activeHost?.Config.RoomName
+            ?? _privateTarget?.DisplayName
+            ?? _session?.Catalog?.ServerName
+            ?? _session?.Server.Address.ToString()
+            ?? "Multiplayer";
+
+        internal string? MapDisplayName =>
+            _privateMap?.Name
+            ?? _session?.Catalog?.Map.Name;
+
         internal ServerConnection? Connection => _connection;
 
         /// <summary>A partida, do "Entrar no servidor" aceito até a saída.</summary>
@@ -156,7 +167,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             GC.Collect();
             UnityEngine.Resources.UnloadUnusedAssets();
             Il2Cpp.ProtonConstantes.CarregaMapaAgora();
-            Notify("Trocando ônibus", $"Carregando {bus.DisplayName} sem sair da sala…");
+            Notify("Trocando ônibus", $"Carregando {bus.DisplayName} sem sair da sala…", PBSLoaderCommonUtils.Interface.Gravidade.Info);
             return null;
         }
 
@@ -194,7 +205,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             GC.Collect();
             UnityEngine.Resources.UnloadUnusedAssets();
             Il2Cpp.ProtonConstantes.CarregaMapaAgora();
-            Notify("Trocando ônibus", $"Carregando {vehicleRow.Name} sem sair do servidor…");
+            Notify("Trocando ônibus", $"Carregando {vehicleRow.Name} sem sair do servidor…", PBSLoaderCommonUtils.Interface.Gravidade.Info);
             return null;
         }
 
@@ -312,7 +323,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 string body = _activeHost != null
                     ? $"Sala \"{_activeHost.Config.RoomName}\" ativa na porta {_activeHost.Port}. Aperte {PlayersPanel.Shortcut} para copiar o endereço."
                     : $"Você entrou em {where}. Outros jogadores: {handshake.Welcome.Players.Count}.";
-                Notify(title, body);
+                Notify(title, body, PBSLoaderCommonUtils.Interface.Gravidade.Info);
                 respond(true);
                 return;
             }
@@ -370,6 +381,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             _reopenVehicles(wasPrivate);
         }
 
+        /// <summary>Desconecta da sessão (ou encerra a sala se for Host) e volta ao menu principal.</summary>
+        internal void LeaveToMenu()
+        {
+            Leave(null);
+            SceneManager.LoadScene(MenuSceneIndex);
+        }
+
         /// <summary>Fecha a conexão e devolve escolhas e pastas ao jogador.</summary>
         internal void Leave(string? message)
         {
@@ -389,8 +407,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (message != null) LastMessage = message;
         }
 
-        static void Notify(string title, string text) =>
-            PBSLoaderCommonUtils.Interface.Avisos.Notificar(PBSLoaderCommonMultiplayerMod.ModName, "entrada", PBSLoaderCommonUtils.Interface.Gravidade.Aviso, title, text);
+        static void Notify(string title, string text, PBSLoaderCommonUtils.Interface.Gravidade severity = PBSLoaderCommonUtils.Interface.Gravidade.Aviso) =>
+            PBSLoaderCommonUtils.Interface.Avisos.Notificar(PBSLoaderCommonMultiplayerMod.ModName, "entrada", severity, title, text);
 
         internal static string Describe(JoinHandshake handshake) => handshake.State switch
         {
