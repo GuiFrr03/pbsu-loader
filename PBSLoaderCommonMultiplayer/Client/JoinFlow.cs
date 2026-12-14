@@ -162,10 +162,6 @@ namespace PBSLoaderCommonMultiplayer.Client
             LastMessage = null;
             GameRedirect.SwitchVehicle(selection);
             _game.PrepareForVehicleSwitch(selection.Vehicle);
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            UnityEngine.Resources.UnloadUnusedAssets();
             Il2Cpp.ProtonConstantes.CarregaMapaAgora();
             Notify("Trocando ônibus", $"Carregando {bus.DisplayName} sem sair da sala…", PBSLoaderCommonUtils.Interface.Gravidade.Info);
             return null;
@@ -200,10 +196,6 @@ namespace PBSLoaderCommonMultiplayer.Client
             GameRedirect.SwitchVehicle(selection);
             _game.PrepareForVehicleSwitch(selection.Vehicle);
             session.ClearPreviews();
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            UnityEngine.Resources.UnloadUnusedAssets();
             Il2Cpp.ProtonConstantes.CarregaMapaAgora();
             Notify("Trocando ônibus", $"Carregando {vehicleRow.Name} sem sair do servidor…", PBSLoaderCommonUtils.Interface.Gravidade.Info);
             return null;

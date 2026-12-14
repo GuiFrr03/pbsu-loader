@@ -20,13 +20,18 @@ namespace PBSLoaderCommonMultiplayer.Client
         const float MaxExtrapolateSeconds = 0.35f;
         const float StaleTimeoutSeconds = 1.6f;
         const float GroundSnapMaxMetres = 95f;
-        const float NativeSweepIntervalSeconds = 2f;
+        const float GroundSnapIntervalSeconds = 0.35f;
+        const float NativeSweepIntervalSeconds = 2.5f;
+        const float PrefabRetryIntervalSeconds = 0.5f;
+        const float PlaceholderDelaySeconds = 8.0f;
+        const int MaxSpawnsPerFrame = 3;
 
         sealed class PuppetEntry
         {
             public ushort Id;
             public byte Model;
             public bool IsBus;
+            public bool IsPlaceholder;
             public GameObject? Root;
             public readonly List<Transform> Wheels = new();
             public readonly List<Collider> Colliders = new();
@@ -55,6 +60,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         int _savedMaxCars;
         int _savedMaxBuses;
         float _nextNativeSweep;
+        float _nextPrefabRetry;
+        float _sceneReadyAt = -1f;
         bool _loggedActive;
 
         internal TrafficPuppetManager(MapAnchor anchor) => _anchor = anchor;
@@ -72,7 +79,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
-        /// <summary>Limpa clones e referências de prefabs da cena atual antes de recarregar o mapa na troca de veículo.</summary>
+        /// <summary>
+        /// Limpa clones e referências de prefabs da cena atual e restaura os limites nativos antes de recarregar o mapa
+        /// na troca de veículo, para o jogo recarregar <see cref="MEPAI_VehicleSlots"/> normalmente na nova cena.
+        /// </summary>
         internal void ResetScene()
         {
             foreach (PuppetEntry e in _active.Values) DestroyEntry(e);
@@ -81,11 +91,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             _busPrefabs.Clear();
             _prefabsLoaded = false;
             _nextNativeSweep = 0f;
+            _nextPrefabRetry = 0f;
+            _sceneReadyAt = -1f;
+            RestoreNativeTrafficLimits();
         }
 
         internal void ApplyBatch(TrafficBatch batch, float nowSeconds)
         {
-            if (!_nativeSuppressed && batch.Vehicles.Count > 0) SuppressNativeTraffic();
             if (!_loggedActive && batch.Vehicles.Count > 0)
             {
                 _loggedActive = true;
@@ -138,6 +150,15 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void Tick(float nowSeconds, float deltaSeconds, bool localProtected = false)
         {
             if (_anchor.SceneName.Length == 0) return;
+            if (_sceneReadyAt < 0f) _sceneReadyAt = nowSeconds;
+
+            if (_active.Count == 0) return;
+            EnsurePrefabs(nowSeconds);
+
+            // Só desliga o spawner nativo depois que os prefabs do mapa já foram carregados (ou após 3 s),
+            // evitando impedir o jogo de popular MEPAI_VehicleSlots durante o recarregamento do mapa.
+            if (!_nativeSuppressed && (_prefabsLoaded || nowSeconds - _sceneReadyAt >= 3.0f))
+                SuppressNativeTraffic();
 
             if (_nativeSuppressed && nowSeconds >= _nextNativeSweep)
             {
@@ -145,13 +166,14 @@ namespace PBSLoaderCommonMultiplayer.Client
                 KeepNativeSuppressed();
             }
 
-            if (_active.Count == 0) return;
-            EnsurePrefabs();
+            bool hasRealPrefabs = HasValidPrefabs();
+            bool allowPlaceholder = !hasRealPrefabs && (nowSeconds - _sceneReadyAt >= PlaceholderDelaySeconds);
 
             Camera? cam = Camera.main;
             Vector3 camPos = cam != null && !cam.WasCollected ? cam.transform.position : Vector3.zero;
             bool hasCam = cam != null && !cam.WasCollected;
             float dt = Math.Clamp(deltaSeconds, 0f, 0.1f);
+            int spawnsThisFrame = 0;
 
             _removeIds.Clear();
             foreach (KeyValuePair<ushort, PuppetEntry> pair in _active)
@@ -163,8 +185,16 @@ namespace PBSLoaderCommonMultiplayer.Client
                     continue;
                 }
 
-                if (e.Root == null || e.Root.WasCollected)
-                    SpawnVisual(e, nowSeconds);
+                // Se um cubo placeholder foi criado enquanto prefabs carregavam, substitui pelo veículo real assim que disponível.
+                if (e.IsPlaceholder && hasRealPrefabs && spawnsThisFrame < MaxSpawnsPerFrame)
+                {
+                    DestroyEntry(e);
+                    if (SpawnVisual(e, nowSeconds, allowPlaceholder: false)) spawnsThisFrame++;
+                }
+                else if ((e.Root == null || e.Root.WasCollected) && spawnsThisFrame < MaxSpawnsPerFrame)
+                {
+                    if (SpawnVisual(e, nowSeconds, allowPlaceholder)) spawnsThisFrame++;
+                }
                 if (e.Root == null || e.Root.WasCollected) continue;
 
                 Vector3 mapPos = EvaluateMapPosition(e, nowSeconds);
@@ -174,7 +204,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (hasCam && nowSeconds >= e.NextGroundCheck
                     && (worldPos - camPos).sqrMagnitude <= GroundSnapMaxMetres * GroundSnapMaxMetres)
                 {
-                    e.NextGroundCheck = nowSeconds + 0.15f;
+                    // Espalha os raycasts no tempo para evitar picos quando muitos veículos entram juntos.
+                    e.NextGroundCheck = nowSeconds + GroundSnapIntervalSeconds + (e.Id % 5) * 0.03f;
                     if (TrySampleGroundY(e, worldPos, out float groundY))
                     {
                         float desiredOffset = groundY - worldPos.y;
@@ -270,11 +301,24 @@ namespace PBSLoaderCommonMultiplayer.Client
             return false;
         }
 
-        void EnsurePrefabs()
+        bool HasValidPrefabs()
         {
-            if (_prefabsLoaded && (_carPrefabs.Count > 0 || _busPrefabs.Count > 0)) return;
+            for (int i = 0; i < _carPrefabs.Count; i++)
+                if (_carPrefabs[i] != null && !_carPrefabs[i].WasCollected) return true;
+            for (int i = 0; i < _busPrefabs.Count; i++)
+                if (_busPrefabs[i] != null && !_busPrefabs[i].WasCollected) return true;
+            return false;
+        }
+
+        void EnsurePrefabs(float nowSeconds)
+        {
+            if (_prefabsLoaded && HasValidPrefabs()) return;
+            if (nowSeconds < _nextPrefabRetry) return;
+            _nextPrefabRetry = nowSeconds + PrefabRetryIntervalSeconds;
+
             _carPrefabs.Clear();
             _busPrefabs.Clear();
+            _prefabsLoaded = false;
             try
             {
                 MEPAI_VehicleSlots? cars = MEPAI_VehicleSlots.instance;
@@ -287,6 +331,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (buses != null && !buses.WasCollected)
                     CollectPrefabs(buses.prefabsBusesRight, _busPrefabs);
                 _prefabsLoaded = _carPrefabs.Count > 0 || _busPrefabs.Count > 0;
+                if (_prefabsLoaded)
+                    MelonLogger.Msg($"[Multiplayer] prefabs de tráfego AI prontos ({_carPrefabs.Count} carro(s), {_busPrefabs.Count} ônibus)");
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -304,7 +350,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
         }
 
-        void SpawnVisual(PuppetEntry e, float nowSeconds)
+        bool SpawnVisual(PuppetEntry e, float nowSeconds, bool allowPlaceholder)
         {
             GameObject? prefab = null;
             if (e.IsBus && _busPrefabs.Count > 0)
@@ -313,21 +359,28 @@ namespace PBSLoaderCommonMultiplayer.Client
                 prefab = _carPrefabs[e.Model % _carPrefabs.Count];
 
             GameObject go;
+            bool placeholder = false;
             if (prefab != null && !prefab.WasCollected)
             {
                 go = UnityEngine.Object.Instantiate(prefab);
                 go.name = $"MP_Trafego_{e.Id}";
                 StripAiBehaviour(go);
             }
-            else
+            else if (allowPlaceholder)
             {
                 go = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 go.name = $"MP_Trafego_{e.Id}";
                 go.transform.localScale = e.IsBus ? new Vector3(2.5f, 3.0f, 12.0f) : new Vector3(1.85f, 1.45f, 4.3f);
+                placeholder = true;
+            }
+            else
+            {
+                return false;
             }
 
             go.SetActive(true);
             e.Root = go;
+            e.IsPlaceholder = placeholder;
             e.Wheels.Clear();
             e.Colliders.Clear();
             foreach (Collider col in go.GetComponentsInChildren<Collider>(true))
@@ -350,6 +403,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     e.Wheels.Add(t);
                 }
             }
+            return true;
         }
 
         static void SetColliders(PuppetEntry e, bool enabled)
@@ -416,19 +470,28 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 MEPAI_Traffic_System_Controller.maxCars = 0;
                 MEPAI_Traffic_System_Controller.maxBuses = 0;
+                Transform? carPoolRoot = MEPAI_VehicleSlots.instance != null && !MEPAI_VehicleSlots.instance.WasCollected
+                    ? MEPAI_VehicleSlots.instance.rootDosObjRuntimeDisabled : null;
+                Transform? busPoolRoot = MEPAI_BusesSlots.instance != null && !MEPAI_BusesSlots.instance.WasCollected
+                    ? MEPAI_BusesSlots.instance.rootDosObjRuntimeDisabled : null;
+
                 foreach (MEPAI_CarFrontalCollider c in UnityEngine.Object.FindObjectsOfType<MEPAI_CarFrontalCollider>())
                 {
                     if (c == null || c.WasCollected) continue;
                     Transform root = c.transform.root;
-                    if (root != null && !root.name.StartsWith("MP_Trafego_", StringComparison.Ordinal))
-                        UnityEngine.Object.Destroy(root.gameObject);
+                    if (root == null || root.name.StartsWith("MP_Trafego_", StringComparison.Ordinal)) continue;
+                    if ((carPoolRoot != null && (root == carPoolRoot || root.IsChildOf(carPoolRoot)))
+                        || (busPoolRoot != null && (root == busPoolRoot || root.IsChildOf(busPoolRoot)))) continue;
+                    UnityEngine.Object.Destroy(root.gameObject);
                 }
                 foreach (MEPAI_Bus b in UnityEngine.Object.FindObjectsOfType<MEPAI_Bus>())
                 {
                     if (b == null || b.WasCollected) continue;
                     Transform root = b.transform.root;
-                    if (root != null && !root.name.StartsWith("MP_Trafego_", StringComparison.Ordinal))
-                        UnityEngine.Object.Destroy(root.gameObject);
+                    if (root == null || root.name.StartsWith("MP_Trafego_", StringComparison.Ordinal)) continue;
+                    if ((carPoolRoot != null && (root == carPoolRoot || root.IsChildOf(carPoolRoot)))
+                        || (busPoolRoot != null && (root == busPoolRoot || root.IsChildOf(busPoolRoot)))) continue;
+                    UnityEngine.Object.Destroy(root.gameObject);
                 }
             }
             catch
@@ -440,9 +503,24 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             if (e.Root != null && !e.Root.WasCollected) UnityEngine.Object.Destroy(e.Root);
             e.Root = null;
+            e.IsPlaceholder = false;
             e.Wheels.Clear();
             e.Colliders.Clear();
             e.CollidersOn = false;
+        }
+
+        void RestoreNativeTrafficLimits()
+        {
+            if (!_nativeSuppressed) return;
+            try
+            {
+                MEPAI_Traffic_System_Controller.maxCars = _savedMaxCars;
+                MEPAI_Traffic_System_Controller.maxBuses = _savedMaxBuses;
+            }
+            catch
+            {
+            }
+            _nativeSuppressed = false;
         }
 
         public void Dispose()
@@ -452,18 +530,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _carPrefabs.Clear();
             _busPrefabs.Clear();
             _prefabsLoaded = false;
-            if (_nativeSuppressed)
-            {
-                try
-                {
-                    MEPAI_Traffic_System_Controller.maxCars = _savedMaxCars;
-                    MEPAI_Traffic_System_Controller.maxBuses = _savedMaxBuses;
-                }
-                catch
-                {
-                }
-                _nativeSuppressed = false;
-            }
+            RestoreNativeTrafficLimits();
         }
     }
 }

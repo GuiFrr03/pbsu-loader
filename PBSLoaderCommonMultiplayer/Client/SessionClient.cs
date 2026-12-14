@@ -33,6 +33,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         float _lastLocalPosTime;
         string _announcedSign = "";
         float _nextSignCheck;
+        bool _awaitingSceneReload;
+        int _switchingFromGeneration = -1;
+        float _switchRequestedAt;
 
         internal SessionClient(ServerConnection connection, Welcome welcome, VehicleChoice vehicle, Func<long> clockMs, ContentSession? content, string contentRoot)
         {
@@ -121,6 +124,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             _trafficLights.Reset();
             _capture.Reset();
             Anchor.Release();
+            _awaitingSceneReload = true;
+            _switchingFromGeneration = PBSLoaderCommonUtils.Veiculos.Veiculo.Geracao;
+            _switchRequestedAt = UnityEngine.Time.unscaledTime;
             _localProtection.Trigger(UnityEngine.Time.unscaledTime, SpawnProtection.LocalGraceSeconds);
             MelonLogger.Msg($"[Multiplayer] trocando veículo na sessão para {newVehicle.VehicleId} ({newVehicle.Skin})");
         }
@@ -199,7 +205,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 {
                     TrafficBatch batch = TrafficBatch.Decode(packet);
                     UpdateServerClock(batch.ServerTimeMs, nowMs);
-                    _traffic.ApplyBatch(batch, UnityEngine.Time.unscaledTime);
+                    if (!_awaitingSceneReload && Sdk.Fase == Fase.Dirigindo)
+                        _traffic.ApplyBatch(batch, UnityEngine.Time.unscaledTime);
                 }
                 catch (MalformedPacketException)
                 {
@@ -246,8 +253,18 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Um quadro: a âncora existe desde a troca de cena e os fantoches andam; com o ônibus na pista, anuncia e manda snapshot.</summary>
         internal void Tick(long nowMs)
         {
-            Anchor.Ensure();
             float time = UnityEngine.Time.unscaledTime;
+            if (_awaitingSceneReload)
+            {
+                // Aguarda CarregaMapaAgora() sair da cena antiga (ou concluir a troca de geração do veículo) antes de
+                // recriar âncora, fantoches e tráfego — evita instanciar tudo na cena que está sendo destruída.
+                bool leftOldScene = Sdk.Fase != Fase.Dirigindo
+                    || PBSLoaderCommonUtils.Veiculos.Veiculo.Geracao != _switchingFromGeneration
+                    || (time - _switchRequestedAt) > 15f;
+                if (!leftOldScene) return;
+                _awaitingSceneReload = false;
+            }
+            Anchor.Ensure();
             bool localProtected = _localProtection.IsInGracePeriod(time);
             int sections = 0;
             if (Sdk.Fase == Fase.Dirigindo)

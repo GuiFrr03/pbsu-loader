@@ -2,6 +2,17 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.8.1 (2026-12-13)
+
+Correção do tráfego AI virando cubos brancos e causando lag intenso após trocar de ônibus dentro do servidor:
+
+- **Restauração dos limites de tráfego antes do recarregamento (`TrafficPuppetManager`):** `ResetScene()` agora restaura `MEPAI_Traffic_System_Controller.maxCars/maxBuses` antes de `CarregaMapaAgora()` e só volta a pausar o spawner nativo depois que `MEPAI_VehicleSlots` e `MEPAI_BusesSlots` terminam de carregar os prefabs na cena nova (protegendo também `rootDosObjRuntimeDisabled` contra destruição acidental).
+- **Fim dos cubos brancos permanentes:** o tráfego agora aguarda os prefabs reais do mapa carregarem antes de instanciar veículos (e, caso algum placeholder seja criado após 8 s, ele é substituído automaticamente pelo modelo real assim que os prefabs ficam prontos).
+- **Fim do lag pós-troca (`TrafficPuppetManager`, `SessionClient`, `JoinFlow`):**
+  - Pausa a recriação de âncora, fantoches e tráfego enquanto a cena antiga ainda não saiu do ar (`_awaitingSceneReload`).
+  - Limita a criação de veículos de tráfego a no máximo 3 por quadro, aplica *throttle* em `EnsurePrefabs` (0,5 s) e distribui os raycasts de altura do solo no tempo (`0,35 s` escalonado por ID).
+  - Remove a dupla chamada manual de `GC.Collect` + `Resources.UnloadUnusedAssets` antes de `CarregaMapaAgora()` (que conflita com a descarga nativa da Unity durante a troca de cena).
+
 ## PBSLoaderCommonMultiplayer 0.8.0 / mp-servidor 0.7.0 (2026-12-13)
 
 Adicionado **Chat Multiplayer** e **Feed de Eventos** em tempo real durante a partida (tanto em servidores dedicados quanto em Salas Privadas P2P):
