@@ -28,6 +28,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         double _serverClockOffsetSeconds;
         bool _hasServerClock;
         int _announcedGeneration = -1;
+        VehicleChoice? _announcedVehicle;
         int _protectedGeneration = -1;
         System.Numerics.Vector3? _lastLocalMapPos;
         float _lastLocalPosTime;
@@ -111,6 +112,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             _vehicle = newVehicle;
             _announcedGeneration = -1;
+            _announcedVehicle = null;
             _protectedGeneration = -1;
             _lastLocalMapPos = null;
             AnnouncedSections = 0;
@@ -335,9 +337,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         // são conhecidas depois da carga do ônibus.
         void Announce(int sections)
         {
+            VehicleChoice choice = _vehicle with { SectionCount = (byte)sections };
             _announcedGeneration = _capture.Generation;
+            // Telas internas do jogo (ex.: Opções) podem incrementar Veiculo.Geracao mantendo o mesmo ônibus e seções.
+            if (_announcedVehicle == choice) return;
+            _announcedVehicle = choice;
             AnnouncedSections = sections;
-            _connection.Send(new ChangeVehicle(_vehicle with { SectionCount = (byte)sections }).Encode(), reliable: true);
+            _connection.Send(new ChangeVehicle(choice).Encode(), reliable: true);
             MelonLogger.Msg($"[Multiplayer] ônibus anunciado com {sections} seção(ões)");
         }
 

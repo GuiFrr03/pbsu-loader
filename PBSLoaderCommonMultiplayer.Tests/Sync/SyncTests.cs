@@ -300,6 +300,15 @@ namespace PBSLoaderCommonMultiplayer.Tests.Sync
             Assert.True(roster.TryGet(4, out RemotePlayer p4));
             Assert.Equal(3, p4.Vehicle.SectionCount);
             Assert.Equal(0, p4.Motion.Count);
+
+            // Reanúncio idêntico (mesmo ônibus, pintura e seções) não reinicia o interpolador nem dispara PlayerVehicleChanged.
+            Assert.True(roster.Apply(Batch(new RelayedSnapshot(4, Snap.At(2, 10, Vector3.Zero, sections: 3))), 10));
+            Assert.Equal(1, p4.Motion.Count);
+            int beforeEvents = events.Count;
+            Assert.True(roster.Apply(new VehicleChanged(4, new VehicleChoice("outro.ini", "p.txt", 3)).Encode(), 10));
+            Assert.Equal(1, p4.Motion.Count);
+            Assert.Equal(beforeEvents, events.Count);
+
             Assert.False(roster.Apply(new VehicleChanged(1, new VehicleChoice("o.ini", "p.txt", 1)).Encode(), 0));
             Assert.False(roster.Apply(new VehicleChanged(8, new VehicleChoice("o.ini", "p.txt", 1)).Encode(), 0));
             Assert.False(roster.Apply(new VehicleChanged(4, new VehicleChoice("o.ini", "p.txt", 0)).Encode(), 0));

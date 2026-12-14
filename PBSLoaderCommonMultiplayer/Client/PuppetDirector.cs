@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using MelonLoader;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using PBSLoaderCommonUtils;
@@ -45,7 +46,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _signs = new VisualSignLibrary(content, _work);
             _audio = new PuppetAudioLibrary(content);
             roster.PlayerRemoved += Remove;
-            roster.PlayerVehicleChanged += Remove;
+            roster.PlayerVehicleChanged += OnVehicleChanged;
             roster.PlayerSignChanged += OnSignChanged;
             _nameplates.WarmUp();
         }
@@ -221,17 +222,32 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (puppet.DesiredDisplay != DisplayLod.Hidden) _signs.Request(sign);
         }
 
+        void OnVehicleChanged(RemotePlayer player)
+        {
+            if (!_puppets.Remove(player.Id, out RemotePuppet? puppet)) return;
+            VehicleChoice previous = puppet.Vehicle;
+            puppet.Dispose();
+            // Em P2P, se só o SectionCount atualizou no mesmo ônibus e pintura, preserva os assets já recebidos.
+            if (_p2pNoLod
+                && (!string.Equals(previous.VehicleId, player.Vehicle.VehicleId, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(previous.Skin, player.Vehicle.Skin, StringComparison.OrdinalIgnoreCase)))
+            {
+                _library.ReleaseP2pKey(VisualLibrary.P2pKey(player.Id, previous.VehicleId));
+            }
+        }
+
         void Remove(RemotePlayer player)
         {
             if (!_puppets.Remove(player.Id, out RemotePuppet? puppet)) return;
+            VehicleChoice previous = puppet.Vehicle;
             puppet.Dispose();
-            if (_p2pNoLod) _library.ReleaseP2pKey(VisualLibrary.P2pKey(player.Id, player.Vehicle.VehicleId));
+            if (_p2pNoLod) _library.ReleaseP2pKey(VisualLibrary.P2pKey(player.Id, previous.VehicleId));
         }
 
         public void Dispose()
         {
             _roster.PlayerRemoved -= Remove;
-            _roster.PlayerVehicleChanged -= Remove;
+            _roster.PlayerVehicleChanged -= OnVehicleChanged;
             _roster.PlayerSignChanged -= OnSignChanged;
             foreach (RemotePuppet puppet in _puppets.Values) puppet.Dispose();
             _puppets.Clear();

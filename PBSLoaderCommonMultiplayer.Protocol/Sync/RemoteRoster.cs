@@ -163,6 +163,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
         {
             if (!_players.TryGetValue(change.PlayerId, out RemotePlayer? player)) return Drop(NotFound(change.PlayerId));
             if (!PlayerRules.IsValidVehicle(change.Vehicle)) return Drop(RosterDrop.Malformed);
+            // Reanúncio idêntico (ex.: cliente antigo após abrir tela de opções) não deve reiniciar interpolador nem destruir o fantoche.
+            if (player.Vehicle == change.Vehicle) return true;
             player.ChangeVehicle(change.Vehicle);
             PlayerVehicleChanged?.Invoke(player);
             return true;

@@ -2,6 +2,20 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.8.4 (2026-12-14)
+
+Correção do bug em que o ônibus de outro jogador voltava aleatoriamente para o esqueleto/holograma de carregamento (especialmente em Salas Privadas P2P quando alguém abria a tela de opções):
+
+- **Holograma nunca mais fica travado após reutilização ou troca de assets (`RemotePuppet`):**
+  - `ApplyLod` agora sempre chama `_hologram.FadeOut()` ao voltar a exibir um `_activeModel` válido.
+  - `ModelSlot` guarda a referência exata dos `PuppetAssets` usados na montagem; se os assets forem substituídos, o slot antigo é descartado e remontado com segurança em vez de reexibir malhas destruídas por baixo do holograma.
+- **Reofertas P2P idempotentes (`LocalVisualProvider`, `VisualLibrary`):**
+  - Ignora `VisualOffer` e `InjectP2pVisual` quando o mesmo SHA-256 já está `Ready` ou `Building` para aquele jogador, evitando destruir malhas/texturas vivas e derrubar o ônibus de volta para o holograma.
+- **Fim dos reanúncios desnecessários ao abrir telas internas (`SessionClient`, `LocalVisualProvider`, `RemoteRoster`, `PuppetDirector`):**
+  - Telas internas do jogo (como `TelaOpcoes`) incrementam `Veiculo.Geracao` sem trocar de ônibus; `SessionClient` e `LocalVisualProvider` não reenviam `ChangeVehicle` nem `VisualOffer` duplicados quando o veículo/pintura/seções continuam iguais.
+  - `RemoteRoster.ApplyVehicle` ignora `VehicleChanged` idênticos (mesmo vindo de clientes mais antigos) sem zerar o interpolador nem disparar `PlayerVehicleChanged`.
+  - `PuppetDirector.OnVehicleChanged` preserva os assets P2P quando apenas o `SectionCount` é atualizado no mesmo ônibus/pintura.
+
 ## PBSLoaderCommonMultiplayer 0.8.3 / mp-servidor 0.7.1 (2026-12-14)
 
 Correções de estabilidade em servidores dedicados, articulados, modo a pé e carregamento de mapas:

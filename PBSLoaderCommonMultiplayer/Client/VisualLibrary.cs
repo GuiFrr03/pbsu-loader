@@ -34,6 +34,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal int ActiveUsers { get; set; }
         internal long Done;
         internal long Total = -1;
+        internal string? P2pShaHex { get; set; }
         internal IReadOnlyList<SectionBox>? Bounds { get; set; }
         internal PuppetAssets? Assets { get; set; }
         internal Task<(LoadedVisualPackage Loaded, IReadOnlyList<SectionBox> Bounds)>? Fetch { get; set; }
@@ -119,11 +120,19 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         /// <summary>Injeta um pacote visual LOD0 recebido por P2P e enfileira a montagem na <see cref="FrameBudgetQueue"/>.</summary>
-        internal void InjectP2pVisual(string key, LoadedVisualPackage loaded, IReadOnlyList<SectionBox> bounds)
+        internal void InjectP2pVisual(string key, string shaHex, LoadedVisualPackage loaded, IReadOnlyList<SectionBox> bounds)
         {
             if (!_entries.TryGetValue(key, out VisualEntry? entry)) return;
+            // Evita destruir e reconstruir malhas/texturas já montadas quando o mesmo visual P2P é reanunciado.
+            if (entry.State is VisualState.Ready or VisualState.Building
+                && entry.Assets != null
+                && string.Equals(entry.P2pShaHex, shaHex, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
             entry.Assets?.Destroy();
             entry.Assets = null;
+            entry.P2pShaHex = shaHex;
             entry.Bounds = bounds;
             entry.State = VisualState.Building;
             var assets = new PuppetAssets(loaded, lod: 0);

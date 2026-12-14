@@ -52,6 +52,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             PuppetAudioLibrary audioLibrary, MapAnchor anchor, FrameBudgetQueue work)
         {
             _player = player;
+            Vehicle = player.Vehicle;
             _entries = entries;
             _skin = skin;
             _sign = sign;
@@ -73,6 +74,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         internal RemotePlayer Player => _player;
+
+        internal VehicleChoice Vehicle { get; }
 
         internal VisualEntry Visual => _entries[2].State == VisualState.Unavailable && _entries[0].State != VisualState.Unavailable
             ? _entries[0]
@@ -201,16 +204,28 @@ namespace PBSLoaderCommonMultiplayer.Client
             else
             {
                 int lod = (int)target;
-                if (_activeModel != null && _activeModel.Lod == lod)
+                VisualEntry entry = _entries[lod];
+                bool activeMatches = _activeModel != null
+                    && _activeModel.Lod == lod
+                    && entry.Assets != null
+                    && ReferenceEquals(_activeModel.Assets, entry.Assets);
+                if (activeMatches)
                 {
                     CancelPending();
-                    _activeModel.SetVisible(true);
+                    _activeModel!.SetVisible(true);
+                    _hologram?.FadeOut(timeSeconds);
                     ActiveDisplay = target;
                 }
                 else
                 {
+                    if (_activeModel != null && !ReferenceEquals(_activeModel.Assets, _entries[_activeModel.Lod].Assets))
+                    {
+                        _activeModel.Dispose(_work);
+                        _activeModel = null;
+                    }
                     if (_activeModel == null) EnsurePlaceholder(timeSeconds);
-                    if (_pendingModel == null || _pendingModel.Lod != lod) StartModel(lod);
+                    if (_pendingModel == null || _pendingModel.Lod != lod || !ReferenceEquals(_pendingModel.Assets, entry.Assets))
+                        StartModel(lod);
                 }
             }
 
@@ -277,7 +292,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             IReadOnlyList<SectionBox>? bounds = entry.Bounds ?? BestBounds();
             if (bounds != null && (_colliders.Count == 0 || !_hologramHasRealBounds)) SizeColliders(bounds);
 
-            var slot = new ModelSlot(entry, _sections);
+            var slot = new ModelSlot(entry, entry.Assets, _sections);
             _pendingModel = slot;
             PuppetAssets assets = entry.Assets;
             IReadOnlyList<VisualPart> parts = assets.Package.Parts;
@@ -560,6 +575,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         sealed class ModelSlot
         {
             readonly VisualEntry _entry;
+            readonly PuppetAssets _assets;
             readonly Dictionary<(IntPtr Pointer, int Slot), (Texture2D Texture, bool HasBaseColor)> _appliedSkins = new();
             readonly Dictionary<(IntPtr Pointer, int Slot), LightFlags> _lightSlots = new();
             LightFlags _appliedLights;
@@ -567,9 +583,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             SignEntry? _appliedSign;
             int _appliedSignFrame = -1;
 
-            internal ModelSlot(VisualEntry entry, IReadOnlyList<GameObject> sections)
+            internal ModelSlot(VisualEntry entry, PuppetAssets assets, IReadOnlyList<GameObject> sections)
             {
                 _entry = entry;
+                _assets = assets;
                 _entry.ActiveUsers++;
                 for (int s = 0; s < sections.Count; s++)
                 {
@@ -581,6 +598,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
 
             internal int Lod => _entry.Lod;
+            internal PuppetAssets Assets => _assets;
             internal bool Visible { get; private set; }
             internal bool Disposed { get; private set; }
             internal bool SkinApplied { get; private set; }

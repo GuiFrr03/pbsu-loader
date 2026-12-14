@@ -122,6 +122,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             _playerVisuals[offer.PlayerId] = (hex, vehicleId);
             VisualEntry entry = _puppets.Visuals.ForP2p(offer.PlayerId, vehicleId);
             string key = entry.Key;
+            // Se o mesmo pacote já está pronto ou em montagem para esse jogador, ignora a reoferta para não derrubar o modelo.
+            if (entry.State is VisualState.Ready or VisualState.Building
+                && entry.Assets != null
+                && string.Equals(entry.P2pShaHex, hex, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
 
             string cachedPath = BlobPath(hex);
             if (File.Exists(cachedPath))
@@ -213,6 +220,13 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             if (Sdk.Fase != Fase.Dirigindo || !vehicleAnnounced || captureGeneration <= 0 || captureGeneration == _capturedGeneration) return;
             if (Veiculo.Raiz == null || Veiculo.Raiz.WasCollected) return;
+
+            // Abrir telas internas (ex.: Opções) incrementa Veiculo.Geracao sem trocar o ônibus; não reanuncia o mesmo visual.
+            if (_localBlob != null && _localSha != null && _localShaHex != null)
+            {
+                _capturedGeneration = captureGeneration;
+                return;
+            }
 
             if (_seenGeneration != captureGeneration)
             {
@@ -365,7 +379,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     {
                         if (!string.Equals(kv.Value.ShaHex, job.ShaHex, StringComparison.OrdinalIgnoreCase)) continue;
                         VisualEntry entry = _puppets.Visuals.ForP2p(kv.Key, kv.Value.VehicleId);
-                        _puppets.Visuals.InjectP2pVisual(entry.Key, loaded, bounds);
+                        _puppets.Visuals.InjectP2pVisual(entry.Key, job.ShaHex, loaded, bounds);
                     }
                 }
                 else if (!_closed.IsCancellationRequested)
