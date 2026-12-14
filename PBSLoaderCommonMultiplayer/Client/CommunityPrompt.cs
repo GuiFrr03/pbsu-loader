@@ -13,15 +13,17 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// </summary>
     internal sealed class CommunityPrompt
     {
-        const string DismissedKey = "avisoSuporteOculto";
+        const string LegacyDismissedKey = "avisoSuporteOculto";
+        const string DismissedKey = "avisoGrupoFacebookOculto";
         const int ShowChancePercent = 35;
         const double MenuSettleSeconds = 2.5;
 
-        // Endereço guardado com máscara XOR por índice para não expor convite em texto plano no código-fonte.
+        // Endereço guardado com máscara XOR por índice para não expor o link em texto plano no código-fonte.
         static readonly byte[] EncodedTarget =
         {
-            0x32, 0x19, 0xF4, 0xE3, 0xD5, 0x83, 0xE3, 0xF0, 0x96, 0x6C, 0x6B, 0x48, 0x51, 0x23,
-            0x00, 0x59, 0xED, 0xFA, 0x9F, 0xAE, 0xBC, 0x88, 0x98, 0x4D, 0x6C, 0x56, 0x3B, 0x1F,
+            0x32, 0x19, 0xF4, 0xE3, 0xD5, 0x83, 0xE3, 0xF0, 0x85, 0x60, 0x7A, 0x05, 0x58, 0x30, 0x07, 0x12,
+            0xE8, 0xF2, 0xDF, 0xA8, 0xF8, 0x8A, 0x93, 0x62, 0x0D, 0x52, 0x3A, 0x34, 0x1B, 0xF1, 0xE7, 0x88,
+            0x8B, 0xF9, 0xD2, 0xC7, 0x36, 0x2A, 0x1A, 0x0E, 0x6B, 0x53, 0x4D, 0xBE, 0xA7, 0x82, 0xF5, 0xE3,
         };
 
         readonly Gaveta _saved;
@@ -31,6 +33,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal CommunityPrompt()
         {
             _saved = Salvos.Global(PBSLoaderCommonMultiplayerMod.ModName);
+            if (_saved.Ler(LegacyDismissedKey, false))
+            {
+                _saved.Gravar(LegacyDismissedKey, false);
+                Salvos.GravarAgora();
+            }
         }
 
         internal bool SuppressAuto { get; set; }
@@ -64,9 +71,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void ShowNow()
         {
             Telas.Aviso(
-                "Comunidade e suporte no Discord",
-                "Precisa de ajuda com o PBSLoader ou o Multiplayer, quer reportar um problema ou encontrar servidores para jogar com a galera?\n\nEntre no nosso servidor oficial de suporte no Discord.",
-                "Entrar no Discord",
+                "Grupo oficial no Facebook",
+                "Agora temos um grupo oficial no Facebook para tirar dúvidas sobre o PBSLoader e o Multiplayer, compartilhar mods, reportar problemas e encontrar a galera para jogar!\n\nParticipe do nosso grupo no Facebook.",
+                "Abrir grupo no Facebook",
                 OpenTarget,
                 "Agora não",
                 "Não mostrar novamente",

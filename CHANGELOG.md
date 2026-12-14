@@ -2,6 +2,10 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.7.1 (2026-12-13)
+
+- **Convite da comunidade atualizado para o grupo oficial no Facebook (`CommunityPrompt`):** substitui o aviso anterior do Discord pelo novo grupo no Facebook (com link ofuscado no código-fonte) e reseta a chave de "Não mostrar novamente" (`avisoGrupoFacebookOculto`, limpando também a flag antiga `avisoSuporteOculto`) para que todos vejam o novo convite.
+
 ## PBSLoaderCommonInterface 0.12.0 / PBSLoaderCommonMultiplayer 0.7.0 (2026-12-13)
 
 Revisão geral de UI/UX, reorganização de fluxos e avisos contextuais na interface comum e em todas as telas do multiplayer:
