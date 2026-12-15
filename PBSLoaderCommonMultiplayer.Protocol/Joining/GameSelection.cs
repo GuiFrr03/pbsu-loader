@@ -7,8 +7,8 @@ using PBSLoaderCommonMultiplayer.Protocol.Validation;
 
 namespace PBSLoaderCommonMultiplayer.Protocol.Joining
 {
-    /// <summary>Uma chave de MepPrefs do jogo, texto ou número.</summary>
-    public sealed record GamePref(string Key, string? Text, int? Number);
+    /// <summary>Uma chave de MepPrefs do jogo, texto ou número (<paramref name="DefaultNumber"/> é o padrão nativo usado no backup).</summary>
+    public sealed record GamePref(string Key, string? Text, int? Number, int DefaultNumber = 0);
 
     /// <summary>
     /// O que o jogo precisa para abrir o mapa e o ônibus do servidor: as chaves de MepPrefs que a escolha de mapa, de
@@ -18,7 +18,17 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
     public sealed class GameSelection
     {
         /// <summary>As chaves que a sessão grava, para guardar e devolver os valores do jogador.</summary>
-        public static readonly IReadOnlyList<string> PrefKeys = new[] { "mapa", "mapamod", "ehModMapa", "onibusDaPasta", "usarModBus", "skinDoMod" };
+        public static readonly IReadOnlyList<string> PrefKeys = new[]
+        {
+            "mapa",
+            "mapamod",
+            "ehModMapa",
+            "onibusDaPasta",
+            "usarModBus",
+            "skinDoMod",
+            "ativarGridPrasArvores",
+            "usarTriggerPrasArvores",
+        };
 
         const string MapFileSuffix = ".map.txt";
         const string BusFileSuffix = ".ini";
@@ -68,6 +78,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
                 new GamePref("onibusDaPasta", vehicle.Id, null),
                 new GamePref("usarModBus", null, 1),
                 new GamePref("skinDoMod", chosen, null),
+                // Desativa otimização de árvores por grid e por distância/trigger durante o multiplayer para evitar erros visuais.
+                new GamePref("ativarGridPrasArvores", null, 0, DefaultNumber: 1),
+                new GamePref("usarTriggerPrasArvores", null, 0, DefaultNumber: 1),
             };
             return new GameSelection(AsGameFolder(mapRoot), AsGameFolder(busRoot), new VehicleChoice(vehicle.Id, chosen, 1), prefs);
         }
@@ -103,6 +116,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Joining
                 new GamePref("onibusDaPasta", bus.Id, null),
                 new GamePref("usarModBus", null, 1),
                 new GamePref("skinDoMod", chosen ?? "", null),
+                // Desativa otimização de árvores por grid e por distância/trigger durante o multiplayer para evitar erros visuais.
+                new GamePref("ativarGridPrasArvores", null, 0, DefaultNumber: 1),
+                new GamePref("usarTriggerPrasArvores", null, 0, DefaultNumber: 1),
             };
             return new GameSelection(AsGameFolder(map.MapsFolder), AsGameFolder(bus.BusesFolder), new VehicleChoice(bus.Id, wireSkin, 1), prefs);
         }

@@ -181,6 +181,8 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
             GameSelection withoutSkin = GameSelection.CreateLocal(maps[0], noSkin, null);
             Assert.Equal("default.txt", withoutSkin.Vehicle.Skin);
             Assert.Equal("", withoutSkin.Prefs.Single(p => p.Key == "skinDoMod").Text);
+            Assert.Equal(new GamePref("ativarGridPrasArvores", null, 0, DefaultNumber: 1), withoutSkin.Prefs.Single(p => p.Key == "ativarGridPrasArvores"));
+            Assert.Equal(new GamePref("usarTriggerPrasArvores", null, 0, DefaultNumber: 1), withoutSkin.Prefs.Single(p => p.Key == "usarTriggerPrasArvores"));
         }
 
         [Fact]

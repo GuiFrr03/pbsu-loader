@@ -309,6 +309,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (handshake.State == JoinState.Joined && gameError == null)
             {
                 LastMessage = null;
+                GameRedirect.EnsureSessionPrefs();
                 string where = _privateTarget != null ? _privateTarget.DisplayName : (_session?.Server.Address.ToString() ?? "servidor");
                 MelonLogger.Msg($"[Multiplayer] entrou em {where} como {handshake.Welcome!.PlayerId}, com {handshake.Welcome.Players.Count} outro(s)");
                 string title = _activeHost != null ? "Sala privada aberta" : "Conectado";

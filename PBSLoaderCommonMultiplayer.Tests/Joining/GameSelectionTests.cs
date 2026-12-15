@@ -26,6 +26,8 @@ namespace PBSLoaderCommonMultiplayer.Tests.Joining
             Assert.Equal(new GamePref("onibusDaPasta", "Onibus A.ini", null), selection.Prefs[3]);
             Assert.Equal(new GamePref("usarModBus", null, 1), selection.Prefs[4]);
             Assert.Equal(new GamePref("skinDoMod", "Base.txt", null), selection.Prefs[5]);
+            Assert.Equal(new GamePref("ativarGridPrasArvores", null, 0, DefaultNumber: 1), selection.Prefs[6]);
+            Assert.Equal(new GamePref("usarTriggerPrasArvores", null, 0, DefaultNumber: 1), selection.Prefs[7]);
             Assert.Equal(("Onibus A.ini", "Base.txt", (byte)1), (selection.Vehicle.VehicleId, selection.Vehicle.Skin, selection.Vehicle.SectionCount));
         }
 

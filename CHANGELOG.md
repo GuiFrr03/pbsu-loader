@@ -2,6 +2,14 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.8.5 (2026-12-14)
+
+Desativa automaticamente as opções nativas de otimização de árvores por grid e por distância/proximidade durante sessões multiplayer para evitar erros visuais (árvores flutuando / sumindo no mapa):
+
+- **Desativação automática na entrada da partida (`GameSelection`, `GameRedirect`, `JoinFlow`):**
+  - Grava `ativarGridPrasArvores = 0` e `usarTriggerPrasArvores = 0` tanto em servidores dedicados (`Create`) quanto em salas privadas P2P (`CreateLocal`), e reforça imediatamente antes do carregamento do mapa (`EnsureSessionPrefs`) e na troca de ônibus em partida.
+  - Faz backup dos valores originais do jogador respeitando o padrão nativo (`1` / ligado) e restaura automaticamente ao sair do multiplayer ou ao recuperar de fechamento inesperado.
+
 ## PBSLoaderCommonMultiplayer 0.8.4 (2026-12-14)
 
 Correção do bug em que o ônibus de outro jogador voltava aleatoriamente para o esqueleto/holograma de carregamento (especialmente em Salas Privadas P2P quando alguém abria a tela de opções):

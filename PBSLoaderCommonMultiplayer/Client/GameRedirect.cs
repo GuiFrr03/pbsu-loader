@@ -36,7 +36,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_active != null) Restore();
             var before = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (GamePref pref in selection.Prefs)
-                before[pref.Key] = pref.Number != null ? "#" + Il2Cpp.MepPrefs.GetInt(pref.Key, 0) : "$" + Il2Cpp.MepPrefs.GetString(pref.Key, "");
+                before[pref.Key] = pref.Number != null ? "#" + Il2Cpp.MepPrefs.GetInt(pref.Key, pref.DefaultNumber) : "$" + Il2Cpp.MepPrefs.GetString(pref.Key, "");
             foreach (string key in LineScreenKeys) before[key] = "$" + Il2Cpp.MepPrefs.GetString(key, "");
             before[BusesKey] = Il2Cpp.ProtonPaths.pastaModsBuses ?? "";
             before[MapsKey] = Il2Cpp.ProtonPaths.pastaModsMapas ?? "";
@@ -110,6 +110,17 @@ namespace PBSLoaderCommonMultiplayer.Client
             Saved.Gravar(SavedKey, before);
             MelonLogger.Msg("[Multiplayer] a última sessão terminou sem restaurar; restaurando as escolhas do jogador");
             Restore();
+        }
+
+        /// <summary>Regrava as chaves de MepPrefs da sessão ativa imediatamente antes de carregar o mapa.</summary>
+        internal static void EnsureSessionPrefs()
+        {
+            if (_active == null || !Il2Cpp.MepPrefs.hasInitialized) return;
+            foreach (GamePref pref in _active.Prefs)
+            {
+                if (pref.Number is int number) Il2Cpp.MepPrefs.SetInt(pref.Key, number);
+                else Il2Cpp.MepPrefs.SetString(pref.Key, pref.Text ?? "");
+            }
         }
 
         /// <summary>Repõe as pastas da sessão se o jogo as recalculou.</summary>
