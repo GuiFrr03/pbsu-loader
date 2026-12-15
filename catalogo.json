@@ -69,19 +69,6 @@
       "obrigatorio": true,
       "dependencias": ["PBSLoaderCommonUtils", "PBSLoaderCommonInterface"],
       "versoesDoJogo": ["307"]
-    },
-    {
-      "id": "BetterGraphics",
-      "nome": "BetterGraphics",
-      "autor": "nzrn",
-      "descricao": "Gráficos refeitos: céu e atmosfera físicos, exposição automática, reflexos, verniz na lataria, noite com postes e cabine iluminados, chuva completa com gotas no para-brisa e perfis de configuração.",
-      "estado": "testado",
-      "repo": "Sebola3461/BetterGraphics",
-      "tag": "BetterGraphics-v",
-      "arquivo": "BetterGraphics.dll",
-      "obrigatorio": false,
-      "dependencias": ["PBSLoaderCommonUtils", "PBSLoaderCommonInterface"],
-      "versoesDoJogo": ["307"]
     }
   ]
 }
