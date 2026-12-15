@@ -5,7 +5,7 @@ using PBSLoaderCommonUtils;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.12.0", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.12.1", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 
 namespace PBSLoaderCommonInterface
@@ -82,6 +82,32 @@ namespace PBSLoaderCommonInterface
                 "Velocidade, rotação e luzes no canto inferior direito");
             Inspecao.DiagnosticoFontes("Bahnschrift SemiBold Condensed", "Bahnschrift Condensed", "Bahnschrift", "Segoe UI");
             Inspecao.Iniciar(() => _telas);
+        }
+
+        public override void OnLateInitializeMelon() => RegistrarOpcoesDoCore();
+
+        static void RegistrarOpcoesDoCore()
+        {
+            if (!CameraLivre.DesativadoPorLegado)
+            {
+                PainelMods.Nome(CameraLivre.Categoria, "Câmera livre 360°", Ico.Camera);
+                PainelMods.Faixa(CameraLivre.Categoria, "Sensibilidade", 0.5f, 10f, 0.1f);
+                PainelMods.Faixa(CameraLivre.Categoria, "LimitePitch", 30f, 89f, 1f);
+            }
+            if (!AndarAPe.DesativadoPorLegado)
+            {
+                PainelMods.Nome(AndarAPe.Categoria, "Andar a pé", Ico.Contato);
+                PainelMods.Acao(AndarAPe.Categoria, "Descer ou subir no ônibus", AndarAPe.Alternar,
+                    "Desce com o ônibus parado; sobe perto de uma porta ou no posto do motorista");
+                PainelMods.Faixa(AndarAPe.Categoria, "VelocidadeAndar", 0.5f, 3f, 0.1f);
+                PainelMods.Faixa(AndarAPe.Categoria, "VelocidadeCorrer", 2f, 10f, 0.1f);
+                PainelMods.Faixa(AndarAPe.Categoria, "VelocidadeAgachado", 0.3f, 2f, 0.1f);
+                PainelMods.Faixa(AndarAPe.Categoria, "AlturaOlhos", 1.2f, 2f, 0.01f);
+                PainelMods.Faixa(AndarAPe.Categoria, "ForcaPulo", 0.1f, 1f, 0.05f);
+                PainelMods.Faixa(AndarAPe.Categoria, "Sensibilidade", 0.5f, 10f, 0.1f);
+                PainelMods.Faixa(AndarAPe.Categoria, "CampoDeVisao", 0f, 110f, 1f);
+                PainelMods.Faixa(AndarAPe.Categoria, "Balanco", 0f, 2f, 0.1f);
+            }
         }
 
         // sceneLoaded roda antes do primeiro frame da cena: montar aqui evita que a UI original

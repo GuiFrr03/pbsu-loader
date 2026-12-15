@@ -67,6 +67,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal bool IsWalking(ushort playerId) => _avatars.ContainsKey(playerId);
 
+        internal bool IsLocalWalking => _wasWalkingLocally;
+
         internal void Apply(PlayerWalkerState state, float nowSeconds)
         {
             if (!_roster.TryGet(state.PlayerId, out _)) return;

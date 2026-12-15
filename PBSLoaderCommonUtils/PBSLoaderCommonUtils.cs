@@ -44,6 +44,9 @@ namespace PBSLoaderCommonUtils
             VersaoDoJogo.Iniciar(cat);
             Ar.CriarPreferencias(cat);
             Faixa.CriarPreferencias(cat);
+            CameraLivre.Iniciar();
+            AndarAPe.Iniciar();
+            ReparoVidros.Iniciar();
             Atalhos.Registrar("PBSLoaderCommonUtils", "Diagnostico", "Diagnóstico do SDK", "Ctrl+Alt+Shift+F2", GravarDiagnostico,
                 "Grava UserData/PBSLoaderCommonUtils/sdk.txt com tudo que o SDK está lendo do jogo");
             // Teste automático: lê as teclas do jogo na partida, grava teclas.txt e fecha.
@@ -59,18 +62,21 @@ namespace PBSLoaderCommonUtils
             Salvos.GravarAgora();
             Veiculo.CenaMudou();
             LeitorDoMundo.CenaMudou();
+            Sdk.Seguro(AndarAPe.CenaMudou, "AndarAPe");
             Sdk.AvisarCena(sceneName);
         }
 
         public override void OnUpdate()
         {
             Sdk.Seguro(Veiculo.Atualizar, "Veiculo");
+            Sdk.Seguro(ReparoVidros.Quadro, "ReparoVidros");
             Sdk.Seguro(Sdk.AtualizarFase, "Fase");
             Sdk.Seguro(Mapa.Atualizar, "Mapa");
             Sdk.Seguro(Passageiros.Atualizar, "Passageiros");
             Sdk.Seguro(LeitorDoMundo.Atualizar, "Mundo");
             Sdk.Seguro(Trafego.Atualizar, "Trafego");
             Sdk.Seguro(Vista.Atualizar, "Vista");
+            Sdk.Seguro(AndarAPe.Quadro, "AndarAPe");
             Sdk.Seguro(Ar.Quadro, "Ar");
             Sdk.Seguro(SomAr.Quadro, "SomAr");
             Sdk.Seguro(Avisos.Atualizar, "Avisos");
@@ -103,6 +109,7 @@ namespace PBSLoaderCommonUtils
 
         public override void OnLateUpdate()
         {
+            Sdk.Seguro(AndarAPe.QuadroTardio, "AndarAPe.Camera");
             Sdk.Seguro(Mouse.Aplicar, "Mouse");
             Sdk.Seguro(Teclado.Aplicar, "Teclado");
             Sdk.AvisarQuadroTardio();
@@ -111,7 +118,11 @@ namespace PBSLoaderCommonUtils
 
         public override void OnApplicationQuit() => Sdk.Seguro(Salvos.GravarAgora, "Salvos");
 
-        public override void OnGUI() => Sdk.Seguro(Confirmacao.Desenhar, "Confirmacao");
+        public override void OnGUI()
+        {
+            Sdk.Seguro(Confirmacao.Desenhar, "Confirmacao");
+            Sdk.Seguro(AndarAPe.Desenhar, "AndarAPe.Interacao");
+        }
 
         internal static void GravarDiagnostico()
         {

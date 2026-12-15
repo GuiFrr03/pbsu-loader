@@ -74,6 +74,10 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal bool IsPrivateRoom => _p2pVisuals != null;
 
+        internal VehicleChoice LocalVehicle => _vehicle;
+
+        internal bool IsLocalWalking => _walkers.IsLocalWalking;
+
         internal bool IsPlayerWalking(ushort playerId) => _walkers.IsWalking(playerId);
 
         internal string? LocalVisualStatus => _p2pVisuals?.LocalStatusText;

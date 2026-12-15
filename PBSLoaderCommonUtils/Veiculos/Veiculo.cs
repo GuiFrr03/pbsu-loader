@@ -424,6 +424,14 @@ namespace PBSLoaderCommonUtils.Veiculos
 
         internal static void CenaMudou()
         {
+            // Cenas aditivas (tiles do mapa na troca de rota, tela de opções na partida) disparam
+            // OnSceneWasInitialized sem destruir o ônibus. Só zera se o veículo realmente sumiu ou trocou.
+            try
+            {
+                var c = MEPControlesBus.instance;
+                if (c != null && !c.WasCollected && _ctrlPtr != IntPtr.Zero && c.Pointer == _ctrlPtr) return;
+            }
+            catch { }
             Zerar();
             _ctrlPtr = IntPtr.Zero;
         }

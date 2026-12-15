@@ -21,7 +21,7 @@ internal sealed class BusReflection : IDisposable
     readonly Vector3 _localCenter;
     readonly GameObject _cameraObject;
     readonly Camera _camera;
-    readonly RenderTexture _cube;
+    RenderTexture _cube;
     Renderer[] _busRenderers = Array.Empty<Renderer>();
     bool[] _wasHidden = Array.Empty<bool>();
     int _nextFace;
@@ -33,15 +33,7 @@ internal sealed class BusReflection : IDisposable
     {
         _bus = bus;
         _localCenter = localCenter;
-        _cube = new RenderTexture(Size, Size, 16, RenderTextureFormat.ARGBHalf)
-        {
-            dimension = TextureDimension.Cube,
-            useMipMap = true,
-            autoGenerateMips = false,
-            filterMode = FilterMode.Trilinear,
-            name = "ExtraReflection",
-        };
-        _cube.Create();
+        _cube = CreateCube();
 
         _cameraObject = new GameObject("ExtraReflectionCamera");
         _camera = _cameraObject.AddComponent<Camera>();
@@ -52,10 +44,37 @@ internal sealed class BusReflection : IDisposable
         _camera.nearClipPlane = 0.1f;
         _camera.farClipPlane = 500f;
 
+        BindGlobals();
+        RenderAllFaces();
+    }
+
+    static RenderTexture CreateCube()
+    {
+        var cube = new RenderTexture(Size, Size, 16, RenderTextureFormat.ARGBHalf)
+        {
+            dimension = TextureDimension.Cube,
+            useMipMap = true,
+            autoGenerateMips = false,
+            filterMode = FilterMode.Trilinear,
+            name = "ExtraReflection",
+            // Protege contra Resources.UnloadUnusedAssets() nas trocas de rota/tile (senão o vidro fica preto).
+            hideFlags = HideFlags.DontUnloadUnusedAsset,
+        };
+        cube.Create();
+        return cube;
+    }
+
+    void BindGlobals()
+    {
         Shader.SetGlobalTexture(ReflectionId, _cube);
         // Mesma proporção do Standard da Unity (6 níveis de rugosidade num mapa de 128): o mip mais borrado fica com 2 px.
         Shader.SetGlobalFloat(MipsId, Mathf.Log(Size, 2) - 1);
         Shader.SetGlobalFloat(IntensityId, 1f);
+    }
+
+    void RenderAllFaces()
+    {
+        if (_bus == null || _bus.WasCollected || !_bus.gameObject.activeInHierarchy) return;
         for (int face = 0; face < 6; face++) RenderFace(face);
         _cube.GenerateMips();
     }
@@ -63,7 +82,15 @@ internal sealed class BusReflection : IDisposable
     /// <summary>Atualiza uma face; chamado uma vez por quadro.</summary>
     public void Tick()
     {
-        if (_bus == null || _camera == null) return;
+        if (_bus == null || _bus.WasCollected || _camera == null || _camera.WasCollected) return;
+        if (!_bus.gameObject.activeInHierarchy) return;
+        if (_cube == null || _cube.WasCollected || !_cube.IsCreated())
+        {
+            _cube = CreateCube();
+            BindGlobals();
+            RenderAllFaces();
+            return;
+        }
         RenderFace(_nextFace);
         _nextFace = (_nextFace + 1) % 6;
         if (_nextFace == 0) _cube.GenerateMips();
@@ -110,8 +137,9 @@ internal sealed class BusReflection : IDisposable
 
     public void Dispose()
     {
-        if (_cameraObject != null) Object.Destroy(_cameraObject);
-        if (_cube != null)
+        Shader.SetGlobalFloat(IntensityId, 0f);
+        if (_cameraObject != null && !_cameraObject.WasCollected) Object.Destroy(_cameraObject);
+        if (_cube != null && !_cube.WasCollected)
         {
             _cube.Release();
             Object.Destroy(_cube);

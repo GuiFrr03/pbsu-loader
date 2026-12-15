@@ -155,9 +155,10 @@ namespace PBSLoaderCommonInterface
             && !float.IsNaN(v) && !float.IsInfinity(v);
 
         /// <summary>
-        /// Lista rolável de altura fixa, relida a cada 0,1 s: linhas entram e saem sem remontar o painel. Um clique chama
+        /// Lista de itens relida a cada 0,1 s: linhas entram e saem sem remontar o painel. Um clique chama
         /// <paramref name="escolher"/> com o item da linha; <paramref name="selecionado"/> marca as linhas em destaque e
         /// <paramref name="detalhe"/> dá a segunda linha de texto. Sem itens, mostra <paramref name="vazio"/>.
+        /// Com <paramref name="altura"/> &lt;= 0, a lista cresce com os itens e usa a própria rolagem do painel.
         /// </summary>
         public Painel Lista<T>(Func<IReadOnlyList<T>> itens, Func<T, string> nome, Action<T> escolher, Func<T, bool> selecionado = null,
             Func<T, string> detalhe = null, float altura = 260f, string vazio = "Nada para mostrar", bool compacta = false)
@@ -738,13 +739,29 @@ namespace PBSLoaderCommonInterface
         static void MontarLista(Transform j, Painel p, Painel.Item it)
         {
             var caixa = Kit.Novo("CaixaDaLista", j);
-            Kit.Tam(caixa, -1, it.Altura);
-            Kit.Coluna(caixa, 0);
-            var conteudo = Kit.Lista(caixa, out _);
-            var vazio = Kit.Texto(caixa, it.Vazio ?? "", 13, Theme.TextoMudo, false, TextAnchor.MiddleCenter);
-            vazio.font = Theme.TextoCorrido;
-            vazio.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
-            Kit.Encher(vazio.rectTransform);
+            bool emLinha = it.Altura <= 0f;
+            RectTransform conteudo;
+            ScrollRect scroll = null;
+            Text vazio;
+            if (emLinha)
+            {
+                // Sem ScrollRect aninhado: cresce com todos os itens e usa a rolagem principal do Corpo do painel.
+                Kit.Coluna(caixa, 4);
+                conteudo = caixa;
+                vazio = Kit.Texto(caixa, it.Vazio ?? "", 13, Theme.TextoMudo, false, TextAnchor.MiddleCenter);
+                vazio.font = Theme.TextoCorrido;
+                Kit.Tam(vazio, -1, 44);
+            }
+            else
+            {
+                Kit.Tam(caixa, -1, it.Altura);
+                Kit.Coluna(caixa, 0);
+                conteudo = Kit.Lista(caixa, out scroll);
+                vazio = Kit.Texto(caixa, it.Vazio ?? "", 13, Theme.TextoMudo, false, TextAnchor.MiddleCenter);
+                vazio.font = Theme.TextoCorrido;
+                vazio.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+                Kit.Encher(vazio.rectTransform);
+            }
 
             var linhas = new List<Kit.ItemLista>();
             var ultimas = new List<Painel.LinhaDaLista>();
@@ -756,17 +773,35 @@ namespace PBSLoaderCommonInterface
                 IReadOnlyList<Painel.LinhaDaLista> atual;
                 try { atual = it.Linhas(); }
                 catch (Exception e) { PBSLoaderCommonUtils.Sdk.Registrar(e, $"Painel {p.Mod}.{p.Id}"); return; }
-                if (atual.Count != linhas.Count) RefazerLinhas(conteudo, p, it, atual, linhas, ultimas);
-                else AtualizarLinhas(atual, linhas, ultimas);
                 bool semItens = atual.Count == 0;
                 if (vazio.gameObject.activeSelf != semItens) vazio.gameObject.SetActive(semItens);
+                int antes = linhas.Count;
+                if (atual.Count != antes)
+                {
+                    RefazerLinhas(conteudo, p, it, atual, linhas, ultimas);
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(conteudo);
+                    if (scroll != null)
+                    {
+                        if (antes == 0 && atual.Count > 0) scroll.verticalNormalizedPosition = 1f;
+                        else scroll.verticalNormalizedPosition = Mathf.Clamp01(scroll.verticalNormalizedPosition);
+                    }
+                }
+                else AtualizarLinhas(atual, linhas, ultimas);
             });
         }
 
         static void RefazerLinhas(Transform conteudo, Painel p, Painel.Item it, IReadOnlyList<Painel.LinhaDaLista> atual,
             List<Kit.ItemLista> linhas, List<Painel.LinhaDaLista> ultimas)
         {
-            foreach (var l in linhas) UnityEngine.Object.Destroy(l.b.go);
+            foreach (var l in linhas)
+            {
+                if (l.b.go != null && !l.b.go.WasCollected)
+                {
+                    // Solta do pai antes de Destroy: Destroy só remove no fim do frame, o que inflava o ContentSizeFitter.
+                    l.b.go.transform.SetParent(null, false);
+                    UnityEngine.Object.Destroy(l.b.go);
+                }
+            }
             linhas.Clear();
             ultimas.Clear();
             for (int i = 0; i < atual.Count; i++)

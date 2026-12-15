@@ -187,7 +187,14 @@ namespace PBSLoaderCommonInterface
 
         void RefazerLinhas()
         {
-            foreach (var l in _linhas) UnityEngine.Object.Destroy(l.b.go);
+            foreach (var l in _linhas)
+            {
+                if (l.b.go != null && !l.b.go.WasCollected)
+                {
+                    l.b.go.transform.SetParent(null, false);
+                    UnityEngine.Object.Destroy(l.b.go);
+                }
+            }
             _linhas.Clear();
             _ultimas.Clear();
             for (int posicao = 0; posicao < _visiveis.Count; posicao++)

@@ -27,6 +27,7 @@ internal sealed class ExtraBusRenderer
     string? _busId;
     float _changedAt;
     int _swappedTotal;
+    bool _hasExtraMaterials;
     bool _steeringNormalized;
     bool _rainErrorLogged;
     float _rainWetness, _rainClock, _wiperPhase, _wiperBlend;
@@ -41,12 +42,20 @@ internal sealed class ExtraBusRenderer
         _log = log;
     }
 
+    public void OnSceneChanged()
+    {
+        if (_busId is null || !Veiculo.Existe) return;
+        // Revalida shaders/reflexo depois de trocas de tile/rota em mapa contínuo.
+        _changedAt = Time.unscaledTime;
+    }
+
     public void OnVehicleChanged()
     {
         _reflection?.Dispose();
         _reflection = null;
         ClearSkin();
         _swappedTotal = 0;
+        _hasExtraMaterials = false;
         _steeringNormalized = false;
         _busId = Veiculo.Existe ? ExtraShaders.ExtraBusId(Veiculo.Pasta) : null;
         _plans = _busId is null ? new Dictionary<string, MaterialPlan>() : MaterialPlanner.Load(Veiculo.Pasta);
@@ -107,7 +116,7 @@ internal sealed class ExtraBusRenderer
         if (_busId is null) return;
         float elapsed = Time.unscaledTime - _changedAt;
         if (elapsed >= SettleSeconds && elapsed < SweepSeconds) Sweep();
-        else if (elapsed >= SweepSeconds && _swappedTotal == 0) GiveUp();
+        else if (elapsed >= SweepSeconds && _swappedTotal == 0 && !_hasExtraMaterials) GiveUp();
         _reflection?.Tick();
         UpdateRain();
     }
@@ -216,19 +225,37 @@ internal sealed class ExtraBusRenderer
             if (renderer.sharedMaterials is not { } materials) continue;
             foreach (Material material in materials)
             {
-                if (!IsValidMaterial(material, out string currentShaderName)) continue;
-                if (ExtraShaders.ReplacementFor(currentShaderName) is not { } fallback) continue;
-                MaterialPlan? plan = PlanFor(material, fallback);
-                Shader? shader = (plan is null ? null : _shaders.Find(plan.Shader)) ?? _shaders.Find(fallback);
-                if (shader == null || shader.WasCollected) continue;
-                string targetShaderName = shader.name ?? "";
-                bool planned = plan is not null && targetShaderName == plan.Shader;
-                material.shader = shader;
-                if (planned) ApplyFloats(material, plan!);
-                ApplySkin(material, targetShaderName);
-                DisablePlaceholderNormal(material);
-                FallbackEmissiveTexture(material);
-                swapped++;
+                if (material == null || material.WasCollected) continue;
+                Shader? current = material.shader;
+                if (current != null && !current.WasCollected)
+                {
+                    string currentShaderName = current.name ?? "";
+                    if (currentShaderName.StartsWith("Extra/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _hasExtraMaterials = true;
+                        if (current.isSupported) continue;
+                        Shader? repaired = _shaders.Find(currentShaderName);
+                        if (repaired != null && !repaired.WasCollected)
+                        {
+                            material.shader = repaired;
+                            swapped++;
+                        }
+                        continue;
+                    }
+                    if (ExtraShaders.ReplacementFor(currentShaderName) is not { } fallback) continue;
+                    MaterialPlan? plan = PlanFor(material, fallback);
+                    Shader? shader = (plan is null ? null : _shaders.Find(plan.Shader)) ?? _shaders.Find(fallback);
+                    if (shader == null || shader.WasCollected) continue;
+                    string targetShaderName = shader.name ?? "";
+                    bool planned = plan is not null && targetShaderName == plan.Shader;
+                    material.shader = shader;
+                    if (planned) ApplyFloats(material, plan!);
+                    ApplySkin(material, targetShaderName);
+                    DisablePlaceholderNormal(material);
+                    FallbackEmissiveTexture(material);
+                    _hasExtraMaterials = true;
+                    swapped++;
+                }
             }
         }
 

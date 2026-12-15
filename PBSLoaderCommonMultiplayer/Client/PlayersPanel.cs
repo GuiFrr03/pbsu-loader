@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using MelonLoader;
 using PBSLoaderCommonInterface;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
@@ -17,6 +16,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Func<SessionClient?> _game;
         readonly Func<string> _sessionName;
         readonly Func<string?> _mapName;
+        readonly Func<string> _localPlayerName;
         readonly Func<PrivateRoomHost?> _activeHost;
         readonly Action _leaveToMenu;
         readonly Painel _panel;
@@ -28,6 +28,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Func<SessionClient?> game,
             Func<string> sessionName,
             Func<string?> mapName,
+            Func<string> localPlayerName,
             MelonPreferences_Entry<bool> animate,
             MelonPreferences_Entry<int> remoteVolume,
             MelonPreferences_Entry<bool> chatVisible,
@@ -39,6 +40,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _game = game;
             _sessionName = sessionName;
             _mapName = mapName;
+            _localPlayerName = localPlayerName;
             _leaveToMenu = leaveToMenu;
             _activeHost = activeHost ?? (() => null);
 
@@ -64,7 +66,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .Se(() => _tab == 0 && _game() != null)
                 .Secao("Na pista")
                 .Texto(Summary)
-                .Lista(Rows, r => r.Name, OnRowClicked, detalhe: r => r.Detail, altura: 220f, vazio: "Ninguém além de você por enquanto.")
+                .Lista(Rows, r => r.Name, OnRowClicked, detalhe: r => r.Detail, altura: 0f, vazio: "Nenhum jogador conectado.")
                 .Secao("Ações")
                 .BotaoAcao("Trocar ônibus / pintura", () =>
                 {
@@ -99,7 +101,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             return game == null ? 0 : game.Roster.Players.Count + 1;
         }
 
-        sealed record Row(ushort PlayerId, string Name, string Detail, float Distance);
+        sealed record Row(ushort PlayerId, bool IsLocal, string Name, string Detail, float Distance);
 
         string HostAddressText()
         {
@@ -125,6 +127,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void OnRowClicked(Row row)
         {
+            if (row.IsLocal) return;
             PrivateRoomHost? host = _activeHost();
             if (host == null) return;
             Telas.Confirmar(
@@ -168,20 +171,37 @@ namespace PBSLoaderCommonMultiplayer.Client
             SessionClient? game = _game();
             if (game == null) return Array.Empty<Row>();
             bool p2p = game.IsPrivateRoom;
-            var rows = new List<Row>();
+            bool isHost = _activeHost() != null;
+            var rows = new List<Row>(game.Roster.Players.Count + 1);
+
+            string rawLocal = (_localPlayerName() ?? "").Trim();
+            string localBase = rawLocal.Length > 0 ? rawLocal : "Você";
+            string localName = isHost ? $"{localBase} (você · Host)" : $"{localBase} (você)";
+            string localState = game.IsLocalWalking ? "a pé" : "dirigindo";
+            rows.Add(new Row(game.Roster.OwnId ?? 0, IsLocal: true, localName, $"{VehicleName(game.LocalVehicle.VehicleId)} · {localState}", -1f));
+
+            var remotes = new List<Row>(game.Roster.Players.Count);
             foreach (RemotePlayer player in game.Roster.Players)
             {
                 game.Puppets.TryGet(player.Id, out RemotePuppet? puppet);
                 float? distance = puppet?.DistanceToCamera;
                 string where = distance == null ? "localizando…" : FormatDistance(distance.Value);
                 string status = game.IsPlayerWalking(player.Id) ? "a pé" : Status(puppet, p2p);
-                rows.Add(new Row(player.Id, player.Name, $"{VehicleName(player.Vehicle.VehicleId)} · {where} · {status}", distance ?? float.MaxValue));
+                remotes.Add(new Row(player.Id, IsLocal: false, player.Name, $"{VehicleName(player.Vehicle.VehicleId)} · {where} · {status}", distance ?? float.MaxValue));
             }
-            return rows.OrderBy(r => r.Distance).ToList();
+            remotes.Sort((a, b) =>
+            {
+                int cmp = a.Distance.CompareTo(b.Distance);
+                return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            rows.AddRange(remotes);
+            return rows;
         }
 
         static string FormatDistance(float metres) =>
-            metres < 1000f ? $"{metres:0} m" : (metres / 1000f).ToString("0.0", CultureInfo.GetCultureInfo("pt-BR")) + " km";
+            metres < 1000f
+                ? $"{Math.Round(metres).ToString("0", CultureInfo.InvariantCulture)} m"
+                : (metres / 1000f).ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') + " km";
 
         static string VehicleName(string vehicleId) =>
             vehicleId.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) ? vehicleId.Substring(0, vehicleId.Length - 4) : vehicleId;

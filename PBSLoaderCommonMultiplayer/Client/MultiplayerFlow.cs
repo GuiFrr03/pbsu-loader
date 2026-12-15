@@ -48,7 +48,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
             PrivateRooms = new PrivateRoomScreens(() => Servers.PlayerName, () => Servers.Password, () => Servers.Screen.Abrir(), EnterPrivateLine, SwitchPrivateVehicle, () => Servers.OpenProfileModal());
             Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, ReopenVehicleSelection, modRoot, ContentRoot);
-            Players = new PlayersPanel(() => Join.Game, () => Join.SessionDisplayName, () => Join.MapDisplayName, _animateLoading, _remoteAudioVolume, _chatVisible, _feedVisible, OpenInSessionVehicleSwitch, () => Join.LeaveToMenu(), () => Join.ActiveHost);
+            Players = new PlayersPanel(() => Join.Game, () => Join.SessionDisplayName, () => Join.MapDisplayName, () => Servers.PlayerName, _animateLoading, _remoteAudioVolume, _chatVisible, _feedVisible, OpenInSessionVehicleSwitch, () => Join.LeaveToMenu(), () => Join.ActiveHost);
             Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle(), PlayersDockTooltip);
             Chat = new ChatHud(() => Join.Joined, () => _chatVisible.Value, text => Join.Game?.SendChat(text));
             Feed = new EventFeedHud(() => Join.Joined, () => _feedVisible.Value);

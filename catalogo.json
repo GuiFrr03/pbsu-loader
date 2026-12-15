@@ -22,7 +22,7 @@
       "id": "PBSLoaderCommonUtils",
       "nome": "PBSLoaderCommonUtils",
       "autor": "nzrn",
-      "descricao": "Base dos mods: atalhos sem conflito com o jogo, um dono só para o cursor, metadados do veículo e simulação de ar comprimido com freio a ar.",
+      "descricao": "Base dos mods: atalhos sem conflito com o jogo, um dono só para o cursor, metadados do veículo, simulação de ar comprimido com freio a ar, câmera livre 360° e modo andar a pé nativos.",
       "estado": "testado",
       "repo": "Sebola3461/pbsu-loader",
       "tag": "pbsloadercommonutils-v",

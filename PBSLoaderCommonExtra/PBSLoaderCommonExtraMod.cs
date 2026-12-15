@@ -17,7 +17,7 @@ using PBSLoaderCommonUtils.Partida;
 using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonExtra.PBSLoaderCommonExtraMod), "PBSLoaderCommonExtra", "0.1.3", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonExtra.PBSLoaderCommonExtraMod), "PBSLoaderCommonExtra", "0.1.4", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 [assembly: MelonAdditionalDependencies("PBSLoaderCommonUtils", "PBSLoaderCommonInterface")]
 
@@ -65,6 +65,7 @@ public sealed class PBSLoaderCommonExtraMod : MelonMod
         _interaction.ButtonEvent += _screens.OnButtonEvent;
         Sdk.VeiculoTrocou += OnVehicleChangedMod;
         Sdk.VeiculoTrocou += _busRenderer.OnVehicleChanged;
+        Sdk.CenaCarregou += _ => _busRenderer.OnSceneChanged();
         Sdk.VeiculoTrocou += _busState.OnVehicleChanged;
         Sdk.VeiculoTrocou += _powertrain.OnVehicleChanged;
         Sdk.VeiculoTrocou += _suspension.OnVehicleChanged;

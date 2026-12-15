@@ -20,13 +20,28 @@ internal sealed class ShaderLibrary
 
     public Shader? Find(string name)
     {
-        if (!_loaded) Load();
-        return _shaders.TryGetValue(name, out Shader? shader) ? shader : null;
+        if (!_loaded || _bundle == null || _bundle.WasCollected) Load();
+        if (_shaders.TryGetValue(name, out Shader? shader))
+        {
+            if (shader != null && !shader.WasCollected) return shader;
+            // Resources.UnloadUnusedAssets() na troca de rota pode descarregar shaders sem uso; recarrega do bundle.
+            Load();
+            if (_shaders.TryGetValue(name, out Shader? reloaded) && reloaded != null && !reloaded.WasCollected)
+                return reloaded;
+        }
+        return null;
     }
 
     void Load()
     {
         _loaded = true;
+        _shaders.Clear();
+        if (_bundle != null && !_bundle.WasCollected)
+        {
+            try { _bundle.Unload(false); } catch { }
+        }
+        _bundle = null;
+
         using Stream? stream = typeof(ShaderLibrary).Assembly.GetManifestResourceStream(ExtraShaders.BundleResource);
         if (stream is null)
         {
@@ -42,6 +57,7 @@ internal sealed class ShaderLibrary
             _log.Error("bundle de shaders não carregou (versão da Unity diferente?)");
             return;
         }
+        _bundle.hideFlags = HideFlags.DontUnloadUnusedAsset;
 
         foreach (Object asset in _bundle.LoadAllAssets())
         {
@@ -52,6 +68,7 @@ internal sealed class ShaderLibrary
                 continue;
             }
 
+            shader.hideFlags = HideFlags.DontUnloadUnusedAsset;
             _shaders[shader.name] = shader;
         }
 
