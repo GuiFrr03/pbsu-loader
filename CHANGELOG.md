@@ -2,9 +2,10 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
-## PBSLoaderCommonUtils 2.3.1 (2026-12-16)
+## PBSLoaderCommonUtils 2.3.1 / PBSLoaderCommonInterface 0.12.4 (2026-12-16)
 
 - **Fim da travada depois de cada coleta de lixo do .NET (`FinalizerHandleRelease`, `DeferredHandleRelease`):** o finalizador dos wrappers do Il2CppInterop deixa de liberar o GC handle na thread de finalização e o entrega a uma fila que a thread principal esvazia no começo de cada quadro (até 8192 por quadro). Ler e liberar handle disputam a mesma trava do libil2cpp, e a disputa deixava um quadro de 100 a 250 ms a cada GC, em todos os mods. Desliga com a preferência `LiberarHandlesNaThreadPrincipal` (vale ao reabrir o jogo). O `sdk.txt` ganha a seção `[handles do Il2Cpp]`.
+- **Interface mais leve por quadro (`Tela`, `Kit`, `Orig`, `ArrayIl2Cpp`):** a cobertura da tela original, os componentes e o pai de cada Transform ficam em cache; raízes da cena e Canvas são lidos por ponteiro, sem criar wrapper para o que já é conhecido; os rótulos dos botões espelhados são relidos a cada 0,25 s (na hora, depois de um clique). A alocação da interface caiu de cerca de 38 KB para menos de 5 KB por quadro, e o GC do .NET passou a rodar menos de metade das vezes. Com `--pbsloadercommoninterface-desempenho`, o log mostra os KB por trecho a cada 10 s.
 
 ## PBSLoaderCommonInterface 0.12.3 (2026-12-16)
 
