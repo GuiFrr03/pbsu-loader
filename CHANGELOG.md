@@ -2,6 +2,16 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.9.0 / PBSLoaderCommonInterface 0.12.2 / mp-servidor 0.8.0 (2026-12-16)
+
+FPS em sessões com muitos ônibus juntos e atualização automática do servidor:
+
+- **Sombra só onde aparece (`PuppetShadowPolicy`, `PuppetDirector`):** apenas os `MaximoLod0` ônibus visíveis mais próximos projetam sombra, e só nas peças com 0,8 m ou mais. Vale também nas Salas Privadas P2P.
+- **Teto de LOD1 (`LodSettings.MaxLod1`, preferência `MaximoLod1`, padrão 8):** os ônibus que passam do teto vão para o LOD2. O `MaximoLod0` padrão cai de 6 para 3, com migração única de quem estava no padrão antigo.
+- **LOD1 mesclado no servidor (`VisualLodBuilder`):** as peças do LOD1 são juntadas por material, como no LOD2, e as minúsculas são descartadas. Rodas, portas e letreiros continuam avulsos nos dois níveis e seguem animando.
+- **Diagnóstico:** a cada 10 s, o log ganha uma linha `[Multiplayer] [Desempenho]` com ônibus por nível, peças, sombras, FPS e pior quadro.
+- **Correções:** prévia recusada ("preview too large") não é mais pedida a cada 10 s; os painéis de detalhe do ônibus e da pintura não lançam mais `NullReferenceException`. Na Interface, o registro `[Desempenho]` vem desligado por padrão (preferência `RegistrarDesempenho` ou `--pbsloadercommoninterface-desempenho`).
+- **mp-servidor atualiza sozinho (ADR-MP9):** usa releases `mp-servidor-v*` assinadas com ECDSA P-256 e troca de versão com o servidor vazio ou na subida. Volta atrás sozinho e configura-se em `[atualizacao]`. Quem está na 0.7.1 ou antes atualiza à mão uma última vez.
 ## PBSLoaderCommonMultiplayer 0.8.5 (2026-12-14)
 
 Desativa automaticamente as opções nativas de otimização de árvores por grid e por distância/proximidade durante sessões multiplayer para evitar erros visuais (árvores flutuando / sumindo no mapa):
