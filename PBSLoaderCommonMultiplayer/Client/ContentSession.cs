@@ -107,6 +107,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 LoadingCatalog = false;
                 CatalogError = error;
+                ErrorModal.Show("Conteúdo do servidor", error);
             });
         }
 
@@ -136,6 +137,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 state.Planning = false;
                 state.Error = error;
+                ErrorModal.Show(itemName, error);
             });
         }
 
@@ -167,6 +169,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 state.Plan = null;
                 Plan(kind, manifestSha256, itemName);
                 state.Notice = cancel.IsCancellationRequested ? "Download cancelado; o que já veio fica guardado." : error;
+                if (!cancel.IsCancellationRequested) ErrorModal.Show(itemName, error);
             }, cancel.Token);
         }
 

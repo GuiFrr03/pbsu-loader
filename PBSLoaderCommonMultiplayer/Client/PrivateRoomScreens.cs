@@ -439,7 +439,12 @@ namespace PBSLoaderCommonMultiplayer.Client
                     () =>
                     {
                         string? err = _switchVehicle(map, bus, skin);
-                        if (err != null) { _enterError = err; return; }
+                        if (err != null)
+                        {
+                            _enterError = err;
+                            ErrorModal.Show("Não deu para trocar o ônibus", err);
+                            return;
+                        }
                         ClearPreviews();
                         CloseAll();
                     });
@@ -468,6 +473,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (error != null)
             {
                 _enterError = error;
+                ErrorModal.Show("Não deu para entrar na sala", error);
                 return;
             }
             ClearPreviews();

@@ -464,10 +464,15 @@ namespace PBSLoaderCommonMultiplayer.Client
                     "Trocar ônibus agora?",
                     $"Carregar \"{vehicle.Name}\" ({SkinDisplayName(skin)})?\n\nO mapa será recarregado e o trajeto atual será reiniciado, sem sair do servidor.",
                     "Trocar ônibus",
-                    () => _enterError = _enterLine(vehicle, skin));
+                    () => ShowEnterError(_enterError = _enterLine(vehicle, skin), "Não deu para trocar o ônibus"));
                 return;
             }
-            _enterError = _enterLine(SelectedVehicle, SelectedSkin);
+            ShowEnterError(_enterError = _enterLine(SelectedVehicle, SelectedSkin), "Não deu para entrar no servidor");
+        }
+
+        static void ShowEnterError(string? error, string title)
+        {
+            if (error != null) ErrorModal.Show(title, error);
         }
 
         string VehicleStatus()

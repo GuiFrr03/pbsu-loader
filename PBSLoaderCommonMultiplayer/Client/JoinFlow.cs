@@ -275,6 +275,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             LastMessage = message;
             Notify("Entrada recusada", message);
+            ErrorModal.Show("Entrada recusada", message);
             respond(false);
         }
 
@@ -351,6 +352,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             string message = connection.LostReason is RejectReason reason ? Describe(reason) : "A conexão com o servidor caiu.";
             MelonLogger.Msg($"[Multiplayer] saiu ({connection.LostReason?.ToString() ?? "queda"})");
             Notify("Fora do servidor", message);
+            ErrorModal.Show("Fora do servidor", message);
             Leave(message);
             SceneManager.LoadScene(MenuSceneIndex);
         }
