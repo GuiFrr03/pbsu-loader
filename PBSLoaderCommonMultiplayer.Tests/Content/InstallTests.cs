@@ -317,6 +317,38 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
             }
         }
 
+        static FetchPlan PlanWith(params (string Path, FileAction Action)[] files) => new(files
+            .Select(f => new FilePlan(new ManifestFile(f.Path, 1, Hash('c'), Array.Empty<ManifestChunk>()), f.Action, null, Array.Empty<ManifestChunk>()))
+            .ToList());
+
+        [Fact]
+        public void AMapMissingFilesByPathLengthIsRefusedBeforeDownloading()
+        {
+            FetchPlan plan = PlanWith(("Mapa.map.txt", FileAction.Present), ("Mapa/tiles/a.3ds", FileAction.SkipTooLong),
+                ("Mapa/dest/b.txt", FileAction.SkipTooLong));
+
+            var error = Assert.Throws<ContentPathTooLongException>(() => ItemDownload.RejectIncompleteMap(ContentKind.Map, plan));
+
+            Assert.Equal(2, error.SkippedFiles);
+            Assert.Contains("Mapa/tiles/a.3ds", error.Message);
+        }
+
+        [Fact]
+        public void ABusMissingFilesByPathLengthIsStillAccepted()
+        {
+            FetchPlan plan = PlanWith(("Onibus.ini", FileAction.Download), ("Onibus/texturas/x.png", FileAction.SkipTooLong));
+
+            ItemDownload.RejectIncompleteMap(ContentKind.Bus, plan);
+        }
+
+        [Fact]
+        public void ACompleteMapIsAccepted()
+        {
+            FetchPlan plan = PlanWith(("Mapa.map.txt", FileAction.Present), ("Mapa/tiles/a.3ds", FileAction.Download));
+
+            ItemDownload.RejectIncompleteMap(ContentKind.Map, plan);
+        }
+
         [Fact]
         public void ManifestBuilderSkipsFilesAbovePortableRelativeLimit()
         {

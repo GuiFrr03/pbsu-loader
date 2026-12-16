@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -97,8 +98,20 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
             ContentManifest manifest = await client.GetManifestAsync(manifestSha256, token).ConfigureAwait(false);
             if (manifest.Kind != expectedKind) throw new ContentRejectedException("manifest is not of the expected kind");
             FetchPlan fetch = FetchPlanner.Plan(manifest, root, index, staging);
+            RejectIncompleteMap(expectedKind, fetch);
             long write = fetch.Files.Where(f => f.Action is FileAction.CopyLocal or FileAction.Download).Sum(f => f.File.Size);
             return new ItemPlan(manifest, manifestSha256, fetch, write);
+        }
+
+        /// <summary>
+        /// Recusa o plano de um mapa que perderia arquivos pelo limite de caminho. Sem os tiles o jogador cai no vazio e sem
+        /// os destinos as linhas somem; no ônibus, uma textura a menos ainda deixa dirigir, por isso ele segue tolerante.
+        /// </summary>
+        public static void RejectIncompleteMap(ContentKind kind, FetchPlan fetch)
+        {
+            if (kind != ContentKind.Map) return;
+            List<FilePlan> skipped = fetch.Files.Where(f => f.Action == FileAction.SkipTooLong).ToList();
+            if (skipped.Count > 0) throw new ContentPathTooLongException(skipped.Count, skipped[0].File.Path);
         }
 
         /// <summary>
