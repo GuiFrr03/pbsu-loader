@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using MelonLoader;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
@@ -32,6 +33,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly List<LodPlayerInput> _inputs = new();
         readonly PuppetNameplates _nameplates = new();
         readonly Stopwatch _frame = new();
+        readonly List<(ushort Id, float? Distance, bool Visible)> _shadowInputs = new();
+        readonly PuppetLoadReport _load = new();
         bool _skippedWork;
 
         internal PuppetDirector(RemoteRoster roster, MapAnchor anchor, ContentSession? content, string cacheRoot)
@@ -142,40 +145,28 @@ namespace PBSLoaderCommonMultiplayer.Client
                         puppet.HasReady(1),
                         puppet.HasReady(2)));
                 }
-                if (_p2pNoLod)
+                IReadOnlyList<LodDecision> decisions = _p2pNoLod ? P2pDecisions() : LodPolicy.Evaluate(_inputs, LodSettings);
+                _shadowInputs.Clear();
+                for (int i = 0; i < decisions.Count; i++)
+                    _shadowInputs.Add((_ordered[i].Player.Id, _ordered[i].DistanceToCamera, decisions[i].DesiredDisplay != DisplayLod.Hidden));
+                HashSet<int> shadowed = PuppetShadowPolicy.ShadowedIndices(_shadowInputs, LodSettings.MaxLod0);
+                for (int i = 0; i < decisions.Count; i++)
                 {
-                    // Em sala privada P2P não há LOD1/LOD2: cada ônibus remoto aparece direto em detalhe total (LOD0).
-                    foreach (RemotePuppet puppet in _ordered)
+                    RemotePuppet puppet = _ordered[i];
+                    LodDecision decision = decisions[i];
+                    if (!_p2pNoLod)
                     {
-                        DisplayLod desired = puppet.DistanceToCamera is float d && float.IsFinite(d) && d <= 500f
-                            ? DisplayLod.Lod0
-                            : DisplayLod.Hidden;
-                        DisplayLod effective = desired == DisplayLod.Hidden
-                            ? DisplayLod.Hidden
-                            : (puppet.HasReady(0) ? DisplayLod.Lod0 : DisplayLod.Placeholder);
-                        var decision = new LodDecision(puppet.Player.Id, desired, effective, false, false, false);
-                        if (desired != DisplayLod.Hidden) _signs.Request(puppet.Sign);
-                        puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected);
-                    }
-                }
-                else
-                {
-                    IReadOnlyList<LodDecision> decisions = LodPolicy.Evaluate(_inputs, LodSettings);
-                    for (int i = 0; i < decisions.Count; i++)
-                    {
-                        RemotePuppet puppet = _ordered[i];
-                        LodDecision decision = decisions[i];
                         for (int lod = 0; lod <= 2; lod++)
                         {
                             if (decision.WantsLod(lod)) _library.Request(puppet.Entry(lod), nowMs);
                         }
-                        if (decision.DesiredDisplay != DisplayLod.Hidden)
-                        {
-                            _skins.Request(puppet.Skin, nowMs);
-                            _signs.Request(puppet.Sign);
-                        }
-                        puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected);
                     }
+                    if (decision.DesiredDisplay != DisplayLod.Hidden)
+                    {
+                        if (!_p2pNoLod) _skins.Request(puppet.Skin, nowMs);
+                        _signs.Request(puppet.Sign);
+                    }
+                    puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected, shadowed.Contains(i));
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
             }
@@ -196,6 +187,34 @@ namespace PBSLoaderCommonMultiplayer.Client
                 WorstFrameMs = total;
                 WorstFrameDetail = $"lib={tLib:0.0} apply={tApply - tLib:0.0} fila={total - tApply:0.0}";
             }
+            ReportLoad(total);
+        }
+
+        // Em sala privada P2P não há LOD1/LOD2: cada ônibus remoto aparece direto em detalhe total (LOD0).
+        List<LodDecision> P2pDecisions()
+        {
+            var decisions = new List<LodDecision>(_ordered.Count);
+            foreach (RemotePuppet puppet in _ordered)
+            {
+                DisplayLod desired = puppet.DistanceToCamera is float d && float.IsFinite(d) && d <= 500f
+                    ? DisplayLod.Lod0
+                    : DisplayLod.Hidden;
+                DisplayLod effective = desired == DisplayLod.Hidden
+                    ? DisplayLod.Hidden
+                    : (puppet.HasReady(0) ? DisplayLod.Lod0 : DisplayLod.Placeholder);
+                decisions.Add(new LodDecision(puppet.Player.Id, desired, effective, false, false, false));
+            }
+            return decisions;
+        }
+
+        void ReportLoad(double scriptMs)
+        {
+            if (_puppets.Count == 0) return;
+            float now = Time.unscaledTime;
+            _load.AddFrame(now, Time.unscaledDeltaTime, scriptMs);
+            if (!_load.IsDue(now)) return;
+            string? line = _load.TakeReport(now, _puppets.Values.Select(p => p.Load));
+            if (line != null) MelonLogger.Msg("[Multiplayer] [Desempenho] " + line);
         }
 
         void Ensure(RemotePlayer player)

@@ -6,6 +6,7 @@ using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace PBSLoaderCommonMultiplayer.Client
 {
@@ -47,6 +48,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         float _firstSeen = -1f;
         float _nextClearCheck;
         bool _collidersOn;
+        bool _castShadows;
 
         internal RemotePuppet(RemotePlayer player, VisualEntry[] entries, SkinEntry? skin, SignEntry? sign,
             PuppetAudioLibrary audioLibrary, MapAnchor anchor, FrameBudgetQueue work)
@@ -120,6 +122,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal int VisiblePassengers => _passengers.VisibleCount;
 
+        /// <summary>Peças e sombras que o modelo ativo põe na tela agora (zero se oculto ou só holograma).</summary>
+        internal PuppetLoad Load => _activeModel is { Visible: true } model
+            ? new PuppetLoad(ActiveDisplay, model.RendererCount, model.ShadowCasterCount)
+            : new PuppetLoad(ActiveDisplay, 0, 0);
+
         /// <summary>Primeira seção, ou null depois do <see cref="Dispose"/> ou da troca de cena.</summary>
         internal Transform? Root => _sections.Count > 0 && _sections[0] != null && !_sections[0].WasCollected ? _sections[0].transform : null;
 
@@ -180,9 +187,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         }
 
         internal void ApplyLod(LodDecision decision, float timeSeconds, float deltaSeconds, bool animate, bool holdPlaceholder,
-            bool localProtected = false)
+            bool localProtected = false, bool castShadows = false)
         {
             if (_lastState == null) return;
+            _castShadows = castShadows;
+            _activeModel?.SetShadows(castShadows);
             DesiredDisplay = decision.DesiredDisplay;
             DisplayLod target = holdPlaceholder ? DisplayLod.Placeholder : decision.EffectiveDisplay;
 
@@ -327,6 +336,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             slot.FinalizeRigs();
             ModelSlot? previous = _activeModel;
             _activeModel = slot;
+            slot.SetShadows(_castShadows);
             slot.SetVisible(true);
             if (_skin is { State: SkinState.Ready, Textures: { Count: > 0 } textures }) slot.ApplySkin(textures);
             if (_sign is { State: SignState.Ready }) slot.ApplySign(_sign, Time.unscaledTime);
@@ -376,6 +386,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 skinned.quality = SkinQuality.Bone2;
                 skinned.updateWhenOffscreen = true;
                 renderer = skinned;
+                slot.AddRenderer(renderer, MaxComponent(art.Mesh.bounds.size));
             }
             else
             {
@@ -386,10 +397,13 @@ namespace PBSLoaderCommonMultiplayer.Client
                     UnityEngine.Object.Destroy(go);
                     return;
                 }
-                go.AddComponent<MeshFilter>().sharedMesh = assets.Meshes[part.Mesh];
+                Mesh? mesh = assets.Meshes[part.Mesh];
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 MeshRenderer meshRenderer = go.AddComponent<MeshRenderer>();
                 meshRenderer.sharedMaterials = materials;
                 renderer = meshRenderer;
+                float extent = mesh != null ? MaxComponent(Vector3.Scale(mesh.bounds.size, AbsScale(go.transform.localScale))) : 0f;
+                slot.AddRenderer(renderer, extent);
 
                 if (ClassicBusParts.WheelOf(part.Name) is { } wheel)
                     slot.Wheels.Register(section, wheel, go.transform);
@@ -466,6 +480,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             return true;
         }
+
+        static float MaxComponent(Vector3 v) => Math.Max(v.x, Math.Max(v.y, v.z));
+
+        static Vector3 AbsScale(Vector3 s) => new(Math.Abs(s.x), Math.Abs(s.y), Math.Abs(s.z));
 
         static float TransformZ(Vector3 point, float[] m) =>
             m[2] * point.x + m[6] * point.y + m[10] * point.z + m[14];
@@ -582,6 +600,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             bool _lightsApplied;
             SignEntry? _appliedSign;
             int _appliedSignFrame = -1;
+            readonly List<Renderer> _shadowCandidates = new();
+            bool _shadowsOn;
 
             internal ModelSlot(VisualEntry entry, PuppetAssets assets, IReadOnlyList<GameObject> sections)
             {
@@ -609,6 +629,26 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal List<(Renderer Renderer, DisplaySlot Slot)> Displays { get; } = new();
             internal PuppetWheels Wheels { get; } = new();
             internal PuppetDoors Doors { get; } = new();
+            internal int RendererCount { get; private set; }
+            internal int ShadowCasterCount => _shadowsOn ? _shadowCandidates.Count : 0;
+
+            /// <summary>Registra a peça criada; toda peça nasce sem sombra e só as grandes entram no <see cref="SetShadows"/>.</summary>
+            internal void AddRenderer(Renderer renderer, float largestExtentMetres)
+            {
+                RendererCount++;
+                bool candidate = PuppetShadowPolicy.IsShadowCandidate(largestExtentMetres);
+                if (candidate) _shadowCandidates.Add(renderer);
+                renderer.shadowCastingMode = candidate && _shadowsOn ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            }
+
+            internal void SetShadows(bool on)
+            {
+                if (_shadowsOn == on) return;
+                _shadowsOn = on;
+                ShadowCastingMode mode = on ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                foreach (Renderer renderer in _shadowCandidates)
+                    if (renderer != null && !renderer.WasCollected) renderer.shadowCastingMode = mode;
+            }
 
             internal void FinalizeRigs()
             {
@@ -734,6 +774,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Lights.Clear();
                 Skins.Clear();
                 Displays.Clear();
+                _shadowCandidates.Clear();
+                RendererCount = 0;
                 _appliedSkins.Clear();
                 _lightSlots.Clear();
                 _entry.ActiveUsers = Math.Max(0, _entry.ActiveUsers - 1);

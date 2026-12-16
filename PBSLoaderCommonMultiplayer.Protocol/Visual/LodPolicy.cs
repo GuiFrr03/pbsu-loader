@@ -14,7 +14,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         Lod0 = 0,
     }
 
-    /// <summary>Raios de exibição (com histerese), pré-busca e limite de LOD0 simultâneos.</summary>
+    /// <summary>Raios de exibição (com histerese), pré-busca e limites de LOD0 e LOD1 simultâneos.</summary>
     public sealed record LodSettings(
         float Lod0EnterMetres = 40f,
         float Lod0ExitMetres = 55f,
@@ -24,7 +24,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         float Lod2ExitMetres = 440f,
         float Lod0PrefetchMetres = 200f,
         float Lod1PrefetchMetres = 600f,
-        int MaxLod0 = 6)
+        int MaxLod0 = 3,
+        int MaxLod1 = 8)
     {
         public static readonly LodSettings Default = new();
     }
@@ -67,14 +68,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
     /// </summary>
     public static class LodPolicy
     {
-        // Folga de desempate para quem já está em LOD0 não perder a vaga para um ônibus quase na mesma distância.
-        const float Lod0StickyBonusMetres = 5f;
+        const float StickyBonusMetres = 5f;
 
         public static IReadOnlyList<LodDecision> Evaluate(IReadOnlyList<LodPlayerInput> players, LodSettings? settings = null)
         {
             LodSettings cfg = settings ?? LodSettings.Default;
             int maxLod0 = Math.Max(0, cfg.MaxLod0);
             var desired = new DisplayLod[players.Count];
+            var distances = new float[players.Count];
 
             var lod0DisplayCandidates = new List<(int Index, float Score, ushort Id)>();
             var lod0PrefetchCandidates = new List<(int Index, float Score, ushort Id)>();
@@ -84,7 +85,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 LodPlayerInput p = players[i];
                 desired[i] = RawDesired(p.DistanceMetres, p.CurrentDisplay, cfg);
                 if (!IsValidDistance(p.DistanceMetres, out float d)) continue;
-                float score = p.CurrentDisplay == DisplayLod.Lod0 ? d - Lod0StickyBonusMetres : d;
+                distances[i] = d;
+                float score = StickyScore(d, p.CurrentDisplay, DisplayLod.Lod0);
                 if (desired[i] == DisplayLod.Lod0) lod0DisplayCandidates.Add((i, score, p.PlayerId));
                 if (d <= cfg.Lod0PrefetchMetres) lod0PrefetchCandidates.Add((i, score, p.PlayerId));
             }
@@ -95,6 +97,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             {
                 if (desired[i] == DisplayLod.Lod0 && !lod0DisplayAllowed.Contains(i)) desired[i] = DisplayLod.Lod1;
             }
+            CapLod1(players, desired, distances, Math.Max(0, cfg.MaxLod1));
             var lod0PrefetchAllowed = TopIndices(lod0PrefetchCandidates, maxLod0);
 
             var decisions = new LodDecision[players.Count];
@@ -109,6 +112,25 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             }
             return decisions;
         }
+
+        static void CapLod1(IReadOnlyList<LodPlayerInput> players, DisplayLod[] desired, float[] distances, int maxLod1)
+        {
+            var candidates = new List<(int Index, float Score, ushort Id)>();
+            for (int i = 0; i < players.Count; i++)
+            {
+                if (desired[i] == DisplayLod.Lod1)
+                    candidates.Add((i, StickyScore(distances[i], players[i].CurrentDisplay, DisplayLod.Lod1), players[i].PlayerId));
+            }
+            if (candidates.Count <= maxLod1) return;
+            HashSet<int> allowed = TopIndices(candidates, maxLod1);
+            foreach ((int index, _, _) in candidates)
+            {
+                if (!allowed.Contains(index)) desired[index] = DisplayLod.Lod2;
+            }
+        }
+
+        static float StickyScore(float distance, DisplayLod current, DisplayLod level) =>
+            current == level ? distance - StickyBonusMetres : distance;
 
         static bool IsValidDistance(float? distance, out float value)
         {

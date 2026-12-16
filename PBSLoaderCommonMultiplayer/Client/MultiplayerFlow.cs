@@ -22,6 +22,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly MelonPreferences_Entry<bool> _feedVisible;
         readonly MelonPreferences_Entry<int> _cacheQuotaMb;
         readonly MelonPreferences_Entry<int> _maxLod0;
+        readonly MelonPreferences_Entry<int> _maxLod1;
         readonly MelonPreferences_Entry<int> _remoteAudioVolume;
         readonly MelonPreferences_Entry<string> _directoryUrl;
         readonly MelonPreferences_Entry<string> _contentFolder;
@@ -47,8 +48,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                 "Exibe entradas, saídas e trocas de ônibus no canto superior direito durante a partida.");
             _cacheQuotaMb = preferences.CreateEntry("CacheVisualMB", 5120, "Cota do cache visual (MB)",
                 "Espaço máximo em disco para os pacotes de visualização dos ônibus remotos (padrão 5120 MB = 5 GB).");
-            _maxLod0 = preferences.CreateEntry("MaximoLod0", 6, "Máximo de ônibus em detalhe total (LOD0)",
-                "Quantos ônibus próximos sobem para o modelo completo ao mesmo tempo (padrão 6).");
+            _maxLod0 = preferences.CreateEntry("MaximoLod0", LodSettings.Default.MaxLod0, "Máximo de ônibus em detalhe total (LOD0)",
+                $"Quantos ônibus próximos sobem para o modelo completo ao mesmo tempo, com sombra (padrão {LodSettings.Default.MaxLod0}).");
+            _maxLod1 = preferences.CreateEntry("MaximoLod1", LodSettings.Default.MaxLod1, "Máximo de ônibus em detalhe médio (LOD1)",
+                $"Quantos ônibus até 150 m ficam no modelo médio; os demais usam o modelo leve (padrão {LodSettings.Default.MaxLod1}).");
+            MigrateLodDefaults(preferences);
             _remoteAudioVolume = preferences.CreateEntry("VolumeOutrosJogadores", 75, "Volume dos outros jogadores (%)",
                 "Volume de 0 a 100 para motor, portas e sinais sonoros dos ônibus de outros jogadores (0 desliga).");
             _directoryUrl = preferences.CreateEntry("UrlDiretorio", DirectoryProtocol.DefaultDirectoryUrl, "URL do diretório público",
@@ -173,7 +177,19 @@ namespace PBSLoaderCommonMultiplayer.Client
             puppets.AudioVolume = Math.Clamp(_remoteAudioVolume.Value, 0, 100) / 100f;
             puppets.CacheQuotaBytes = (long)Math.Clamp(_cacheQuotaMb.Value, 256, 65536) << 20;
             int maxLod0 = Math.Clamp(_maxLod0.Value, 0, 32);
-            if (puppets.LodSettings.MaxLod0 != maxLod0) puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0 };
+            int maxLod1 = Math.Clamp(_maxLod1.Value, 0, 64);
+            if (puppets.LodSettings.MaxLod0 != maxLod0 || puppets.LodSettings.MaxLod1 != maxLod1)
+                puppets.LodSettings = puppets.LodSettings with { MaxLod0 = maxLod0, MaxLod1 = maxLod1 };
+        }
+
+        // Roda uma vez só. Quem escolheu 6 de propósito também é migrado: o arquivo não distingue escolha de padrão antigo.
+        void MigrateLodDefaults(MelonPreferences_Category preferences)
+        {
+            const int LegacyMaxLod0 = 6;
+            MelonPreferences_Entry<int> version = preferences.CreateEntry("VersaoPadroesLod", 0, is_hidden: true);
+            if (version.Value >= 1) return;
+            if (_maxLod0.Value == LegacyMaxLod0) _maxLod0.Value = LodSettings.Default.MaxLod0;
+            version.Value = 1;
         }
 
         void SyncSessionEvents()
