@@ -332,7 +332,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             ContentIntegrityException => "O conteúdo do servidor mudou ou chegou corrompido. Tente de novo.",
             ContentPathTooLongException p =>
-                $"O mapa ficaria incompleto: {p.SkippedFiles} arquivo(s) passam do limite de caminho do Windows nesta pasta. Nada foi baixado.",
+                $"O mapa ficaria incompleto: {p.SkippedFiles} arquivo(s) passam do limite de caminho do Windows nesta pasta. Nada foi baixado. "
+                + "Escolha uma pasta mais curta em \"Pasta do conteúdo baixado\", nas opções do Multiplayer.",
             ContentRejectedException r when r.Message.Contains("free disk space") => "Falta espaço em disco.",
             ContentRejectedException r when r.Message.Contains("not created by multiplayer") =>
                 "Já existe uma pasta com esse nome que não é do multiplayer; nada foi apagado.",

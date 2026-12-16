@@ -29,7 +29,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Func<string?> _password;
         readonly Action<bool> _reopenVehicles;
         readonly string _modRoot;
-        readonly string _contentRoot;
+        readonly Func<string> _contentRoot;
         ContentSession? _session;
         PrivateRoomTarget? _privateTarget;
         LocalMapInfo? _privateMap;
@@ -41,7 +41,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         bool _reopenPrivateOnMenu;
         bool _recoveryChecked;
 
-        internal JoinFlow(Func<string> playerName, Func<string?> password, Action<bool> reopenVehicles, string modRoot, string contentRoot)
+        internal JoinFlow(Func<string> playerName, Func<string?> password, Action<bool> reopenVehicles, string modRoot, Func<string> contentRoot)
         {
             _playerName = playerName;
             _password = password;
@@ -337,7 +337,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             try
             {
                 session?.ClearPreviews();
-                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds, session, _contentRoot);
+                _game = new SessionClient(connection, handshake.Welcome!, selection.Vehicle, () => Clock.ElapsedMilliseconds, session, _contentRoot());
                 return null;
             }
             catch (InvalidOperationException e)

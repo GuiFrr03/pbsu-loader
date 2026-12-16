@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using MelonLoader;
 using MelonLoader.Utils;
 using PBSLoaderCommonInterface;
@@ -23,13 +24,21 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly MelonPreferences_Entry<int> _maxLod0;
         readonly MelonPreferences_Entry<int> _remoteAudioVolume;
         readonly MelonPreferences_Entry<string> _directoryUrl;
+        readonly MelonPreferences_Entry<string> _contentFolder;
+        readonly string _legacyContentRoot;
+        string? _contentRoot;
+        string? _resolvedFor;
+        bool _legacyDeleted;
 
         internal MultiplayerFlow()
         {
             string modRoot = Path.Combine(MelonEnvironment.UserDataDirectory, PBSLoaderCommonMultiplayerMod.ModName);
-            ContentRoot = Path.Combine(modRoot, "conteudo");
+            _legacyContentRoot = Path.Combine(modRoot, "conteudo");
             Trust = new ServerTrustStore(modRoot);
             MelonPreferences_Category preferences = MelonPreferences.CreateCategory(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer");
+            _contentFolder = preferences.CreateEntry("PastaConteudo", "", "Pasta do conteúdo baixado",
+                "Onde fica a pasta PBSMP com os mapas e ônibus baixados dos servidores. Vazio usa a raiz do disco do jogo (ex.: C:\\PBSMP). "
+                + "Aceita só a letra de outro disco (D:) ou uma pasta (D:\\Jogos vira D:\\Jogos\\PBSMP). Vale na próxima vez que abrir um servidor.");
             _animateLoading = preferences.CreateEntry("AnimarCarregamento", true, "Animar o carregamento dos ônibus",
                 "O anel do contorno sobe e desce enquanto o ônibus de outro jogador carrega. Desligado, ele fica parado.");
             _chatVisible = preferences.CreateEntry("ChatVisivel", true, "Mostrar chat na tela",
@@ -47,7 +56,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Servers = new ServerScreen(Trust, OpenContent, () => _directoryUrl.Value, () => PrivateRooms!.OpenCreateRoom());
             Content = new ContentScreens(() => _session, () => Servers.Screen.Abrir(), EnterLine);
             PrivateRooms = new PrivateRoomScreens(() => Servers.PlayerName, () => Servers.Password, () => Servers.Screen.Abrir(), EnterPrivateLine, SwitchPrivateVehicle, () => Servers.OpenProfileModal());
-            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, ReopenVehicleSelection, modRoot, ContentRoot);
+            Join = new JoinFlow(() => Servers.PlayerName, () => Servers.Password, ReopenVehicleSelection, modRoot, () => ContentRoot);
             Players = new PlayersPanel(() => Join.Game, () => Join.SessionDisplayName, () => Join.MapDisplayName, () => Servers.PlayerName, _animateLoading, _remoteAudioVolume, _chatVisible, _feedVisible, OpenInSessionVehicleSwitch, () => Join.LeaveToMenu(), () => Join.ActiveHost);
             Dock = new MultiplayerDock(() => Join.Joined, () => Players.IsOpen, OpenInSessionVehicleSwitch, () => Players.Toggle(), PlayersDockTooltip);
             Chat = new ChatHud(() => Join.Joined, () => _chatVisible.Value, text => Join.Game?.SendChat(text));
@@ -68,7 +77,51 @@ namespace PBSLoaderCommonMultiplayer.Client
             return $"Sessão Multiplayer · {role}{count} online ({PlayersPanel.Shortcut})";
         }
 
-        internal string ContentRoot { get; }
+        /// <summary>
+        /// Raiz do conteúdo baixado, resolvida de novo quando o jogador muda a preferência. Durante uma partida ela não muda:
+        /// o jogo está apontado para as pastas da raiz atual.
+        /// </summary>
+        internal string ContentRoot
+        {
+            get
+            {
+                string configured = _contentFolder.Value ?? "";
+                bool inGame = Join.Joined || GameRedirect.Active;
+                if (_contentRoot == null || (_resolvedFor != configured && !inGame)) ResolveContentRoot(configured);
+                return _contentRoot!;
+            }
+        }
+
+        void ResolveContentRoot(string configured)
+        {
+            ContentRootChoice choice = ContentRootResolver.Choose(configured, MelonEnvironment.GameRootDirectory, _legacyContentRoot,
+                ContentRootResolver.CanUse);
+            _resolvedFor = configured;
+            _contentRoot = choice.Root;
+            if (choice.IsFallback) MelonLogger.Warning($"[Multiplayer] {choice.Problem}; usando {choice.Root}");
+            else MelonLogger.Msg($"[Multiplayer] conteúdo baixado em {choice.Root}");
+            DeleteLegacyOnce(choice);
+        }
+
+        // A pasta antiga em UserData só guardava conteúdo baixado, que volta a ser baixado na raiz nova.
+        void DeleteLegacyOnce(ContentRootChoice choice)
+        {
+            if (_legacyDeleted || Join.Joined || GameRedirect.Active || !ContentRootResolver.ShouldDeleteLegacy(_legacyContentRoot, choice)) return;
+            _legacyDeleted = true;
+            string legacy = _legacyContentRoot;
+            Task.Run(() =>
+            {
+                try
+                {
+                    Directory.Delete(legacy, recursive: true);
+                    MelonLogger.Msg($"[Multiplayer] pasta de conteúdo antiga apagada: {legacy}");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    MelonLogger.Warning($"[Multiplayer] não deu para apagar a pasta de conteúdo antiga {legacy}: {e.Message}");
+                }
+            });
+        }
 
         internal ServerTrustStore Trust { get; }
 
@@ -249,12 +302,13 @@ namespace PBSLoaderCommonMultiplayer.Client
                     return;
                 }
             }
-            if (_session == null || !_session.Matches(server) || _session.CatalogError != null)
+            string contentRoot = ContentRoot;
+            if (_session == null || !_session.Matches(server) || _session.CatalogError != null || _session.ContentRoot != contentRoot)
             {
                 _session?.Dispose();
                 _session = null;
-                Directory.CreateDirectory(ContentRoot);
-                _session = new ContentSession(server, ContentRoot, CopyFromPlayerMods ? PlayerModFolders() : Array.Empty<string>());
+                Directory.CreateDirectory(contentRoot);
+                _session = new ContentSession(server, contentRoot, CopyFromPlayerMods ? PlayerModFolders() : Array.Empty<string>());
                 _session.LoadCatalog();
             }
             Content.Vehicles.Abrir();

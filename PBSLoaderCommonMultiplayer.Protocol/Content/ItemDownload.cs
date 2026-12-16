@@ -19,13 +19,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Content
     {
         const string StagingFolder = ".preparo";
 
-        /// <summary>Nome de pasta do servidor: host e porta, com o que não é letra, dígito, ponto ou hífen trocado por <c>_</c>.</summary>
+        /// <summary>
+        /// Nome de pasta do servidor: 8 dígitos do hash de host e porta. Um nome de host chega a dezenas de caracteres, e
+        /// cada um deles sai do limite de caminho que sobra para os arquivos do mapa.
+        /// </summary>
         public static string ServerFolder(string host, int port)
         {
-            var name = new StringBuilder();
-            foreach (char c in host.ToLowerInvariant()) name.Append(c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '-' ? c : '_');
-            name.Append('_').Append(port);
-            return name.ToString().Trim('.');
+            string key = host.Trim().ToLowerInvariant() + ":" + port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return ContentHash.Of(Encoding.UTF8.GetBytes(key)).Substring(0, 8);
         }
 
         /// <summary>Raiz do item. Nomes longos são compactados com hash curto para economizar espaço no MAX_PATH do Windows.</summary>

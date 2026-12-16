@@ -355,15 +355,30 @@ namespace PBSLoaderCommonMultiplayer.Tests.Content
         [Fact]
         public void RootsAreSeparatedByServerKindAndItem()
         {
-            Assert.Equal("meu.servidor.com_7777", ContentRoots.ServerFolder("Meu.Servidor.com", 7777));
-            Assert.Equal("__1_7777", ContentRoots.ServerFolder("::1", 7777));
             Assert.Equal(Path.Combine("c", "s_1", "onibus", "Onibus A"), ContentRoots.ItemRoot("c", "s_1", ContentKind.Bus, "Onibus A"));
             Assert.Equal(Path.Combine("c", "s_1", "mapas", "Mapa"), ContentRoots.ItemRoot("c", "s_1", ContentKind.Map, "Mapa"));
             Assert.Throws<ContentRejectedException>(() => ContentRoots.ItemRoot("c", "s_1", ContentKind.Visual, "LOD0"));
             Assert.Throws<ContentRejectedException>(() => ContentRoots.ItemRoot("c", "s_1", ContentKind.Bus, ".."));
             Assert.Throws<ContentRejectedException>(() => ContentRoots.Staging("c", "s_1", "x"));
-            Assert.Equal("_0", ContentRoots.ServerFolder("...", 0));
-            Assert.Equal("_.._x_c_1", ContentRoots.ServerFolder("/../x\\c", 1));
+        }
+
+        [Theory]
+        [InlineData("mp-ccs.pbs-loader.tech", 7777)]
+        [InlineData("::1", 7777)]
+        [InlineData("/../x\\c", 1)]
+        [InlineData("...", 0)]
+        public void ServerFoldersAreEightHexDigitsWhateverTheHost(string host, int port)
+        {
+            string folder = ContentRoots.ServerFolder(host, port);
+
+            Assert.Matches("^[0-9a-f]{8}$", folder);
+        }
+
+        [Fact]
+        public void ServerFolderIgnoresCaseAndSpacesButNotThePort()
+        {
+            Assert.Equal(ContentRoots.ServerFolder("Meu.Servidor.com", 7777), ContentRoots.ServerFolder(" meu.servidor.com ", 7777));
+            Assert.NotEqual(ContentRoots.ServerFolder("meu.servidor.com", 7777), ContentRoots.ServerFolder("meu.servidor.com", 7778));
         }
 
         [Fact]
