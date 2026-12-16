@@ -19,6 +19,14 @@ namespace PBSLoaderCommonInterface
         readonly Dictionary<string, float> _tentarDeNovo = new();
         HashSet<string> _cobertos;
         float _fotografarAte;
+        readonly Dictionary<string, Func<Transform>> _porCaminho = new();
+
+        // Filhos diretos do original com a resposta de cobertura já calculada. Ler nome e GameObject de cada filho
+        // cria objetos .NET a cada chamada (wrapper Il2Cpp e cópia da string), e a checagem roda duas vezes por quadro.
+        readonly List<(GameObject go, string nome, bool coberto)> _filhos = new();
+        int _filhosContados = -1;
+        float _relerFilhosEm;
+        const float RelerFilhosSegundos = 1f;
 
         // Raiz do Canvas original. Padrão: root da cena com esse nome (e esse filho).
         protected virtual string NomeCanvas => null;
@@ -35,6 +43,8 @@ namespace PBSLoaderCommonInterface
 
         // Identidade da tela (registro, auditoria, log). Telas genéricas com várias instâncias sobrescrevem.
         internal virtual string Nome => GetType().Name;
+        string _trechoSync;
+        internal string TrechoSync => _trechoSync ??= "sync " + Nome;
         internal RectTransform RaizNova => raiz;
         internal Transform RaizOriginal => raizOrig;
 
@@ -104,13 +114,29 @@ namespace PBSLoaderCommonInterface
 
         internal string ElementoNaoCoberto()
         {
-            if (Time.unscaledTime < _fotografarAte) { Fotografar(); return null; }
-            for (int i = 0; i < raizOrig.childCount; i++)
+            if (Time.unscaledTime < _fotografarAte) { Fotografar(); _filhosContados = -1; return null; }
+            int contagem = raizOrig.childCount;
+            if (contagem != _filhosContados || Time.unscaledTime >= _relerFilhosEm) LerFilhos(contagem);
+            foreach (var (go, nome, coberto) in _filhos)
             {
-                var f = raizOrig.GetChild(i);
-                if (f.gameObject.activeSelf && !_cobertos.Contains(f.name)) return f.name;
+                if (coberto) continue;
+                if (go == null || go.WasCollected) { _filhosContados = -1; continue; }
+                if (go.activeSelf) return nome;
             }
             return null;
+        }
+
+        void LerFilhos(int contagem)
+        {
+            _filhos.Clear();
+            for (int i = 0; i < contagem; i++)
+            {
+                var f = raizOrig.GetChild(i);
+                var nome = f.name;
+                _filhos.Add((f.gameObject, nome, _cobertos.Contains(nome)));
+            }
+            _filhosContados = contagem;
+            _relerFilhosEm = Time.unscaledTime + RelerFilhosSegundos;
         }
 
         internal bool PrecisaOriginal() => ElementoNaoCoberto() != null;
@@ -208,27 +234,66 @@ namespace PBSLoaderCommonInterface
         // ---------- localizar originais ----------
 
         // A raiz do jogo some na troca de cena enquanto o nosso canvas ainda roda alguns quadros.
-        protected Transform O(string caminho) => Cache("p:" + caminho, () => RaizViva ? raizOrig.Find(caminho) : null);
+        protected Transform O(string caminho)
+        {
+            if (caminho == null) return null;
+            if (!_porCaminho.TryGetValue(caminho, out var achar))
+            {
+                var chave = "p:" + caminho;
+                Func<Transform> procurar = () => RaizViva ? raizOrig.Find(caminho) : null;
+                achar = () => Cache(chave, procurar);
+                _porCaminho[caminho] = achar;
+            }
+            return achar();
+        }
 
         bool RaizViva => raizOrig != null && !raizOrig.WasCollected;
 
         protected Func<Transform> P(string caminho) => caminho == null ? null : () => O(caminho);
 
         // Botão original cujo onClick chama "metodo" (com esse argumento int, se informado).
-        protected Func<Transform> Chama(string metodo, int? arg = null) =>
-            () => Cache($"m:{metodo}:{arg}", () => RaizViva ? Orig.BotaoQueChama(raizOrig, metodo, arg) : null);
-
-        protected static Func<Transform> De(Func<Component> c) => () =>
+        protected Func<Transform> Chama(string metodo, int? arg = null)
         {
-            var x = c();
-            return x != null && !x.WasCollected ? x.transform : null;
-        };
+            var chave = $"m:{metodo}:{arg}";
+            Func<Transform> procurar = () => RaizViva ? Orig.BotaoQueChama(raizOrig, metodo, arg) : null;
+            return () => Cache(chave, procurar);
+        }
 
-        protected static Func<Transform> DeGo(Func<GameObject> g) => () =>
+        protected static Func<Transform> De(Func<Component> c)
         {
-            var x = g();
-            return x != null && !x.WasCollected ? x.transform : null;
-        };
+            var ultimo = new TransformDe();
+            return () => ultimo.De(c());
+        }
+
+        protected static Func<Transform> DeGo(Func<GameObject> g)
+        {
+            var ultimo = new TransformDe();
+            return () => ultimo.De(g());
+        }
+
+        // Transform do último objeto pedido, reaproveitado enquanto o objeto nativo for o mesmo: x.transform cria
+        // um wrapper .NET novo a cada chamada, e os vínculos pedem isso todo quadro.
+        sealed class TransformDe
+        {
+            IntPtr _de;
+            Transform _transform;
+
+            internal Transform De(Component x) =>
+                x != null && !x.WasCollected ? Guardar(x.Pointer, x, null) : null;
+
+            internal Transform De(GameObject x) =>
+                x != null && !x.WasCollected ? Guardar(x.Pointer, null, x) : null;
+
+            Transform Guardar(IntPtr ponteiro, Component c, GameObject g)
+            {
+                if (ponteiro != _de || _transform == null || _transform.WasCollected)
+                {
+                    _transform = c != null ? c.transform : g.transform;
+                    _de = ponteiro;
+                }
+                return _transform;
+            }
+        }
 
         // Cache com nova tentativa a cada 1 s quando não achou (evita varrer a cena todo frame).
         Transform Cache(string chave, Func<Transform> achar)
@@ -373,6 +438,7 @@ namespace PBSLoaderCommonInterface
             bool titulo = t.name == "Titulo";
             t.gameObject.name = titulo ? "TituloEspelho" : "TextoEspelho";
             var esconder = alvoVisivel ?? t.gameObject;
+            string escrito = null;
             Sync(() =>
             {
                 var o = alvo();
@@ -381,7 +447,7 @@ namespace PBSLoaderCommonInterface
                 if (titulo && s != null) s = s.ToUpperInvariant();
                 bool vis = !string.IsNullOrWhiteSpace(s);
                 if (esconder.activeSelf != vis) esconder.SetActive(vis);
-                if (vis && t.text != s) t.text = s;
+                if (vis && s != escrito) { t.text = s; escrito = s; }
             });
             return t;
         }

@@ -34,14 +34,52 @@ namespace PBSLoaderCommonInterface
         {
             readonly string _nome;
             readonly long _ini;
-            internal Trecho(string nome) { _nome = nome; _ini = Ligado ? Stopwatch.GetTimestamp() : 0; }
+            readonly long _bytesIni;
+            internal Trecho(string nome)
+            {
+                _nome = nome;
+                _ini = Ligado ? Stopwatch.GetTimestamp() : 0;
+                _bytesIni = _ini == 0 ? 0 : GC.GetAllocatedBytesForCurrentThread();
+            }
             public void Dispose()
             {
                 if (_ini == 0 || !Ligado) return;
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - _bytesIni;
                 double ms = (Stopwatch.GetTimestamp() - _ini) * MsPorTick;
                 _quadro.TryGetValue(_nome, out var a);
                 _quadro[_nome] = a + ms;
+                _alocacao.TryGetValue(_nome, out var b);
+                _alocacao[_nome] = b + bytes;
             }
+        }
+
+        // Bytes .NET por trecho, somados na janela: cada coleta do GC .NET pausa o jogo inteiro, então o que importa
+        // é quem aloca, não só quem demora. Trechos aninhados contam no pai e no filho.
+        static readonly Dictionary<string, long> _alocacao = new();
+        static int _quadrosNaJanela;
+        static float _inicioJanela = -1f;
+        const float JanelaAlocacaoSegundos = 10f;
+
+        static void RegistrarAlocacao()
+        {
+            _quadrosNaJanela++;
+            if (_inicioJanela < 0f) _inicioJanela = Time.unscaledTime;
+            if (Time.unscaledTime - _inicioJanela < JanelaAlocacaoSegundos) return;
+            var lista = new List<KeyValuePair<string, long>>(_alocacao);
+            lista.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var sb = new StringBuilder();
+            sb.Append($"[Alocação] KB por quadro em {_quadrosNaJanela} quadros");
+            int n = 0;
+            foreach (var kv in lista)
+            {
+                double kb = kv.Value / 1024.0 / _quadrosNaJanela;
+                if (kb < 0.05 || n++ >= 16) break;
+                sb.Append(n == 1 ? ": " : ", ").Append(kv.Key).Append(' ').Append(kb.ToString("0.00"));
+            }
+            MelonLogger.Msg(sb.ToString());
+            _alocacao.Clear();
+            _quadrosNaJanela = 0;
+            _inicioJanela = Time.unscaledTime;
         }
 
         internal static Trecho Medir(string nome) => new(nome);
@@ -76,6 +114,7 @@ namespace PBSLoaderCommonInterface
             }
             _g0 = GC.CollectionCount(0); _g2 = GC.CollectionCount(2); _gIl = Il2CppSystem.GC.CollectionCount(0);
             _quadro.Clear();
+            RegistrarAlocacao();
         }
 
         // ---------- trocas de tela ----------

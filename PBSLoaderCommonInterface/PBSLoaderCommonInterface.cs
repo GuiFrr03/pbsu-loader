@@ -139,6 +139,11 @@ namespace PBSLoaderCommonInterface
 
         public override void OnUpdate()
         {
+            using (Desempenho.Medir("·update inteiro")) AtualizarQuadro();
+        }
+
+        void AtualizarQuadro()
+        {
             if (Application.runInBackground != _rodarForaDeFoco.Value) Application.runInBackground = _rodarForaDeFoco.Value;
             if (_gravarEm >= 0 && Time.unscaledTime >= _gravarEm)
             {
@@ -156,7 +161,7 @@ namespace PBSLoaderCommonInterface
             using (Desempenho.Medir("paineis")) Paineis.Atualizar();
             using (Desempenho.Medir("telas cheias")) PBSLoaderCommonInterface.Telas.Atualizar();
             using (Desempenho.Medir("permissão")) PermissaoScripts.Atualizar();
-            Atualizacoes.ModUpdateNotifier.Tick();
+            using (Desempenho.Medir("avisos de atualização")) Atualizacoes.ModUpdateNotifier.Tick();
             using (Desempenho.Medir("visuais")) Kit.AtualizarVisuais();
             using (Desempenho.Medir("animações")) { Anim.Atualizar(); Anim.AtualizarTransicao(); }
             using (Desempenho.Medir("prévia 3D")) Garagem.Previa3D.Atualizar();
@@ -210,7 +215,7 @@ namespace PBSLoaderCommonInterface
                     using (Desempenho.Medir("mostrar")) t.Mostrar(nova);
                     if (nova && t.RaizNova.gameObject.activeInHierarchy)
                     {
-                        using (Desempenho.Medir("sync " + t.Nome)) t.Atualizar();
+                        using (Desempenho.Medir(t.TrechoSync)) t.Atualizar();
                         if (Inspecao.Ativa) Auditar(t, false); // auditoria contínua só no tour (o atalho "GravarUi" audita na hora)
                     }
                 }

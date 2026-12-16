@@ -41,6 +41,18 @@ namespace PBSLoaderCommonInterface
             public Image varreImg;
             float v;
             bool _dentroAntes, _escalado;
+            // Wrappers guardados: pedir gameObject, rectTransform ou GetComponent ao Il2Cpp cria um objeto .NET novo
+            // a cada chamada, e isto roda por quadro em cada controle visível.
+            GameObject _go;
+            RectTransform _marcaRt;
+            RectTransform _dicaDe;
+            CanvasGroup _dicaGrupo;
+
+            internal bool AtivoNaHierarquia()
+            {
+                if (_go == null || _go.WasCollected) _go = sel.gameObject;
+                return _go.activeInHierarchy;
+            }
 
             public void Passo(float k)
             {
@@ -80,7 +92,8 @@ namespace PBSLoaderCommonInterface
                     marca.color = Mix(mN, mH, mH, mA);
                     // A barra vermelha cresce do centro para as pontas.
                     float m = Mathf.Max(h, a);
-                    marca.rectTransform.localScale = new Vector3(1f, 1f - (1f - m) * (1f - m), 1f);
+                    if (_marcaRt == null || _marcaRt.WasCollected) _marcaRt = marca.rectTransform;
+                    _marcaRt.localScale = new Vector3(1f, 1f - (1f - m) * (1f - m), 1f);
                 }
                 var tc = Mix(tN, tH, tH, tA);
                 tc.a *= d;
@@ -98,8 +111,12 @@ namespace PBSLoaderCommonInterface
 
                 if (dica != null)
                 {
-                    var g = dica.GetComponent<CanvasGroup>();
-                    if (g != null) g.alpha = Mathf.Clamp01((h - 0.35f) / 0.65f);
+                    if (!ReferenceEquals(_dicaDe, dica) || (_dicaGrupo != null && _dicaGrupo.WasCollected))
+                    {
+                        _dicaDe = dica;
+                        _dicaGrupo = dica.GetComponent<CanvasGroup>();
+                    }
+                    if (_dicaGrupo != null) _dicaGrupo.alpha = Mathf.Clamp01((h - 0.35f) / 0.65f);
                 }
             }
         }
@@ -117,7 +134,7 @@ namespace PBSLoaderCommonInterface
                 try
                 {
                     if (v.sel == null || v.sel.WasCollected) { _visuais.RemoveAt(i); continue; }
-                    if (!v.sel.gameObject.activeInHierarchy) continue;
+                    if (!v.AtivoNaHierarquia()) continue;
                     v.Passo(k);
                 }
                 catch { _visuais.RemoveAt(i); }
