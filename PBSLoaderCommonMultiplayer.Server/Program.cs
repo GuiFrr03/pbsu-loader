@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
+using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Security;
 using PBSLoaderCommonMultiplayer.Server.Bots;
 using PBSLoaderCommonMultiplayer.Server.Config;
@@ -14,6 +15,7 @@ using PBSLoaderCommonMultiplayer.Server.Listing;
 using PBSLoaderCommonMultiplayer.Server.Logging;
 using PBSLoaderCommonMultiplayer.Server.Traffic;
 using PBSLoaderCommonMultiplayer.Server.Transport;
+using PBSLoaderCommonMultiplayer.Server.Update;
 
 namespace PBSLoaderCommonMultiplayer.Server
 {
@@ -24,6 +26,8 @@ namespace PBSLoaderCommonMultiplayer.Server
   mp-servidor preparar [--config servidor.toml]
   mp-servidor robos --endereco 127.0.0.1:7777 [--quantidade 31] [--segundos 30] [--espalhar 0] [--senha X]
   mp-servidor medir [--quantidade 31] [--segundos 20] [--espalhar 0]
+  mp-servidor chave-release --chave <arquivo>
+  mp-servidor assinar-release --chave <arquivo> --zip mp-servidor-X.Y.Z.zip [--protocolo N]
 ";
 
         internal static int Main(string[] args)
@@ -38,6 +42,10 @@ namespace PBSLoaderCommonMultiplayer.Server
                     "preparar" => Prepare(options),
                     "robos" => RunBots(options),
                     "medir" => Measure(options),
+                    "chave-release" => options.TryGetValue("chave", out string? keyPath) && keyPath.Length > 0
+                        ? ReleaseTool.ShowKey(keyPath, Console.Out, Console.Error)
+                        : PrintUsage(),
+                    "assinar-release" => SignRelease(options),
                     _ => PrintUsage(),
                 };
             }
@@ -272,6 +280,18 @@ namespace PBSLoaderCommonMultiplayer.Server
             Console.WriteLine(FormattableString.Invariant(
                 $"servidor: {(host.Statistics.BytesSent - sentBefore) / 1024.0 / seconds:0.0} KB/s enviados com {host.Session.JoinedCount} jogadores | {host.Session.Stats}"));
             return 0;
+        }
+
+        static int SignRelease(Dictionary<string, string> options)
+        {
+            if (!options.TryGetValue("chave", out string? keyPath) || keyPath.Length == 0
+                || !options.TryGetValue("zip", out string? zipPath) || zipPath.Length == 0)
+                return PrintUsage();
+            ushort protocol = options.ContainsKey("protocolo")
+                ? checked((ushort)Int(options, "protocolo", ProtocolLimits.Version))
+                : ProtocolLimits.Version;
+            if (protocol == 0) return PrintUsage();
+            return ReleaseTool.Sign(keyPath, zipPath, protocol, ReleaseTrust.PublicKey, Console.Out, Console.Error);
         }
 
         static int Int(Dictionary<string, string> options, string key, int fallback) =>
