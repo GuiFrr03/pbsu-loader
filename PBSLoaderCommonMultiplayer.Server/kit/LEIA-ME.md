@@ -95,6 +95,35 @@ Na primeira execução, o servidor gera uma chave criptográfica própria (**ECD
 
 ---
 
-## 8. Licença e responsabilidade pelo conteúdo
+## 8. Atualização automática
+
+A partir da versão 0.8.0, o servidor se atualiza sozinho pelas releases do projeto no GitHub. Quem está na 0.7.1 ou antes precisa baixar esta versão à mão uma última vez.
+
+- A cada 6 horas ele procura uma versão nova. Só aceita o pacote se ele vier com a assinatura do projeto e se o SHA-256 bater; pacote sem assinatura válida é ignorado e aparece no console.
+- A troca acontece quando o servidor fica **10 minutos sem ninguém conectado nem baixando conteúdo**, ou na próxima vez que você subir o servidor. Os arquivos da versão anterior ficam em `anterior/`.
+- Se a versão nova não chegar a abrir a porta, o servidor volta sozinho para a anterior e não tenta mais aquela versão.
+- Cada troca fica registrada em `atualizacao/historico.jsonl`.
+- `servidor.toml`, `identidade.key`, `mods/`, `conteudo/` e `logs/` nunca são tocados.
+
+Configure na seção `[atualizacao]` do `servidor.toml`: `habilitado = false` desliga, `verificar_a_cada_horas` e `minutos_vazio` ajustam os tempos, e `reinicio` diz como o servidor volta depois da troca:
+
+- **Rodando à mão (`servir` no terminal):** ele mesmo relança a versão nova, no mesmo console.
+- **systemd:** ele sai com o código 75 para o systemd relançar. A unit precisa de `Restart=on-failure` (ou `always`), senão o servidor fica parado depois de atualizar. Exemplo:
+  ```ini
+  [Service]
+  WorkingDirectory=/opt/mp-servidor
+  ExecStart=/usr/bin/dotnet /opt/mp-servidor/mp-servidor.dll servir
+  Restart=on-failure
+  RestartSec=5
+  ```
+  Sob systemd, uma versão que nem chega a iniciar o .NET não volta sozinha; nesse caso, copie de volta os arquivos de `anterior/`.
+- **Docker:** fica desligado, porque a versão nova vem pela imagem.
+- **Painéis de hospedagem que relançam o processo quando ele sai:** use `reinicio = "sair"`.
+
+O usuário que roda o servidor precisa poder gravar na pasta de instalação.
+
+---
+
+## 9. Licença e responsabilidade pelo conteúdo
 
 O `mp-servidor` apenas hospeda e distribui os mods de mapas e ônibus que **quem administra o servidor** escolheu preparar. Os créditos e links originais informados nos mods aparecem ao jogador na tela de Conteúdo do Servidor, mas **a responsabilidade por respeitar as licenças e autorizações dos criadores ao redistribuir mods é inteiramente de quem monta e opera o servidor**.
