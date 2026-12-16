@@ -76,6 +76,7 @@ namespace PBSLoaderCommonInterface
             HudPainel.CriarPreferencias(cat);
             HudRadar.CriarPreferencias(cat);
             Hud.CriarPreferencias(cat);
+            Desempenho.CriarPreferencias(cat);
             PermissaoScripts.Iniciar();
             TesteSdk.Iniciar();
             Atalhos.Registrar("PBSLoaderCommonInterface", "Painel", "Mostrar ou esconder o painel de condução", "", HudPainel.Alternar,

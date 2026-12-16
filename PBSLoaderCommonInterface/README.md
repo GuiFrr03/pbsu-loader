@@ -146,6 +146,7 @@ Opções de linha de comando do jogo, para testes automáticos:
 | `--pbsloadercommoninterface-onibus=TEXTO` | Escolhe o ônibus para a partida |
 | `--pbsloadercommoninterface-mapa=TEXTO` | Escolhe o mapa para a partida |
 | `--pbsloadercommoninterface-tour-telas` | Percorre as telas e mede o tempo de cada troca no `Latest.log` (`[Desempenho]`, `[Troca]`) |
+| `--pbsloadercommoninterface-desempenho` | Registra os quadros lentos no `Latest.log` (`[Desempenho]`, `[Troca]`), como a preferência `RegistrarDesempenho`; os tours já ligam isso sozinhos |
 | `--pbsloadercommoninterface-tour-cinema` | Tour de câmera pelo ônibus |
 | `--pbsloadercommoninterface-tour-abertura` | Tour da tela de abertura |
 | `--pbsloadercommoninterface-tour-menu` | Tour do menu |

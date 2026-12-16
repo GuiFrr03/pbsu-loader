@@ -11,7 +11,18 @@ namespace PBSLoaderCommonInterface
     // a divisão do que o mod gastou neles, e o tempo de cada troca de tela (clique -> cena -> revelação).
     internal static class Desempenho
     {
-        internal static bool Ligado = true;
+        static MelonPreferences_Entry<bool> _pref;
+        static bool _pelaLinhaDeComando;
+
+        internal static bool Ligado => _pelaLinhaDeComando || _pref?.Value == true;
+
+        internal static void CriarPreferencias(MelonPreferences_Category cat)
+        {
+            _pref = cat.CreateEntry("RegistrarDesempenho", false, "Registrar quadros lentos no log",
+                "Diagnóstico: grava no Latest.log cada quadro lento com o tempo gasto pela interface. Deixe desligado no dia a dia.");
+            _pelaLinhaDeComando = Array.Exists(Environment.GetCommandLineArgs(), a =>
+                a == "--pbsloadercommoninterface-desempenho" || a.StartsWith("--pbsloadercommoninterface-tour", StringComparison.Ordinal));
+        }
 
         static readonly Dictionary<string, double> _quadro = new();
         static float _ultimoRegistro;
@@ -26,7 +37,7 @@ namespace PBSLoaderCommonInterface
             internal Trecho(string nome) { _nome = nome; _ini = Ligado ? Stopwatch.GetTimestamp() : 0; }
             public void Dispose()
             {
-                if (!Ligado) return;
+                if (_ini == 0 || !Ligado) return;
                 double ms = (Stopwatch.GetTimestamp() - _ini) * MsPorTick;
                 _quadro.TryGetValue(_nome, out var a);
                 _quadro[_nome] = a + ms;

@@ -225,25 +225,25 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .FimSe()
                 .Se(() => Session?.Catalog != null)
                 .Secao("Mapa do servidor")
-                .Valor("Servidor", () => Session!.Catalog!.ServerName)
-                .Valor("Mapa", () => Session!.Catalog!.Map.Name)
-                .Valor("Situação", () => MapRow != null ? RowSummary(MapRow) : "—")
+                .Valor("Servidor", () => Session?.Catalog?.ServerName ?? "—")
+                .Valor("Mapa", () => Session?.Catalog?.Map.Name ?? "—")
+                .Valor("Situação", () => MapRow is { } map ? RowSummary(map) : "—")
                 .Alerta(MapAlertMessage, MapAlertLevel, MapAlertTitle)
                 .FimSe()
-                .Se(() => MapRow != null && StateOf(MapRow)?.Downloading == true)
-                .Barra("Progresso do mapa", () => StateOf(MapRow!)!.Progress, () => Progress(StateOf(MapRow!)!))
-                .BotaoAcao("Cancelar download do mapa", () => ContentSession.CancelDownload(StateOf(MapRow!)!), perigo: true, icone: Icones.Fechar)
+                .Se(() => StateOf(MapRow)?.Downloading == true)
+                .Barra("Progresso do mapa", () => StateOf(MapRow)?.Progress ?? 0, () => ProgressOrEmpty(StateOf(MapRow)))
+                .BotaoAcao("Cancelar download do mapa", () => CancelDownloadOf(MapRow), perigo: true, icone: Icones.Fechar)
                 .FimSe()
-                .Se(() => SelectedVehicle != null && StateOf(SelectedVehicle)?.Error != null)
-                .Alerta(() => StateOf(SelectedVehicle!)!.Error!, NivelAlerta.Perigo, "Erro no ônibus")
+                .Se(() => StateOf(SelectedVehicle)?.Error != null)
+                .Alerta(() => StateOf(SelectedVehicle)?.Error ?? "", NivelAlerta.Perigo, "Erro no ônibus")
                 .FimSe()
-                .Se(() => SelectedVehicle != null && StateOf(SelectedVehicle)?.Downloading == true)
+                .Se(() => StateOf(SelectedVehicle)?.Downloading == true)
                 .Secao("Download do ônibus")
-                .Barra("Progresso", () => StateOf(SelectedVehicle!)!.Progress, () => Progress(StateOf(SelectedVehicle!)!))
-                .BotaoAcao("Cancelar download", () => ContentSession.CancelDownload(StateOf(SelectedVehicle!)!), perigo: true, icone: Icones.Fechar)
+                .Barra("Progresso", () => StateOf(SelectedVehicle)?.Progress ?? 0, () => ProgressOrEmpty(StateOf(SelectedVehicle)))
+                .BotaoAcao("Cancelar download", () => CancelDownloadOf(SelectedVehicle), perigo: true, icone: Icones.Fechar)
                 .FimSe()
                 .Se(() => !string.IsNullOrWhiteSpace(SelectedVehicle?.Vehicle?.AuthorUrl))
-                .Valor("Autor", () => SelectedVehicle!.Vehicle!.AuthorUrl!)
+                .Valor("Autor", () => SelectedVehicle?.Vehicle?.AuthorUrl ?? "")
                 .FimSe()
                 .SecaoRecolhivel(() => $"Opções de condução · {VehicleOptionsSummary()}", () => _showDrivingOptions, v => _showDrivingOptions = v)
                 .Se(() => _showDrivingOptions);
@@ -285,9 +285,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .FimSe()
                 .Se(() => SelectedVehicle != null && Session?.Catalog != null)
                 .Secao("Resumo")
-                .Valor("Servidor", () => Session!.Catalog!.ServerName)
-                .Valor("Mapa", () => Session!.Catalog!.Map.Name)
-                .Valor("Ônibus", () => SelectedVehicle!.Name)
+                .Valor("Servidor", () => Session?.Catalog?.ServerName ?? "—")
+                .Valor("Mapa", () => Session?.Catalog?.Map.Name ?? "—")
+                .Valor("Ônibus", () => SelectedVehicle?.Name ?? "—")
                 .Valor("Pintura", () => SelectedSkin != null ? SkinDisplayName(SelectedSkin) : "—")
                 .FimSe()
                 .SecaoRecolhivel(() => $"Opções de condução · {VehicleOptionsSummary()}", () => _showDrivingOptions, v => _showDrivingOptions = v)
@@ -548,6 +548,13 @@ namespace PBSLoaderCommonMultiplayer.Client
                 $"Vão ser baixados {Bytes(download)} do servidor {session.Server.Address}. Espaço livre no disco: {Bytes(session.FreeBytes)}.\n" +
                 "O conteúdo fica na pasta do multiplayer (UserData), separado dos seus mods. Dá para cancelar e continuar depois.",
                 $"Baixar {Bytes(download)}", Start);
+        }
+
+        static string ProgressOrEmpty(ItemState? state) => state != null ? Progress(state) : "";
+
+        void CancelDownloadOf(ContentRow? row)
+        {
+            if (StateOf(row) is { } state) ContentSession.CancelDownload(state);
         }
 
         static string Progress(ItemState state) =>

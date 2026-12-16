@@ -42,6 +42,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             _failedAtMs = nowMs;
         }
 
+        /// <summary>A prévia fere as regras de conteúdo; ela só muda com um manifesto novo, que tem outra chave, então não há nova tentativa.</summary>
+        internal void Rejected()
+        {
+            Note = "A prévia do servidor não é uma imagem aceita.";
+            _failedAtMs = null;
+        }
+
         /// <summary>Uma falha de rede pode passar; a tela pede a prévia a cada quadro, então a nova tentativa espera.</summary>
         internal bool CanRetry(long nowMs) => _failedAtMs is long failed && nowMs - failed >= RetryAfterMs;
 

@@ -194,7 +194,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             string cache = Path.Combine(_contentRoot, "previas");
             Run(async token =>
             {
-                string? path = await VehiclePreview.GetAsync(_client, vehicle, cache, Path.Combine(cache, ".preparo"), token).ConfigureAwait(false);
+                string? path;
+                try
+                {
+                    path = await VehiclePreview.GetAsync(_client, vehicle, cache, Path.Combine(cache, ".preparo"), token).ConfigureAwait(false);
+                }
+                catch (ContentRejectedException e)
+                {
+                    MelonLogger.Warning($"[Multiplayer] {Server.Address}: prévia de {vehicle.Folder} recusada ({e.Message})");
+                    return () => preview.Rejected();
+                }
                 byte[]? bytes = path == null ? null : await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
                 return () => preview.Load(bytes);
             }, error => preview.Failed(error, Environment.TickCount64));
