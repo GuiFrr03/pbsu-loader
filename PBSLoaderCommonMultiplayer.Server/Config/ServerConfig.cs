@@ -32,7 +32,23 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
 
         public DirectoryConfig Directory { get; init; } = DirectoryConfig.Default;
 
+        public UpdateConfig Update { get; init; } = UpdateConfig.Default;
+
         public string IdentityFile { get; init; } = "";
+    }
+
+    /// <summary>Como o servidor volta depois de trocar de versão; <see cref="Automatic"/> decide pelo ambiente (ADR-MP9).</summary>
+    internal enum RestartMode
+    {
+        Automatic,
+        Relaunch,
+        Exit,
+    }
+
+    /// <summary>Seção [atualizacao]: busca de versões novas do mp-servidor nas releases do GitHub.</summary>
+    internal sealed record UpdateConfig(bool Enabled, int CheckEveryHours, int IdleMinutes, RestartMode Restart)
+    {
+        public static readonly UpdateConfig Default = new(true, 6, 10, RestartMode.Automatic);
     }
 
     /// <summary>Seção [diretorio]: anúncio opcional do servidor na lista pública do multiplayer.</summary>
@@ -82,6 +98,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TomlTable content = Section(root, "conteudo", errors);
             TomlTable traffic = Section(root, "trafego", errors);
             TomlTable directory = Section(root, "diretorio", errors);
+            TomlTable update = Section(root, "atualizacao", errors);
 
             string name = Text(server, "servidor.nome", "nome", "Servidor PBSU", errors);
             int port = Integer(server, "servidor.porta", "porta", 7777, 1024, 65535, errors);
@@ -95,6 +112,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             ContentConfig contentConfig = ReadContent(content, baseFolder, errors);
             TrafficConfig trafficConfig = ReadTraffic(traffic, errors);
             DirectoryConfig directoryConfig = ReadDirectory(directory, errors);
+            UpdateConfig updateConfig = ReadUpdate(update, errors);
 
             CheckServerText(name, "servidor.nome", errors);
             CheckServerText(mapName, "mapa.nome", errors);
@@ -113,8 +131,27 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
                 Content = contentConfig,
                 Traffic = trafficConfig,
                 Directory = directoryConfig,
+                Update = updateConfig,
                 IdentityFile = resolvedIdentity,
             }, errors);
+        }
+
+        static UpdateConfig ReadUpdate(TomlTable update, List<string> errors)
+        {
+            UpdateConfig fallback = UpdateConfig.Default;
+            bool enabled = Flag(update, "atualizacao.habilitado", "habilitado", fallback.Enabled, errors);
+            int hours = Integer(update, "atualizacao.verificar_a_cada_horas", "verificar_a_cada_horas", fallback.CheckEveryHours, 1, 168, errors);
+            int idle = Integer(update, "atualizacao.minutos_vazio", "minutos_vazio", fallback.IdleMinutes, 1, 1440, errors);
+            string restart = Text(update, "atualizacao.reinicio", "reinicio", "automatico", errors);
+            RestartMode mode = fallback.Restart;
+            switch (restart)
+            {
+                case "automatico": mode = RestartMode.Automatic; break;
+                case "relancar": mode = RestartMode.Relaunch; break;
+                case "sair": mode = RestartMode.Exit; break;
+                default: errors.Add("atualizacao.reinicio deveria ser \"automatico\", \"relancar\" ou \"sair\""); break;
+            }
+            return new UpdateConfig(enabled, hours, idle, mode);
         }
 
         static bool IsInside(string filePath, string folderPath)

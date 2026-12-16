@@ -53,3 +53,19 @@ publico = false
 endereco_publico = ""
 # Endereço do diretório público (padrão oficial).
 url = "https://diretorio.pbs-loader.tech"
+
+[atualizacao]
+# true = baixa sozinho as versões novas do mp-servidor publicadas no GitHub do projeto. Só aceita pacote
+# assinado pela chave do projeto; troca os arquivos com o servidor vazio (ou na próxima subida) e guarda a
+# versão anterior em anterior/. Se a versão nova não abrir a porta, volta para a anterior sozinho.
+habilitado = true
+# De quantas em quantas horas procura versão nova (1 a 168).
+verificar_a_cada_horas = 6
+# Minutos seguidos sem ninguém conectado nem baixando conteúdo antes de trocar a versão (1 a 1440).
+minutos_vazio = 10
+# Como volta depois da troca:
+#   "automatico" = relança a si mesmo; sob systemd sai com o código 75 (use Restart=on-failure ou always);
+#                  em Docker fica desligado, porque lá a versão nova vem pela imagem;
+#   "relancar"   = sempre relança a si mesmo;
+#   "sair"       = sempre sai com o código 75 e deixa quem o iniciou (painel, serviço) relançar.
+reinicio = "automatico"

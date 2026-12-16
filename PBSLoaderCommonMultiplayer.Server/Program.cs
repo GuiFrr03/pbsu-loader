@@ -38,7 +38,7 @@ namespace PBSLoaderCommonMultiplayer.Server
             {
                 return command switch
                 {
-                    "servir" => ServeUntilCtrlC(options),
+                    "servir" => ServeUntilCtrlC(args, options),
                     "preparar" => Prepare(options),
                     "robos" => RunBots(options),
                     "medir" => Measure(options),
@@ -75,7 +75,7 @@ namespace PBSLoaderCommonMultiplayer.Server
             return options;
         }
 
-        static int ServeUntilCtrlC(Dictionary<string, string> options)
+        static int ServeUntilCtrlC(string[] args, Dictionary<string, string> options)
         {
             using var stop = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) =>
@@ -88,12 +88,32 @@ namespace PBSLoaderCommonMultiplayer.Server
                 signal.Cancel = true;
                 stop.Cancel();
             });
-            return Serve(options, stop.Token, PeriodicReport.EveryMinuteMs);
+            UpdateEnvironment updates = UpdateEnvironment.Detect();
+            int code = Serve(options, stop.Token, PeriodicReport.EveryMinuteMs, updates);
+            if (code != ServerRestart.ExitCode || updates.RestartRequested != RestartMode.Relaunch || stop.IsCancellationRequested) return code;
+            string processPath = Environment.ProcessPath ?? "dotnet";
+            UpdateInstaller supervisor = NewInstaller(updates);
+            return ServerRestart.Supervise(() => ServerRestart.ChildStartInfo(processPath, typeof(Program).Assembly.Location, args),
+                stop.Token, Console.WriteLine,
+                () => supervisor.HasPendingSwap,
+                () => Guarded(() => supervisor.RollBackPending("caiu antes de abrir a porta"), false));
         }
 
-        internal static int Serve(Dictionary<string, string> options, CancellationToken stop, long reportEveryMs)
+        /// <summary>
+        /// Sem <paramref name="updates"/> o atualizador fica de fora (testes e ferramentas). Devolve
+        /// <see cref="ServerRestart.ExitCode"/> quando sai para trocar de versão.
+        /// </summary>
+        internal static int Serve(Dictionary<string, string> options, CancellationToken stop, long reportEveryMs, UpdateEnvironment? updates = null)
         {
+            // A subida da versão pendente conta antes de ler o servidor.toml: uma versão que recusa a config também volta atrás.
+            UpdateInstaller? installer = updates == null ? null : NewInstaller(updates);
+            StartupAction recovered = installer == null ? StartupAction.Continue : Guarded(installer.RecoverPending, StartupAction.Continue);
+            if (recovered == StartupAction.Stop) return 1;
+            if (recovered == StartupAction.Restart) return RestartAfterRollback(options, updates!);
+
             if (LoadConfig(options) is not ServerConfig config) return 1;
+            Updater? updater = installer == null ? null : CreateUpdater(config.Update, updates!, installer);
+            if (updater != null && Guarded(installer!.ApplyStaged, StartupAction.Continue) == StartupAction.Restart) return updater.RequestRestart();
 
             var log = new JsonlSessionLog(config.LogFolder, message => Console.Error.WriteLine(message));
             if (config.Content.AutoPrepare && config.Content.MapFolder.Length > 0 && config.Content.BusFolder.Length > 0)
@@ -119,6 +139,7 @@ namespace PBSLoaderCommonMultiplayer.Server
                 Console.Error.WriteLine($"Não deu para carregar a identidade do servidor ({config.IdentityFile}): {e.Message}");
                 return 1;
             }
+            Version? swapTo = null;
             using (identity)
             {
                 var catalog = new CatalogSnapshot(config.Content.PreparedFolder);
@@ -153,16 +174,96 @@ namespace PBSLoaderCommonMultiplayer.Server
                             Console.WriteLine, Console.Error.WriteLine)
                         : null;
                     announcer?.Start();
+                    if (updater != null) Guarded(() => { updater.Installer.Confirm(); return true; }, false);
+                    using UpdateService? updateService = updater?.Start();
+                    using var loopStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
                     var report = new PeriodicReport(host, http?.Stats, reportEveryMs);
-                    host.Run(stop, report.MaybePrint);
+                    var activity = new ConnectionActivity(host, http?.Stats);
+                    host.Run(loopStop.Token, nowMs =>
+                    {
+                        report.MaybePrint(nowMs);
+                        if (updateService?.ShouldRestart(activity.Count(), nowMs) != true) return;
+                        swapTo = updateService.ReadyVersion;
+                        loopStop.Cancel();
+                    });
                 }
                 finally
                 {
                     http?.DisposeAsync().AsTask().GetAwaiter().GetResult();
                 }
             }
+            if (updater != null && swapTo != null && !stop.IsCancellationRequested)
+            {
+                Console.WriteLine($"[Atualização] servidor vazio há {config.Update.IdleMinutes} min: trocando para a versão {ReleaseManifest.Format(swapTo)}.");
+                // O servidor já parou: com a troca falhando, a volta é na mesma versão de antes.
+                Guarded(() => updater.Installer.Apply(swapTo), false);
+                return updater.RequestRestart();
+            }
             Console.WriteLine("Encerrando.");
             return 0;
+        }
+
+        static UpdateInstaller NewInstaller(UpdateEnvironment updates) =>
+            new(new UpdateLayout(updates.InstallFolder), updates.Current, Console.WriteLine, Console.Error.WriteLine, updates.UtcNow);
+
+        /// <summary>Falha de disco no atualizador vira aviso: o servidor segue na versão que já tem.</summary>
+        static T Guarded<T>(Func<T> step, T fallback)
+        {
+            try
+            {
+                return step();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"[Atualização] {e.Message}; seguindo sem mexer nos arquivos.");
+                return fallback;
+            }
+        }
+
+        /// <summary>A volta atrás aconteceu antes de ler o servidor.toml; o modo de reinício sai dele se ainda der para ler.</summary>
+        static int RestartAfterRollback(Dictionary<string, string> options, UpdateEnvironment updates)
+        {
+            string path = options.TryGetValue("config", out string? configPath) ? configPath : "servidor.toml";
+            RestartMode configured = ServerConfigLoader.LoadFile(path).Config?.Update.Restart ?? RestartMode.Automatic;
+            updates.RestartRequested = ServerRestart.Effective(configured, updates.GetVariable, updates.FileExists, updates.ReadFile)
+                ?? RestartMode.Exit;
+            return ServerRestart.ExitCode;
+        }
+
+        /// <summary>Null quando desligado no servidor.toml ou pelo ambiente; o motivo vai para o console.</summary>
+        static Updater? CreateUpdater(UpdateConfig config, UpdateEnvironment updates, UpdateInstaller installer)
+        {
+            if (!config.Enabled)
+            {
+                Console.WriteLine("[Atualização] desligada em servidor.toml ([atualizacao] habilitado = false).");
+                return null;
+            }
+            if (ServerRestart.Effective(config.Restart, updates.GetVariable, updates.FileExists, updates.ReadFile) is not RestartMode mode)
+            {
+                Console.WriteLine("[Atualização] desligada: em Docker a versão nova vem pela imagem. Se o painel relança o servidor quando ele sai, use [atualizacao] reinicio = \"sair\".");
+                return null;
+            }
+            string restart = mode == RestartMode.Exit ? $"sai com o código {ServerRestart.ExitCode} para ser relançado" : "relança a si mesmo";
+            Console.WriteLine($"[Atualização] mp-servidor {ReleaseManifest.Format(updates.Current)}: procura versão nova a cada {config.CheckEveryHours} h; troca com o servidor vazio há {config.IdleMinutes} min e {restart}.");
+            return new Updater(config, updates, installer, mode);
+        }
+
+        sealed record Updater(UpdateConfig Config, UpdateEnvironment Updates, UpdateInstaller Installer, RestartMode Mode)
+        {
+            public UpdateService Start()
+            {
+                var checker = new ReleaseChecker(new UpdateLayout(Updates.InstallFolder), Updates.Current, Updates.TrustedKey, Updates.ReleasesUrl,
+                    Console.WriteLine, Console.Error.WriteLine, Updates.UtcNow, Updates.Handler);
+                var service = new UpdateService(Config, checker, Console.WriteLine, Updates.MinuteMs);
+                service.Start(Updates.FirstCheck);
+                return service;
+            }
+
+            public int RequestRestart()
+            {
+                Updates.RestartRequested = Mode;
+                return ServerRestart.ExitCode;
+            }
         }
 
         // Quando auto_preparar está ativo, vigia novos .zip soltos em pasta_onibus/pasta_mapas e re-prepara em segundo plano.
@@ -296,6 +397,28 @@ namespace PBSLoaderCommonMultiplayer.Server
 
         static int Int(Dictionary<string, string> options, string key, int fallback) =>
             options.TryGetValue(key, out string? value) ? int.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture) : fallback;
+
+        /// <summary>Quem ainda usa o servidor: vagas ocupadas, inclusive em handshake, e download de conteúdo correndo no HTTP.</summary>
+        sealed class ConnectionActivity
+        {
+            readonly RelayHost _host;
+            readonly HttpStats? _http;
+            long _lastHttpBytes;
+
+            public ConnectionActivity(RelayHost host, HttpStats? http)
+            {
+                _host = host;
+                _http = http;
+            }
+
+            public int Count()
+            {
+                long sent = _http == null ? 0 : Interlocked.Read(ref _http.BytesSent);
+                bool downloading = sent != _lastHttpBytes;
+                _lastHttpBytes = sent;
+                return _host.Session.SlotCount + (downloading ? 1 : 0);
+            }
+        }
 
         sealed class PeriodicReport
         {
