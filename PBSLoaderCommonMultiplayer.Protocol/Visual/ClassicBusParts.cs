@@ -308,6 +308,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             return new DoorPart(isLeft, num, leaf);
         }
 
+        /// <summary>
+        /// Se o fantoche mexe nesta peça pelo nome (roda e o que gira com ela, porta, letreiro): ela precisa chegar ao cliente
+        /// avulsa, com o nome e a matriz originais, e não pode entrar na mescla por material.
+        /// </summary>
+        public static bool IsAnimatedOnPuppet(string? partName) =>
+            IsWheelRelated(partName) || DoorOf(partName) != null || DisplayOf(partName) != DisplaySlot.None;
+
         /// <summary>Identifica peças de letreiro/itinerário (<c>_display_front_</c>, <c>_scroll_panel1_</c>, <c>_display_back_</c>, etc.).</summary>
         public static DisplaySlot DisplayOf(string? partName)
         {

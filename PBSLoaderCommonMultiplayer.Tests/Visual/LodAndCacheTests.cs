@@ -92,6 +92,51 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         }
 
         [Fact]
+        public void MeshMergerStartsANewBatchWhenVerticesWouldOverflow()
+        {
+            int vertices = MeshBinary.MaxVertices / 2 + 3;
+            vertices -= vertices % 3;
+            var big = new MeshData(new float[vertices * 3], null, null, new[] { Enumerable.Range(0, vertices).ToArray() });
+
+            IReadOnlyList<MeshData> merged = MeshMerger.Merge(new[]
+            {
+                new SubMeshPiece(big, 0, MeshMerger.Identity),
+                new SubMeshPiece(big, 0, MeshMerger.Identity),
+            });
+
+            Assert.Equal(2, merged.Count);
+            Assert.All(merged, m => Assert.Equal(vertices, m.VertexCount));
+        }
+
+        [Fact]
+        public void MeshMergerStartsANewBatchWhenIndicesWouldOverflow()
+        {
+            int indices = MeshBinary.MaxIndicesPerMesh / 2 + 3;
+            indices -= indices % 3;
+            var dense = new MeshData(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, null, null,
+                new[] { Enumerable.Range(0, indices).Select(i => i % 3).ToArray() });
+
+            IReadOnlyList<MeshData> merged = MeshMerger.Merge(new[]
+            {
+                new SubMeshPiece(dense, 0, MeshMerger.Identity),
+                new SubMeshPiece(dense, 0, MeshMerger.Identity),
+            });
+
+            Assert.Equal(2, merged.Count);
+            Assert.All(merged, m => Assert.Equal(3, m.VertexCount));
+        }
+
+        [Fact]
+        public void MeshMergerReplacesADegenerateNormalWithUp()
+        {
+            var flat = new MeshData(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, new float[9], null, new[] { new[] { 0, 1, 2 } });
+
+            MeshData merged = Assert.Single(MeshMerger.Merge(new[] { new SubMeshPiece(flat, 0, MeshMerger.Identity) }));
+
+            Assert.Equal(new float[] { 0, 1, 0, 0, 1, 0, 0, 1, 0 }, merged.Normals);
+        }
+
+        [Fact]
         public void Lod2MergesPartsBySectionMaterialAndLightAndDropsUnusedResources()
         {
             using var folder = new TempFolder();

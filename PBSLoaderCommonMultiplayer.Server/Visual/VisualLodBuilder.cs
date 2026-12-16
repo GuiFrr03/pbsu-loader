@@ -7,21 +7,21 @@ using PBSLoaderCommonMultiplayer.Protocol.Visual;
 
 namespace PBSLoaderCommonMultiplayer.Server.Visual
 {
-    /// <summary>Quanto cada nível guarda: fração dos triângulos, mips pulados, teto de textura, tamanho mínimo de peça e mescla.</summary>
-    internal sealed record VisualLevel(double MeshRatio, int FirstMip, int MaxTextureSize, double MinPartFraction, bool MergeByMaterial);
+    /// <summary>Quanto cada nível guarda: fração dos triângulos, mips pulados, teto de textura e tamanho mínimo de peça.</summary>
+    internal sealed record VisualLevel(double MeshRatio, int FirstMip, int MaxTextureSize, double MinPartFraction);
 
     /// <summary>
     /// Lê o pacote bruto que o jogo exporta (LOD0) e grava o LOD1 e o LOD2: malhas simplificadas, texturas sem os mips de
-    /// cima, descarte de materiais/texturas sem uso e, no LOD2, peças pequenas removidas e o restante mesclado por material.
-    /// Peça com marca de luz nunca sai.
+    /// cima, descarte de materiais/texturas sem uso, peças pequenas removidas e o restante mesclado por material. Peça com
+    /// marca de luz nunca sai, e peça que o fantoche anima (<see cref="ClassicBusParts.IsAnimatedOnPuppet"/>) fica avulsa.
     /// </summary>
     internal static class VisualLodBuilder
     {
         public static readonly IReadOnlyList<VisualLevel> Levels = new[]
         {
-            new VisualLevel(1, 0, TextureMips.MaxSize, 0, false),
-            new VisualLevel(0.3, 1, 1024, 0, false),
-            new VisualLevel(0.03, 3, 128, 0.02, true),
+            new VisualLevel(1, 0, TextureMips.MaxSize, 0),
+            new VisualLevel(0.3, 1, 1024, 0.005),
+            new VisualLevel(0.03, 3, 128, 0.02),
         };
 
         /// <summary>
@@ -66,9 +66,11 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             Directory.CreateDirectory(output);
 
             List<VisualPart> keptParts = KeptParts(raw, rawFolder, level.MinPartFraction);
-            (List<VisualPart> builtParts, List<VisualMeshInfo> meshes) = level.MergeByMaterial
-                ? BuildMergedParts(keptParts, rawFolder, output, level.MeshRatio)
-                : BuildIndividualParts(keptParts, rawFolder, output, level.MeshRatio);
+            var meshes = new List<VisualMeshInfo>();
+            List<VisualPart> animated = keptParts.Where(p => ClassicBusParts.IsAnimatedOnPuppet(p.Name)).ToList();
+            List<VisualPart> still = keptParts.Where(p => !ClassicBusParts.IsAnimatedOnPuppet(p.Name)).ToList();
+            List<VisualPart> builtParts = BuildIndividualParts(animated, rawFolder, output, level.MeshRatio, meshes);
+            builtParts.AddRange(BuildMergedParts(still, rawFolder, output, level.MeshRatio, meshes));
 
             (List<VisualPart> finalParts, List<VisualMaterial> materials, List<VisualTexture> textures) =
                 CompactMaterialsAndTextures(raw, rawFolder, output, builtParts, level);
@@ -84,11 +86,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Description), VisualPackageJson.Write(package));
         }
 
-        static (List<VisualPart> Parts, List<VisualMeshInfo> Meshes) BuildIndividualParts(List<VisualPart> kept, string rawFolder, string output,
-            double meshRatio)
+        static List<VisualPart> BuildIndividualParts(List<VisualPart> kept, string rawFolder, string output, double meshRatio,
+            List<VisualMeshInfo> meshes)
         {
             var meshRemap = new Dictionary<int, int>();
-            var meshes = new List<VisualMeshInfo>();
             foreach (int original in kept.Select(p => p.Mesh).Distinct())
             {
                 MeshData simple = MeshSimplifier.Simplify(ReadMesh(rawFolder, original), meshRatio);
@@ -96,11 +97,11 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
                 File.WriteAllBytes(Path.Combine(output, VisualPackageFiles.Mesh(meshes.Count)), MeshBinary.Write(simple));
                 meshes.Add(new VisualMeshInfo(simple.VertexCount, simple.TriangleCount));
             }
-            return (kept.Select(p => p with { Mesh = meshRemap[p.Mesh] }).ToList(), meshes);
+            return kept.Select(p => p with { Mesh = meshRemap[p.Mesh] }).ToList();
         }
 
-        static (List<VisualPart> Parts, List<VisualMeshInfo> Meshes) BuildMergedParts(List<VisualPart> kept, string rawFolder, string output,
-            double meshRatio)
+        static List<VisualPart> BuildMergedParts(List<VisualPart> kept, string rawFolder, string output, double meshRatio,
+            List<VisualMeshInfo> meshes)
         {
             var rawMeshes = new Dictionary<int, MeshData>();
             foreach (int id in kept.Select(p => p.Mesh).Distinct()) rawMeshes[id] = ReadMesh(rawFolder, id);
@@ -128,7 +129,6 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             }
 
             var parts = new List<VisualPart>();
-            var meshes = new List<VisualMeshInfo>();
             foreach (((int section, int material, string? light, string? skinSlot, ArticulationPart? articulation), List<(string Name, SubMeshPiece Piece)> items) in groups)
             {
                 IReadOnlyList<MeshData> merged = MeshMerger.Merge(items.Select(i => i.Piece).ToList());
@@ -148,7 +148,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
                     parts.Add(new VisualPart(name, section, meshId, new[] { material }, MeshMerger.Identity, light));
                 }
             }
-            return (parts, meshes);
+            return parts;
         }
 
         static (List<VisualPart> Parts, List<VisualMaterial> Materials, List<VisualTexture> Textures) CompactMaterialsAndTextures(VisualPackage raw,

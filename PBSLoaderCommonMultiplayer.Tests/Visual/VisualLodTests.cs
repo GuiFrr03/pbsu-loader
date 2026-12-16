@@ -23,7 +23,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             VisualLodBuilder.WriteLevel(package, raw, 1, folder.Sub("lod1"));
             VisualPackage lod1 = VisualLodBuilder.ReadLevel(folder.Sub("lod1"));
             Assert.Equal(1, lod1.Lod);
-            Assert.Equal(3, lod1.Parts.Count);
+            Assert.Equal(new[] { "carroceria", "_tex_brake_" }, lod1.Parts.Select(p => p.Name));
             Assert.True(lod1.Meshes[0].Triangles <= RawPackage.Body.TriangleCount * 0.3 + 2);
             Assert.Equal((32, 32, 6), (lod1.Textures[0].Width, lod1.Textures[0].Height, lod1.Textures[0].Mips));
             Assert.Equal((16, 8, 1), (lod1.Textures[1].Width, lod1.Textures[1].Height, lod1.Textures[1].Mips));
@@ -36,6 +36,50 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             Assert.True(lod2.Meshes[0].Triangles < lod1.Meshes[0].Triangles);
             Assert.Equal(package.Materials.Count, lod2.Materials.Count);
         }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void AnimatedPartsStayAloneWithTheirMatrixWhileTheRestMerges(int lod)
+        {
+            using var folder = new TempFolder();
+            VisualPackage basePkg = RawPackage.Package();
+            float[] wheelMatrix = RawPackage.Scaled(3f, 4);
+            VisualPackage pkg = basePkg with
+            {
+                Parts = new[]
+                {
+                    new VisualPart("chapa_a", 0, 0, new[] { 0 }, RawPackage.Scaled(6f, 0), null),
+                    new VisualPart("chapa_b", 0, 0, new[] { 0 }, RawPackage.Scaled(6f, 20), null),
+                    new VisualPart("_wheel_fl_", 0, 1, new[] { 0 }, wheelMatrix, null),
+                    new VisualPart("_rdoor_1x1_", 0, 1, new[] { 0 }, RawPackage.Scaled(3f, 8), null),
+                    new VisualPart("_display_front_", 0, 1, new[] { 0 }, RawPackage.Scaled(3f, 12), null),
+                },
+            };
+            string raw = RawPackage.Write(folder.Sub("bruto"), pkg);
+            VisualLodBuilder.WriteLevel(VisualLodBuilder.ReadRaw(raw), raw, lod, folder.Sub("nivel"));
+            VisualPackage level = VisualLodBuilder.ReadLevel(folder.Sub("nivel"));
+
+            Assert.Equal(new[] { "_wheel_fl_", "_rdoor_1x1_", "_display_front_", "s0_m0" }, level.Parts.Select(p => p.Name));
+            Assert.Equal(wheelMatrix, level.Parts[0].Matrix);
+            Assert.Equal(MeshMerger.Identity, level.Parts[3].Matrix);
+            Assert.Equal(new[] { 0, 0, 0, 1 }, level.Parts.Select(p => p.Mesh));
+            Assert.Equal(2, level.Meshes.Count);
+        }
+
+        [Theory]
+        [InlineData("_wheel_fl_", true)]
+        [InlineData("_wheel_suspension_rr_", true)]
+        [InlineData("_wheel_caliper_x", true)]
+        [InlineData("_ldoor_2x2_", true)]
+        [InlineData("_display_back_", true)]
+        [InlineData("_scroll_panel1_", true)]
+        [InlineData("steering_wheel", false)]
+        [InlineData("_doorbutton_rdoor_1x1_", false)]
+        [InlineData("carroceria", false)]
+        [InlineData(null, false)]
+        public void AnimatedPartsAreRecognisedByName(string? name, bool expected) =>
+            Assert.Equal(expected, ClassicBusParts.IsAnimatedOnPuppet(name));
 
         [Fact]
         public void PartWithAnEmptyMeshIsDroppedFromTheFarLevel()
