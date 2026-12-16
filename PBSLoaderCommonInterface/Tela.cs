@@ -326,8 +326,10 @@ namespace PBSLoaderCommonInterface
         protected Kit.Botao Vincular(Kit.Botao b, Func<Transform> alvo, Func<Transform> rotulo = null,
             Func<Transform> ate = null, Action direto = null)
         {
+            var leituraRotulo = new LeituraEspacada();
             b.btn.onClick.AddListener((UnityEngine.Events.UnityAction)(Action)(() =>
             {
+                leituraRotulo.Antecipar();
                 void Clicar()
                 {
                     var o = alvo?.Invoke();
@@ -342,15 +344,33 @@ namespace PBSLoaderCommonInterface
                 var o = alvo?.Invoke();
                 bool vis = o != null ? AtivoAte(o, ate) : direto != null;
                 b.Visivel(vis);
-                if (!vis || o == null) return;
+                if (!vis || o == null) { leituraRotulo.Antecipar(); return; }
                 b.Interagivel(Orig.Clicavel(o));
-                if (b.rotulo != null && rotulo != null)
+                if (b.rotulo != null && rotulo != null && leituraRotulo.Vencida())
                 {
                     var s = Orig.Limpo(Orig.Texto(rotulo()));
                     if (!string.IsNullOrEmpty(s)) b.Rotulo(s);
                 }
             });
             return b;
+        }
+
+        // Ler o texto de um componente do jogo copia a string do Il2Cpp para o .NET. Rótulos de botão quase nunca mudam,
+        // então são relidos a cada IntervaloSegundos, e logo depois de um clique ou de o botão reaparecer.
+        sealed class LeituraEspacada
+        {
+            const float IntervaloSegundos = 0.25f;
+            float _proxima;
+
+            internal void Antecipar() => _proxima = 0f;
+
+            internal bool Vencida()
+            {
+                float agora = Time.unscaledTime;
+                if (agora < _proxima) return false;
+                _proxima = agora + IntervaloSegundos;
+                return true;
+            }
         }
 
         // Versão por caminho. caminhoRotulo: null = não espelha; "" = texto do próprio botão.

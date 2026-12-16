@@ -110,7 +110,7 @@ namespace PBSLoaderCommonInterface
             Sync(() =>
             {
                 bool alguma = false;
-                foreach (var a in Animacoes) { var o = O(a); if (o != null && o.gameObject.activeSelf) { alguma = true; break; } }
+                foreach (var a in Animacoes) { if (Orig.AtivoProprio(O(a))) { alguma = true; break; } }
                 if (rotulo.activeSelf != alguma) rotulo.SetActive(alguma);
             });
         }

@@ -372,7 +372,7 @@ namespace PBSLoaderCommonInterface
             {
                 var b = Botao(abas, a.botao, null, Estilo.Secundario, a.rotulo, null, altura: 40, alin: TextAnchor.MiddleCenter);
                 Kit.Tam(b.btn, -1, 40, 1);
-                if (a.painel != null) { var p = a.painel; Sync(() => b.Selecionado(O(p)?.gameObject.activeSelf == true)); }
+                if (a.painel != null) { var p = a.painel; Sync(() => b.Selecionado(Orig.AtivoProprio(O(p)))); }
             }
 
             var area = AreaRolavel(card, 640);

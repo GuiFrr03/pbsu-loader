@@ -38,7 +38,13 @@ namespace PBSLoaderCommonInterface
 
         static float _cenaEm;
 
-        internal static void CenaMudou() { _raizesAte = -1f; _cenaEm = Time.unscaledTime; }
+        internal static void CenaMudou()
+        {
+            _raizesAte = -1f;
+            _cenaEm = Time.unscaledTime;
+            _raizPorPonteiro.Clear();
+            _canvasPorPonteiro.Clear();
+        }
 
         internal static float SegundosDesdeCena => Time.unscaledTime - _cenaEm;
 
@@ -47,18 +53,52 @@ namespace PBSLoaderCommonInterface
             if (Time.unscaledTime < _raizesAte) return _raizes;
             _raizesAte = Time.unscaledTime + 5f;
             foreach (var l in _raizes.Values) l.Clear();
+            _vistos.Clear();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var cena = SceneManager.GetSceneAt(i);
                 if (!cena.isLoaded) continue;
-                foreach (var go in cena.GetRootGameObjects())
+                var raizes = cena.GetRootGameObjects();
+                if (!ArrayIl2Cpp.LerPonteiros(raizes, _ponteiros))
                 {
-                    if (go == null) continue;
-                    if (!_raizes.TryGetValue(go.name, out var l)) _raizes[go.name] = l = new List<Transform>();
-                    l.Add(go.transform);
+                    _ponteiros.Clear();
+                    foreach (var go in raizes) if (go != null) _ponteiros.Add(go.Pointer);
                 }
+                foreach (var p in _ponteiros)
+                {
+                    if (p == System.IntPtr.Zero) continue;
+                    _vistos.Add(p);
+                    if (!_raizPorPonteiro.TryGetValue(p, out var raiz) || raiz.t == null)
+                    {
+                        var go = new GameObject(p);
+                        raiz = (go.name, go.transform);
+                        _raizPorPonteiro[p] = raiz;
+                    }
+                    if (!_raizes.TryGetValue(raiz.nome, out var l)) _raizes[raiz.nome] = l = new List<Transform>();
+                    l.Add(raiz.t);
+                }
+                System.GC.KeepAlive(raizes);
             }
+            EsquecerAusentes(_raizPorPonteiro);
             return _raizes;
+        }
+
+        // Nome e Transform de cada raiz e de cada Canvas já vistos, por ponteiro: o mapa tem milhares de raízes e
+        // centenas de Canvas, e ler nome, transform e pai de todos cria wrappers a cada varredura. Só os novos são lidos
+        // (e os Canvas vencidos); uma raiz renomeada continua com o nome antigo até ser destruída.
+        static readonly Dictionary<System.IntPtr, (string nome, Transform t)> _raizPorPonteiro = new();
+        static readonly Dictionary<System.IntPtr, (string nome, Transform t, bool topo, bool raizCanvas, float validoAte)> _canvasPorPonteiro = new();
+        // Um Canvas movido de pai muda topo e raizCanvas: os dados dele são relidos depois desse tempo.
+        const float CanvasValidoSegundos = 10f;
+        static readonly List<System.IntPtr> _ponteiros = new();
+        static readonly HashSet<System.IntPtr> _vistos = new();
+        static readonly List<System.IntPtr> _ausentes = new();
+
+        static void EsquecerAusentes<TValor>(Dictionary<System.IntPtr, TValor> porPonteiro)
+        {
+            _ausentes.Clear();
+            foreach (var p in porPonteiro.Keys) if (!_vistos.Contains(p)) _ausentes.Add(p);
+            foreach (var p in _ausentes) porPonteiro.Remove(p);
         }
 
         // Canvas por nome, montado uma vez por frame: percorrer a lista pela ponte do IL2CPP (um objeto e um nome
@@ -71,13 +111,29 @@ namespace PBSLoaderCommonInterface
             if (_framePorNome == Time.frameCount) return _porNome;
             _framePorNome = Time.frameCount;
             foreach (var l in _porNome.Values) l.Clear();
-            foreach (var cv in Canvases())
+            var canvases = Canvases();
+            if (!ArrayIl2Cpp.LerPonteiros(canvases, _ponteiros))
             {
-                if (cv == null) continue;
-                var t = cv.transform;
-                if (!_porNome.TryGetValue(cv.name, out var l)) _porNome[cv.name] = l = new List<(Transform, bool, bool)>();
-                l.Add((t, t.parent == null, cv.isRootCanvas));
+                _ponteiros.Clear();
+                foreach (var cv in canvases) if (cv != null) _ponteiros.Add(cv.Pointer);
             }
+            _vistos.Clear();
+            foreach (var p in _ponteiros)
+            {
+                if (p == System.IntPtr.Zero) continue;
+                _vistos.Add(p);
+                if (!_canvasPorPonteiro.TryGetValue(p, out var c) || c.t == null || Time.unscaledTime >= c.validoAte)
+                {
+                    var cv = new Canvas(p);
+                    var t = cv.transform;
+                    c = (cv.name, t, t.parent == null, cv.isRootCanvas, Time.unscaledTime + CanvasValidoSegundos);
+                    _canvasPorPonteiro[p] = c;
+                }
+                if (!_porNome.TryGetValue(c.nome, out var l)) _porNome[c.nome] = l = new List<(Transform, bool, bool)>();
+                l.Add((c.t, c.topo, c.raizCanvas));
+            }
+            System.GC.KeepAlive(canvases);
+            EsquecerAusentes(_canvasPorPonteiro);
             return _porNome;
         }
 
@@ -99,9 +155,70 @@ namespace PBSLoaderCommonInterface
         // que o jogo mantém fechados (ex.: MENU ENTRADA), respeitando o que o jogo esconde dentro deles.
         internal static bool Ativo(Transform t, Transform raiz)
         {
-            for (var x = t; x != null && x != raiz; x = x.parent)
-                if (!x.gameObject.activeSelf) return false;
+            for (var x = t; x != null && x != raiz;)
+            {
+                var elo = EloDe(x);
+                if (!elo.go.activeSelf) return false;
+                x = elo.pai;
+            }
             return t != null;
+        }
+
+        internal static bool AtivoProprio(Transform t) => t != null && EloDe(t).go.activeSelf;
+
+        // GameObject, pai e componentes de cada Transform original consultado por quadro. Cada acesso desses ao Il2Cpp
+        // cria um wrapper .NET com finalizador, e os vínculos das telas fazem isso dezenas de vezes por quadro. O que
+        // fica guardado é relido a cada EloSegundos: um objeto do jogo trocado de pai ou ganhando componente nesse
+        // intervalo é visto com até esse atraso.
+        sealed class Elo
+        {
+            internal GameObject go;
+            internal Transform pai;
+            internal Button botao;
+            internal bool botaoLido;
+            internal Text texto;
+            internal List<(GameObject go, Text txt)> filhosComTexto;
+            internal bool textoLido;
+            internal float validoAte;
+        }
+
+        static readonly Dictionary<System.IntPtr, Elo> _elos = new();
+        const float EloSegundos = 1f;
+        const int MaxElos = 4096;
+
+        static Elo EloDe(Transform t)
+        {
+            float agora = Time.unscaledTime;
+            if (_elos.TryGetValue(t.Pointer, out var elo) && agora < elo.validoAte && elo.go != null) return elo;
+            if (elo == null)
+            {
+                if (_elos.Count >= MaxElos) _elos.Clear();
+                elo = new Elo();
+                _elos[t.Pointer] = elo;
+            }
+            elo.go = t.gameObject;
+            elo.pai = t.parent;
+            elo.botao = null;
+            elo.botaoLido = false;
+            elo.texto = null;
+            elo.filhosComTexto = null;
+            elo.textoLido = false;
+            elo.validoAte = agora + EloSegundos;
+            return elo;
+        }
+
+        static void LerTexto(Transform t, Elo elo)
+        {
+            elo.textoLido = true;
+            elo.texto = t.GetComponent<Text>();
+            if (elo.texto != null) return;
+            elo.filhosComTexto = new List<(GameObject, Text)>();
+            for (int i = 0; i < t.childCount; i++)
+            {
+                var f = t.GetChild(i);
+                var ft = f.GetComponent<Text>();
+                if (ft != null) elo.filhosComTexto.Add((f.gameObject, ft));
+            }
         }
 
         // Clique equivalente ao do jogador: Button.onClick, senão os callbacks de clique do EventTrigger.
@@ -128,22 +245,23 @@ namespace PBSLoaderCommonInterface
         internal static bool Clicavel(Transform t)
         {
             if (t == null) return false;
-            var btn = t.GetComponent<Button>();
-            return btn == null || btn.interactable;
+            var elo = EloDe(t);
+            if (!elo.botaoLido) { elo.botao = t.GetComponent<Button>(); elo.botaoLido = true; }
+            return elo.botao == null || elo.botao.interactable;
         }
 
         // Texto do próprio objeto ou do primeiro Text ativo dentro dele (botões têm o rótulo num filho).
         internal static string Texto(Transform t)
         {
             if (t == null) return null;
-            var txt = t.GetComponent<Text>();
-            if (txt != null) return txt.text;
-            for (int i = 0; i < t.childCount; i++)
+            var elo = EloDe(t);
+            if (!elo.textoLido) LerTexto(t, elo);
+            if (elo.texto != null) return elo.texto.text;
+            foreach (var (go, ft) in elo.filhosComTexto)
             {
-                var f = t.GetChild(i);
-                if (!f.gameObject.activeSelf) continue;
-                var ft = f.GetComponent<Text>();
-                if (ft != null && !string.IsNullOrWhiteSpace(ft.text)) return ft.text;
+                if (go == null || !go.activeSelf || ft == null) continue;
+                var s = ft.text;
+                if (!string.IsNullOrWhiteSpace(s)) return s;
             }
             return null;
         }
