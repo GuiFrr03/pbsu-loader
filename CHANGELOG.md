@@ -2,6 +2,10 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonUtils 2.3.1 (2026-12-16)
+
+- **Fim da travada depois de cada coleta de lixo do .NET (`FinalizerHandleRelease`, `DeferredHandleRelease`):** o finalizador dos wrappers do Il2CppInterop deixa de liberar o GC handle na thread de finalização e o entrega a uma fila que a thread principal esvazia no começo de cada quadro (até 8192 por quadro). Ler e liberar handle disputam a mesma trava do libil2cpp, e a disputa deixava um quadro de 100 a 250 ms a cada GC, em todos os mods. Desliga com a preferência `LiberarHandlesNaThreadPrincipal` (vale ao reabrir o jogo). O `sdk.txt` ganha a seção `[handles do Il2Cpp]`.
+
 ## PBSLoaderCommonInterface 0.12.3 (2026-12-16)
 
 - **Aviso de atualização dos mods (`ModUpdateNotifier`, `ModUpdateCheck`):** ao abrir o jogo, a interface lê o catálogo do instalador e as releases do GitHub uma vez e, no menu principal, lista os mods instalados que têm versão nova (instalada → nova), com botão para a página da release. "Não avisar destas versões" vale até sair outra versão. Desliga com a preferência `AvisarAtualizacoes`. Sem rede, o jogo segue normal e o log registra uma linha.

@@ -30,6 +30,7 @@ namespace PBSLoaderCommonUtils
             sb.Append("[som do ar]\n").Append(SomAr.Diagnostico()).Append("\n\n");
             sb.Append("[controles do jogo]\n").Append(ControlesDoJogo.Resumo()).Append('\n');
             sb.Append("[mouse]\n").Append(Mouse.Diagnostico()).Append('\n');
+            sb.Append("[handles do Il2Cpp]\n").Append(Runtime.FinalizerHandleRelease.Summary());
             return sb.ToString();
         }
     }

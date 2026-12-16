@@ -9,6 +9,7 @@ using PBSLoaderCommonUtils.Linhas;
 using PBSLoaderCommonUtils.Mapas;
 using PBSLoaderCommonUtils.Mundo;
 using PBSLoaderCommonUtils.Partida;
+using PBSLoaderCommonUtils.Runtime;
 using PBSLoaderCommonUtils.Simulacao;
 using PBSLoaderCommonUtils.Veiculos;
 using UnityEngine;
@@ -42,6 +43,7 @@ namespace PBSLoaderCommonUtils
         {
             var cat = MelonPreferences.CreateCategory("PBSLoaderCommonUtils", "Veículo e ar comprimido");
             VersaoDoJogo.Iniciar(cat);
+            FinalizerHandleRelease.Install(cat, HarmonyInstance);
             Ar.CriarPreferencias(cat);
             Faixa.CriarPreferencias(cat);
             CameraLivre.Iniciar();
@@ -68,6 +70,7 @@ namespace PBSLoaderCommonUtils
 
         public override void OnUpdate()
         {
+            Sdk.Seguro(FinalizerHandleRelease.ReleasePending, "Handles");
             Sdk.Seguro(Veiculo.Atualizar, "Veiculo");
             Sdk.Seguro(ReparoVidros.Quadro, "ReparoVidros");
             Sdk.Seguro(Sdk.AtualizarFase, "Fase");
