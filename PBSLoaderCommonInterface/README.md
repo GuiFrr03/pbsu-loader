@@ -70,6 +70,10 @@ ou bloqueia na hora.
 
 As opções ficam na categoria `[PBSLoaderCommonInterface]` do `MelonPreferences.cfg`. A opção `Previa3D` liga e desliga a prévia 3D.
 
+Ao abrir o jogo, a interface confere no GitHub se há versão nova dos mods do PBSLoader que estão instalados e avisa
+no menu principal. "Não avisar destas versões" cala o aviso até sair uma versão mais nova. A opção `AvisarAtualizacoes`
+desliga a consulta.
+
 O cache das texturas reduzidas da prévia fica em `UserData/PBSLoaderCommonInterface/cache3d` e pode ser apagado a qualquer hora.
 Os modelos criptografados (`.c1`) de ônibus de terceiros são abertos pelo próprio jogo, em memória, e nunca são
 gravados em disco.

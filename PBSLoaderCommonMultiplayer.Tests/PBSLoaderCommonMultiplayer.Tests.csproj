@@ -22,4 +22,9 @@
     <ProjectReference Include="..\PBSLoaderCommonMultiplayer.Server\PBSLoaderCommonMultiplayer.Server.csproj" />
   </ItemGroup>
 
+  <!-- A Interface depende de assemblies Il2Cpp; só a parte pura da verificação de atualizações entra nos testes. -->
+  <ItemGroup>
+    <Compile Include="..\PBSLoaderCommonInterface\Atualizacoes\ModUpdateCheck.cs" Link="Interface\ModUpdateCheck.cs" />
+  </ItemGroup>
+
 </Project>

@@ -2,6 +2,10 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonInterface 0.12.3 (2026-12-16)
+
+- **Aviso de atualização dos mods (`ModUpdateNotifier`, `ModUpdateCheck`):** ao abrir o jogo, a interface lê o catálogo do instalador e as releases do GitHub uma vez e, no menu principal, lista os mods instalados que têm versão nova (instalada → nova), com botão para a página da release. "Não avisar destas versões" vale até sair outra versão. Desliga com a preferência `AvisarAtualizacoes`. Sem rede, o jogo segue normal e o log registra uma linha.
+
 ## PBSLoaderCommonMultiplayer 0.9.0 / PBSLoaderCommonInterface 0.12.2 / mp-servidor 0.8.0 (2026-12-16)
 
 FPS em sessões com muitos ônibus juntos e atualização automática do servidor:

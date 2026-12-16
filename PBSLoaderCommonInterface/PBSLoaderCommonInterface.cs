@@ -5,7 +5,7 @@ using PBSLoaderCommonUtils;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.12.2", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.12.3", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 
 namespace PBSLoaderCommonInterface
@@ -77,6 +77,7 @@ namespace PBSLoaderCommonInterface
             HudRadar.CriarPreferencias(cat);
             Hud.CriarPreferencias(cat);
             Desempenho.CriarPreferencias(cat);
+            Atualizacoes.ModUpdateNotifier.CreatePreferences(cat);
             PermissaoScripts.Iniciar();
             TesteSdk.Iniciar();
             Atalhos.Registrar("PBSLoaderCommonInterface", "Painel", "Mostrar ou esconder o painel de condução", "", HudPainel.Alternar,
@@ -85,7 +86,11 @@ namespace PBSLoaderCommonInterface
             Inspecao.Iniciar(() => _telas);
         }
 
-        public override void OnLateInitializeMelon() => RegistrarOpcoesDoCore();
+        public override void OnLateInitializeMelon()
+        {
+            RegistrarOpcoesDoCore();
+            Atualizacoes.ModUpdateNotifier.Start(LoggerInstance);
+        }
 
         static void RegistrarOpcoesDoCore()
         {
@@ -151,6 +156,7 @@ namespace PBSLoaderCommonInterface
             using (Desempenho.Medir("paineis")) Paineis.Atualizar();
             using (Desempenho.Medir("telas cheias")) PBSLoaderCommonInterface.Telas.Atualizar();
             using (Desempenho.Medir("permissão")) PermissaoScripts.Atualizar();
+            Atualizacoes.ModUpdateNotifier.Tick();
             using (Desempenho.Medir("visuais")) Kit.AtualizarVisuais();
             using (Desempenho.Medir("animações")) { Anim.Atualizar(); Anim.AtualizarTransicao(); }
             using (Desempenho.Medir("prévia 3D")) Garagem.Previa3D.Atualizar();
