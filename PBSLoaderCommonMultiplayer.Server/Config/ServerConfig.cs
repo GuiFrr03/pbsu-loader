@@ -40,6 +40,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
         /// </summary>
         public bool SharedMapRandom { get; init; } = true;
 
+        /// <summary>Seção [carona]: jogador a pé sobe no ônibus de outro e viaja sentado (ADR-MP10).</summary>
+        public bool Rides { get; init; } = true;
+
         public string IdentityFile { get; init; } = "";
     }
 
@@ -106,6 +109,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TomlTable directory = Section(root, "diretorio", errors);
             TomlTable update = Section(root, "atualizacao", errors);
             TomlTable parked = Section(root, "estacionados", errors);
+            TomlTable rides = Section(root, "carona", errors);
 
             string name = Text(server, "servidor.nome", "nome", "Servidor PBSU", errors);
             int port = Integer(server, "servidor.porta", "porta", 7777, 1024, 65535, errors);
@@ -121,6 +125,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             DirectoryConfig directoryConfig = ReadDirectory(directory, errors);
             UpdateConfig updateConfig = ReadUpdate(update, errors);
             bool sharedMapRandom = Flag(parked, "estacionados.habilitado", "habilitado", true, errors);
+            bool ridesEnabled = Flag(rides, "carona.habilitado", "habilitado", true, errors);
 
             CheckServerText(name, "servidor.nome", errors);
             CheckServerText(mapName, "mapa.nome", errors);
@@ -141,6 +146,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
                 Directory = directoryConfig,
                 Update = updateConfig,
                 SharedMapRandom = sharedMapRandom,
+                Rides = ridesEnabled,
                 IdentityFile = resolvedIdentity,
             }, errors);
         }

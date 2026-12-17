@@ -20,7 +20,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
 {
     public class PrivateRoomTests
     {
-        sealed class FakeHostTransport : IPrivateHostTransport
+        internal sealed class FakeHostTransport : IPrivateHostTransport
         {
             public readonly Dictionary<int, List<(byte[] Packet, bool Reliable)>> Sent = new();
             public readonly Dictionary<int, byte[]?> Disconnected = new();
@@ -389,7 +389,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
             Assert.NotEmpty(harness.Transport.To(p3, MessageType.WalkerState));
         }
 
-        static ushort JoinPeer(PrivateRoomEngine engine, FakeHostTransport transport, int peerId, string name, string password, VehicleChoice vehicle, long nowMs)
+        internal static ushort JoinPeer(PrivateRoomEngine engine, FakeHostTransport transport, int peerId, string name, string password, VehicleChoice vehicle, long nowMs)
         {
             Assert.Null(engine.AcceptConnection(peerId, new Hello(ProtocolLimits.Version, name).Encode(), nowMs));
             engine.OnPeerConnected(peerId);

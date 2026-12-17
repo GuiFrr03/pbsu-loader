@@ -41,8 +41,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
                 .WriteByte((byte)Flags);
             if (!IsActive) return w.ToArray();
 
-            float normYaw = ((YawDegrees % 360f) + 360f) % 360f;
-            ushort packedYaw = (ushort)Math.Clamp((int)MathF.Round(normYaw * 100f), 0, 35999);
+            ushort packedYaw = AngleCodec.Pack(YawDegrees);
             byte packedSpeed = (byte)Math.Clamp((int)MathF.Round(MathF.Max(0f, SpeedMs) * 10f), 0, 255);
             return w
                 .WriteSingle(Position.X)
@@ -65,11 +64,10 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
             }
 
             var pos = new Vector3(r.ReadFiniteSingle(), r.ReadFiniteSingle(), r.ReadFiniteSingle());
-            ushort packedYaw = r.ReadUInt16();
-            if (packedYaw >= 36000) throw new MalformedPacketException("walker yaw out of range");
+            float yaw = AngleCodec.Unpack(r.ReadUInt16());
             float speed = r.ReadByte() / 10f;
             r.EnsureEnd();
-            return new PlayerWalkerState(id, flags, pos, packedYaw / 100f, speed);
+            return new PlayerWalkerState(id, flags, pos, yaw, speed);
         }
     }
 }

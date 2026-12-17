@@ -44,6 +44,16 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         SignOffer = 24,
         /// <summary>Servidor dedicado: semente dos sorteios do mapa (objetos <c>_rand_</c>) da sessão (<see cref="MapRandomSeed"/>).</summary>
         MapRandomSeed = 25,
+        /// <summary>Recursos da sessão além do protocolo base (<see cref="SessionFeatures"/>).</summary>
+        SessionFeatures = 26,
+        /// <summary>Bancos e colisores reais do ônibus de um jogador (<see cref="VehicleLayout"/>, ADR-MP10).</summary>
+        VehicleLayout = 27,
+        RideRequest = 28,
+        RideState = 29,
+        RideRefused = 30,
+        RideLeave = 31,
+        RideOptions = 32,
+        RideEject = 33,
     }
 
     /// <summary>Só o código vai pela rede.</summary>

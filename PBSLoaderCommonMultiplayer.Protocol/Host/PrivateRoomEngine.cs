@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Security;
+using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonMultiplayer.Protocol.Wire;
 
@@ -31,7 +32,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
     /// Cuida do handshake v3, relé de snapshots a 20 Hz, relógio de semáforos e retransmissão sob demanda dos pacotes
     /// visuais LOD0 capturados em tempo real pelos jogadores.
     /// </summary>
-    public sealed class PrivateRoomEngine
+    public sealed partial class PrivateRoomEngine
     {
         const long AuthTimeoutMs = 10_000;
         const long ClockIntervalMs = 1_000;
@@ -57,6 +58,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             public string? SignShaHex;
             public long LastChatRefillMs;
             public double ChatTokens = 5.0;
+            public long LastRideRefillMs;
+            public double RideTokens = RideTokenCapacity;
         }
 
         sealed class IncomingVisual
@@ -82,6 +85,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
         readonly byte[]? _passwordKey;
         readonly long _snapshotIntervalMs;
         readonly Dictionary<int, Slot> _slots = new();
+        readonly RideBook _rides = new();
         readonly Dictionary<string, byte[]> _visualBlobs = new(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, IncomingVisual> _incomingVisuals = new(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, HashSet<int>> _waitingForVisual = new(StringComparer.OrdinalIgnoreCase);
@@ -195,6 +199,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             RemoveStreamsForPeer(peerId);
             if (slot.Joined)
             {
+                AnnounceRideEnds(_rides.RemovePlayer(slot.PlayerId));
                 BroadcastExcept(peerId, new PlayerLeft(slot.PlayerId).Encode(), reliable: true);
             }
             PruneUnusedVisuals();
@@ -242,6 +247,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                         break;
                     case MessageType.ChatSend:
                         HandleChat(slot, ChatSend.Decode(packet), nowMs);
+                        break;
+                    case MessageType.VehicleLayout:
+                    case MessageType.RideRequest:
+                    case MessageType.RideLeave:
+                    case MessageType.RideOptions:
+                    case MessageType.RideEject:
+                        if (TakeToken(ref slot.RideTokens, ref slot.LastRideRefillMs, nowMs, RideTokenCapacity, RideTokensPerSecond))
+                            DispatchRide(slot, type.Value, packet);
                         break;
                 }
             }
@@ -355,6 +368,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                 if (other.LatestWalker is { IsActive: true } walker)
                     _transport.Send(slot.PeerId, walker.Encode(), reliable: true);
             }
+            SendRidesTo(slot);
         }
 
         void HandleSnapshot(Slot slot, VehicleSnapshot snapshot)
@@ -374,6 +388,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                 || !string.Equals(slot.Vehicle.Skin, change.Vehicle.Skin, StringComparison.OrdinalIgnoreCase);
             slot.Vehicle = change.Vehicle;
             slot.LatestSnapshot = null;
+            AnnounceRideEnds(_rides.VehicleChanged(slot.PlayerId));
             if (vehicleChanged)
             {
                 slot.VisualShaHex = null;
@@ -406,15 +421,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
 
         void HandleChat(Slot slot, ChatSend send, long nowMs)
         {
-            if (slot.LastChatRefillMs > 0 && nowMs > slot.LastChatRefillMs)
-                slot.ChatTokens = Math.Min(5.0, slot.ChatTokens + (nowMs - slot.LastChatRefillMs) / 1000.0);
-            slot.LastChatRefillMs = nowMs;
-            if (slot.ChatTokens < 1.0) return;
-            slot.ChatTokens -= 1.0;
+            if (!TakeToken(ref slot.ChatTokens, ref slot.LastChatRefillMs, nowMs, capacity: 5.0, perSecond: 1.0)) return;
 
             string? text = TextRules.NormalizeChatMessage(send.Text);
             if (text == null) return;
             BroadcastAll(new ChatMessage(slot.PlayerId, ChatKind.Player, slot.Name, text).Encode(), reliable: true);
+        }
+
+        static bool TakeToken(ref double tokens, ref long lastRefillMs, long nowMs, double capacity, double perSecond)
+        {
+            if (lastRefillMs > 0 && nowMs > lastRefillMs)
+                tokens = Math.Min(capacity, tokens + (nowMs - lastRefillMs) / 1000.0 * perSecond);
+            lastRefillMs = nowMs;
+            if (tokens < 1.0) return false;
+            tokens -= 1.0;
+            return true;
         }
 
         void BroadcastAll(byte[] packet, bool reliable)

@@ -24,7 +24,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
     /// <summary>
     /// Toda a lógica do relé numa thread só: quem está dentro, o que cada um pode mandar e o que cada um recebe.
     /// </summary>
-    internal sealed class GameSession
+    internal sealed partial class GameSession
     {
         internal const int SnapshotRateHz = 20;
         internal const int JoinDeadlineMs = 5000;
@@ -43,6 +43,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
         readonly bool _ownsIdentity;
 
         readonly Dictionary<int, PlayerSlot> _slots = new();
+        readonly RideBook _rides = new();
         readonly Dictionary<IPAddress, TokenBucket> _connectAttempts = new();
         readonly Dictionary<IPAddress, TokenBucket> _infoRequests = new();
         readonly TokenBucket _infoGlobal;
@@ -164,6 +165,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             _slots.Remove(slot.PeerId);
             if (slot.State != SlotState.Joined) return;
             foreach (PlayerSlot other in _slots.Values) other.Relays.Remove(slot.PlayerId);
+            AnnounceRideEnds(_rides.RemovePlayer(slot.PlayerId), actor: slot);
             Broadcast(new PlayerLeft(slot.PlayerId).Encode(), except: slot);
         }
 
@@ -246,6 +248,14 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 case MessageType.ChatSend:
                     HandleChat(slot, ChatSend.Decode(packet), nowMs);
                     break;
+                case MessageType.VehicleLayout:
+                case MessageType.RideRequest:
+                case MessageType.RideLeave:
+                case MessageType.RideOptions:
+                case MessageType.RideEject:
+                    if (slot.ControlBucket.TryTake(nowMs)) DispatchRide(slot, type.Value, packet);
+                    else Fault(slot, nowMs, invalid: false);
+                    break;
                 default:
                     Fault(slot, nowMs, invalid: true);
                     break;
@@ -278,6 +288,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 if (other != slot && other.LastWalker is { IsActive: true } walker)
                     _transport.Send(slot.PeerId, walker.Encode(), Delivery.ReliableOrdered);
             }
+            SendRidesTo(slot);
             Broadcast(new PlayerJoined(slot.Describe()).Encode(), except: slot);
             Log("joined", slot);
         }
@@ -308,8 +319,10 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
                 Fault(slot, nowMs, invalid: true);
                 return;
             }
+            bool sameVehicle = slot.Vehicle == change.Vehicle;
             slot.Vehicle = change.Vehicle;
             slot.LastSnapshot = null;
+            if (!sameVehicle) AnnounceRideEnds(_rides.VehicleChanged(slot.PlayerId), actor: slot);
             if (slot.LastWalker is { IsActive: true })
             {
                 slot.LastWalker = null;

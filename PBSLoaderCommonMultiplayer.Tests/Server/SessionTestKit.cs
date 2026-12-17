@@ -53,9 +53,9 @@ namespace PBSLoaderCommonMultiplayer.Tests.Server
         public long Now = 1_000;
         int _nextPeer = 1;
 
-        public SessionHarness(string password = "", int maxPlayers = 32, int maxPerAddress = 4, bool sharedMapRandom = true)
+        public SessionHarness(string password = "", int maxPlayers = 32, int maxPerAddress = 4, bool sharedMapRandom = true, bool rides = true)
         {
-            Config = new ServerConfig("Teste", 7777, maxPlayers, maxPerAddress, password, "GraficosLab", "logs") { SharedMapRandom = sharedMapRandom };
+            Config = new ServerConfig("Teste", 7777, maxPlayers, maxPerAddress, password, "GraficosLab", "logs") { SharedMapRandom = sharedMapRandom, Rides = rides };
             Session = new GameSession(Config, Transport, Log, () => new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc), Now);
         }
 

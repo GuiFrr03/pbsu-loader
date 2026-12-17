@@ -49,6 +49,11 @@ max_por_jogador = 24
 # true = todos os jogadores veem os mesmos objetos sorteados do mapa (carros parados e outros objetos _rand_ dos tiles).
 habilitado = true
 
+[carona]
+# true = jogador a pé pode subir no ônibus de outro jogador com a porta aberta e viajar sentado.
+# Cada motorista ainda pode recusar caronas e tirar passageiros no próprio jogo.
+habilitado = true
+
 [diretorio]
 # true = anuncia automaticamente o servidor na Lista Pública dentro do jogo (heartbeat assinado a cada 45 s).
 publico = false
