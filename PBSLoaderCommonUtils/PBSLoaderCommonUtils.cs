@@ -48,6 +48,7 @@ namespace PBSLoaderCommonUtils
             Faixa.CriarPreferencias(cat);
             CameraLivre.Iniciar();
             AndarAPe.Iniciar();
+            MovimentoCabeca.Iniciar();
             ReparoVidros.Iniciar();
             Atalhos.Registrar("PBSLoaderCommonUtils", "Diagnostico", "Diagnóstico do SDK", "Ctrl+Alt+Shift+F2", GravarDiagnostico,
                 "Grava UserData/PBSLoaderCommonUtils/sdk.txt com tudo que o SDK está lendo do jogo");
@@ -56,6 +57,8 @@ namespace PBSLoaderCommonUtils
             Carregador.Iniciar();
             Teste.Iniciar();
         }
+
+        public override void OnLateInitializeMelon() => Sdk.Seguro(AndarAPe.DepoisDeTodosIniciarem, "AndarAPe.Legado");
 
         public override void OnSceneWasInitialized(int buildIndex, string sceneName)
         {
@@ -80,6 +83,7 @@ namespace PBSLoaderCommonUtils
             Sdk.Seguro(Trafego.Atualizar, "Trafego");
             Sdk.Seguro(Vista.Atualizar, "Vista");
             Sdk.Seguro(AndarAPe.Quadro, "AndarAPe");
+            Sdk.Seguro(MovimentoCabeca.Quadro, "MovimentoCabeca");
             Sdk.Seguro(Ar.Quadro, "Ar");
             Sdk.Seguro(SomAr.Quadro, "SomAr");
             Sdk.Seguro(Avisos.Atualizar, "Avisos");

@@ -18,7 +18,7 @@ namespace PBSLoaderCommonUtils
         {
             var sb = new StringBuilder();
             sb.Append($"[sdk] versão {Sdk.Versao}, fase {Sdk.Fase}, cena {Sdk.Cena}; jogo {Sdk.VersaoDoJogo} (testado {Sdk.JogoTestado}, modo seguro {Sdk.ModoSeguro}, GameAssembly {VersaoDoJogo.Sha})\n\n");
-            sb.Append("[partida]\n").Append(Sessao.Resumo()).Append(Vista.Resumo()).Append(CameraLivre.Resumo()).Append(AndarAPe.Resumo()).Append(Caminhos.Resumo()).Append('\n');
+            sb.Append("[partida]\n").Append(Sessao.Resumo()).Append(Vista.Resumo()).Append(CameraLivre.Resumo()).Append(AndarAPe.Resumo()).Append(MovimentoCabeca.Resumo()).Append(Caminhos.Resumo()).Append('\n');
             sb.Append("[mapa]\n").Append(Mapa.Resumo()).Append('\n');
             sb.Append("[linha]\n").Append(Linha.Resumo()).Append('\n');
             sb.Append("[mundo]\n").Append(LeitorDoMundo.Resumo()).Append('\n');

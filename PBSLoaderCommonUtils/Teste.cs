@@ -4,6 +4,7 @@ using System.Text;
 using MelonLoader;
 using MelonLoader.Utils;
 using UnityEngine;
+using PBSLoaderCommonUtils.Entrada;
 
 namespace PBSLoaderCommonUtils
 {
@@ -62,11 +63,14 @@ namespace PBSLoaderCommonUtils
                     break;
                 case 5: // painel que usa teclas suspende os controles de teclado do jogo
                     Teclado.SuspenderJogo("teste.painel");
+                    Teclado.BloquearTeclasDiretas("teste.chat");
                     if (_frames == 10) Checar("teclado do jogo suspenso", Teclado.JogoSuspenso && !TemTeclado());
+                    if (_frames == 10) Checar("teclas lidas direto pelo jogo: gancho instalado e bloqueando", TeclasDiretas.Instalado && TeclasDiretas.Bloqueando);
                     if (_frames > 10) Proxima();
                     break;
                 case 6:
                     if (_frames == 10) Checar("teclado do jogo devolvido", !Teclado.JogoSuspenso && TemTeclado());
+                    if (_frames == 10) Checar("teclas lidas direto pelo jogo: liberadas", !TeclasDiretas.Bloqueando);
                     if (_frames > 10) Proxima();
                     break;
                 case 7: // metadados com o ônibus parado e desligado
@@ -88,6 +92,11 @@ namespace PBSLoaderCommonUtils
                     Checar($"sessão: ônibus \"{Partida.Sessao.Onibus}\"", Partida.Sessao.Onibus.Length > 0);
                     Checar($"hora do jogo ({Mundo.Tempo.Texto})", Mundo.Tempo.Existe);
                     Checar($"câmera do jogo ({Partida.Vista.Modo})", Partida.Vista.Modo != Partida.ModoDaVista.Nenhuma);
+                    Checar($"movimento da cabeça {Partida.MovimentoCabeca.Modo}: opção do jogo acompanha (cabecaMove {Partida.Opcoes.Ler("cabecaMove", -1)}, junta {Il2Cpp.MepMobileControls.usarMovimentoDaCabeca})",
+                        (Partida.MovimentoCabeca.Modo == Partida.MovimentoDeCabeca.Proton) == Il2Cpp.MepMobileControls.usarMovimentoDaCabeca
+                        && (Partida.MovimentoCabeca.Modo == Partida.MovimentoDeCabeca.Proton) == (Partida.Opcoes.Ler("cabecaMove", 1) == 1));
+                    Checar("FreeWalk avulso fora do ar", !System.Linq.Enumerable.Any(MelonBase.RegisteredMelons,
+                        m => m?.Info?.Name is "FreeWalk" or "AndarAPe"));
                     {
                         // Salvos: grava, esquece a memória e lê do disco.
                         Salvos.Global("teste").Gravar("contagem", 7);

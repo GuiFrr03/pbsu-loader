@@ -292,6 +292,33 @@ namespace PBSLoaderCommonInterface
             LinhaSegmentosX(RotuloFixo(rotulo, corDe), () => OpGrupo(rotulo), gpu ? "GPU" : null, itens);
         }
 
+        // Opções exclusivas de uma escolha do PBSLoader, sem controle do jogo por trás. "substitui" é o controle original
+        // que esta linha toma o lugar: ele some da tela, a linha fica na aba dele e quem escolhe recebe o Toggle dele.
+        protected void OpOpcoesMod(string rotulo, string[] opcoes, Func<int> atual, Action<int, Toggle> escolher, string substitui = null, string dica = null)
+        {
+            Func<Toggle> original = () => null;
+            if (substitui != null && Achar(substitui) is { } t)
+            {
+                _ate = AteDe(t);
+                original = Fixo<Toggle>(t);
+            }
+            var l = NovaLinha();
+            Cabeca(l, RotuloFixo(rotulo, null), null);
+            var grupo = Kit.Novo("Segmentado", l);
+            Kit.Fundo(grupo, null, Theme.Alfa(Color.white, 0f));
+            var gl = Kit.Linha(grupo, 2);
+            Kit.Pad(gl, 3, 3, 3, 3);
+            Kit.Tam(grupo, -1, 44);
+            for (int i = 0; i < opcoes.Length; i++)
+            {
+                int indice = i;
+                var b = Kit.NovoBotao(grupo, opcoes[i], null, Estilo.Secundario, () => escolher(indice, original()), 38, 14, TextAnchor.MiddleCenter);
+                Sync(() => b.Selecionado(atual() == indice));
+            }
+            VisivelLinha(l);
+            if (!string.IsNullOrEmpty(dica)) OpDica(dica, l.gameObject);
+        }
+
         // Texto de ajuda do original, como parágrafo esmaecido sob a linha anterior.
         protected void OpAjuda(string nome)
         {
@@ -1009,7 +1036,20 @@ namespace PBSLoaderCommonInterface
         void CameraEEspelhos()
         {
             OpSecao("Câmera");
-            OpChave("tg movimento da cabeca", "Movimento da cabeça");
+            // O toggle do jogo continua por trás: ele grava a própria opção ao fechar as configurações, então acompanha a
+            // escolha (ligado só no Proton) para não desfazê-la.
+            OpOpcoesMod("Movimento da cabeça", new[] { "Proton", "OMSI", "Desligado" },
+                () => (int)PBSLoaderCommonUtils.Partida.MovimentoCabeca.Modo,
+                (i, tg) =>
+                {
+                    var modo = (PBSLoaderCommonUtils.Partida.MovimentoDeCabeca)i;
+                    PBSLoaderCommonUtils.Partida.MovimentoCabeca.Modo = modo;
+                    if (tg != null && tg.isOn != (modo == PBSLoaderCommonUtils.Partida.MovimentoDeCabeca.Proton))
+                        tg.isOn = modo == PBSLoaderCommonUtils.Partida.MovimentoDeCabeca.Proton;
+                },
+                substitui: "tg movimento da cabeca",
+                dica: "OMSI: a cabeça é jogada para a frente ao frear e para fora nas curvas, e volta sozinha. "
+                    + "Trocar de ou para Proton vale ao recomeçar a viagem.");
             OpChave("tg girar camera com volante", "Girar a câmera com o volante");
             OpChave("tgGirarCamComMouse", "Girar a câmera com o mouse");
             OpChave("tg cam. volta sozinha", "Câmera interna volta ao centro");

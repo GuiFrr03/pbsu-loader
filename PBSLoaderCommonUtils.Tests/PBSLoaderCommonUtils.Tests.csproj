@@ -21,6 +21,7 @@
   <!-- A Utils depende de assemblies Il2Cpp; só as partes puras entram nos testes. -->
   <ItemGroup>
     <Compile Include="..\PBSLoaderCommonUtils\Runtime\DeferredHandleRelease.cs" Link="Runtime\DeferredHandleRelease.cs" />
+    <Compile Include="..\PBSLoaderCommonUtils\Partida\CabecaOmsi.cs" Link="Partida\CabecaOmsi.cs" />
   </ItemGroup>
 
 </Project>

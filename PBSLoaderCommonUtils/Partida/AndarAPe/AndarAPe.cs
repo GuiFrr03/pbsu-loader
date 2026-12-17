@@ -108,6 +108,8 @@ namespace PBSLoaderCommonUtils.Partida
         // Os dois disputariam a câmera, o W/A/S/D e o banco do motorista, e o avulso não deixa a carona do multiplayer
         // encerrar o modo a pé. A Utils inicia antes (MelonPriority -1000), então o avulso sai antes de criar qualquer coisa;
         // os patches Harmony dele, aplicados no registro, são desfeitos aqui.
+        static readonly System.Collections.Generic.HashSet<MelonBase> _legados = new();
+
         static void DesligarModLegado()
         {
             foreach (var m in MelonBase.RegisteredMelons.ToArray())
@@ -118,6 +120,7 @@ namespace PBSLoaderCommonUtils.Partida
                     continue;
                 try
                 {
+                    _legados.Add(m);
                     m.HarmonyInstance?.UnpatchSelf();
                     m.Unregister("o andar a pé do PBSLoader substitui o mod avulso", false);
                     MelonLogger.Warning($"[AndarAPe] Mod avulso '{nome}' desligado: o andar a pé do PBSLoader faz o mesmo. Pode apagar o .dll dele da pasta Mods.");
@@ -126,6 +129,24 @@ namespace PBSLoaderCommonUtils.Partida
                 {
                     MelonLogger.Warning($"[AndarAPe] não consegui desligar o mod avulso '{nome}': {e.Message}");
                 }
+            }
+        }
+
+        // O MelonLoader inicializa os mods numa cópia da lista: mesmo desregistrado, o avulso ainda passa pela
+        // inicialização, que reaplica os patches Harmony dele. Depois que todos inicializaram, eles saem de vez.
+        internal static void DepoisDeTodosIniciarem()
+        {
+            foreach (var m in _legados)
+            {
+                try
+                {
+                    var h = m.HarmonyInstance;
+                    if (h == null) continue;
+                    int metodos = h.GetPatchedMethods().Count();
+                    h.UnpatchSelf();
+                    MelonLogger.Msg($"[AndarAPe] {metodos} método(s) com patch do mod avulso '{m.Info?.Name}' desfeitos");
+                }
+                catch (Exception e) { MelonLogger.Warning($"[AndarAPe] patches do mod avulso '{m.Info?.Name}' ficaram: {e.Message}"); }
             }
         }
 
