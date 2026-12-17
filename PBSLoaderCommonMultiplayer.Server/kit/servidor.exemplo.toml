@@ -45,6 +45,10 @@ max_veiculos = 40
 raio_metros = 220
 max_por_jogador = 24
 
+[estacionados]
+# true = todos os jogadores veem os mesmos objetos sorteados do mapa (carros parados e outros objetos _rand_ dos tiles).
+habilitado = true
+
 [diretorio]
 # true = anuncia automaticamente o servidor na Lista Pública dentro do jogo (heartbeat assinado a cada 45 s).
 publico = false

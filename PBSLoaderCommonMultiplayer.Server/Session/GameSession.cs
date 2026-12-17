@@ -5,6 +5,7 @@ using System.Net;
 using PBSLoaderCommonMultiplayer.Protocol;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Security;
+using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using PBSLoaderCommonMultiplayer.Protocol.Validation;
 using PBSLoaderCommonMultiplayer.Protocol.Wire;
 using PBSLoaderCommonMultiplayer.Server.Config;
@@ -270,6 +271,8 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             List<PlayerDescriptor> others = Joined().Where(s => s != slot).Select(s => s.Describe()).ToList();
             _transport.Send(slot.PeerId, new Welcome(slot.PlayerId, SnapshotRateHz, others).Encode(), Delivery.ReliableOrdered);
             _transport.Send(slot.PeerId, new ServerClock(unchecked((uint)nowMs)).Encode(), Delivery.Unreliable);
+            if (_config.SharedMapRandom)
+                _transport.Send(slot.PeerId, MapRandomSeedFor(_config).Encode(), Delivery.ReliableOrdered);
             foreach (PlayerSlot other in Joined())
             {
                 if (other != slot && other.LastWalker is { IsActive: true } walker)
@@ -278,6 +281,9 @@ namespace PBSLoaderCommonMultiplayer.Server.Session
             Broadcast(new PlayerJoined(slot.Describe()).Encode(), except: slot);
             Log("joined", slot);
         }
+
+        internal static MapRandomSeed MapRandomSeedFor(ServerConfig config) =>
+            new(MapRandomRules.SeedFor(config.MapName.Length > 0 ? config.MapName : config.ServerName));
 
         void HandleSnapshot(PlayerSlot slot, VehicleSnapshot snapshot, long nowMs)
         {

@@ -49,7 +49,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 case 1: AddServer(); break;
                 case 2: WaitFor(() => Flow.Servers.Selected?.State == ServerState.Online, 10, "servidor respondeu à consulta", OpenContent, null); break;
                 case 3: WaitFor(() => MapState()?.Installed == true, 60, "mapa já instalado", OpenVehicles, null); break;
-                case 4: WaitFor(() => VehicleState()?.Installed == true && Settled(), 60, "ônibus já instalado", OpenLine, "mp_entrada_veiculo"); break;
+                case 4: WaitFor(() => PreferInstalledVehicle() && Settled(), 60, "ônibus já instalado", OpenLine, "mp_entrada_veiculo"); break;
                 case 5: WaitFor(LineScreenReady, 60, "tela de linha do jogo aberta", Enter, "mp_entrada_linha"); break;
                 case 6: WaitFor(() => Flow.Join.Joined, 15, "entrou no servidor", StartTrip, null); break;
                 case 7: WaitFor(() => Sdk.Fase == Fase.Dirigindo && StepSeconds > 5, DrivingDeadlineSeconds, "mapa e ônibus carregados", CheckLoadedContent, "mp_entrada_dirigindo"); break;
@@ -76,13 +76,24 @@ namespace PBSLoaderCommonMultiplayer.Client
         void OpenVehicles()
         {
             Check(Flow.Content.Vehicles.Aberta, "tela de veículo aberta");
-            ContentRow? smallest = Flow.Content.VehicleRows()
-                .OrderByDescending(r => Flow.Session?.State(r.ManifestSha256)?.Installed == true)
-                .ThenBy(r => r.TotalBytes)
-                .FirstOrDefault();
+            ContentRow? smallest = Flow.Content.VehicleRows().OrderBy(r => r.TotalBytes).FirstOrDefault();
             if (!Check(smallest != null, "o servidor tem ônibus")) { Finish(); return; }
+            foreach (ContentRow row in Flow.Content.VehicleRows())
+                Flow.Session?.Plan(row.Kind, row.ManifestSha256, row.ItemName);
             Flow.Content.SelectVehicle(smallest!);
             Next();
+        }
+
+        // O plano de cada ônibus chega em segundo plano; assim que um já instalado aparece, ele passa a ser o escolhido.
+        bool PreferInstalledVehicle()
+        {
+            if (VehicleState()?.Installed == true) return true;
+            ContentRow? installed = Flow.Content.VehicleRows()
+                .Where(r => Flow.Session?.State(r.ManifestSha256)?.Installed == true)
+                .OrderBy(r => r.TotalBytes)
+                .FirstOrDefault();
+            if (installed != null) Flow.Content.SelectVehicle(installed);
+            return false;
         }
 
         void OpenLine()

@@ -188,6 +188,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             else Check(trafficEngines > 0, $"sons de motor dos ônibus do tráfego disponíveis ({trafficEngines})");
             double worst = Game.Puppets.WorstFrameMs;
             Check(worst < MaxFrameMs, $"pior quadro do multiplayer com troca de LOD: {worst:0.0} ms ({Game.Puppets.WorstFrameDetail}; fila máx: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
+            Check(MapRandomSync.ActiveSeed != null && MapRandomSync.StepsSeeded > 0,
+                $"sorteios do mapa com a semente do servidor ({MapRandomSync.StepsSeeded} passos de carga de tile)");
             SendTestSign();
             Next();
         }

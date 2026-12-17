@@ -42,6 +42,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         ChatMessage = 23,
         /// <summary>Sala privada P2P: o jogador tem as imagens do letreiro num pacote com este hash (<see cref="SignOffer"/>).</summary>
         SignOffer = 24,
+        /// <summary>Servidor dedicado: semente dos sorteios do mapa (objetos <c>_rand_</c>) da sessão (<see cref="MapRandomSeed"/>).</summary>
+        MapRandomSeed = 25,
     }
 
     /// <summary>Só o código vai pela rede.</summary>

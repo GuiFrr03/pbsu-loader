@@ -34,6 +34,12 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
 
         public UpdateConfig Update { get; init; } = UpdateConfig.Default;
 
+        /// <summary>
+        /// Seção [estacionados]: mesma semente para os sorteios do mapa (objetos <c>_rand_NN_</c>, como carros parados) de
+        /// todos os jogadores.
+        /// </summary>
+        public bool SharedMapRandom { get; init; } = true;
+
         public string IdentityFile { get; init; } = "";
     }
 
@@ -99,6 +105,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TomlTable traffic = Section(root, "trafego", errors);
             TomlTable directory = Section(root, "diretorio", errors);
             TomlTable update = Section(root, "atualizacao", errors);
+            TomlTable parked = Section(root, "estacionados", errors);
 
             string name = Text(server, "servidor.nome", "nome", "Servidor PBSU", errors);
             int port = Integer(server, "servidor.porta", "porta", 7777, 1024, 65535, errors);
@@ -113,6 +120,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
             TrafficConfig trafficConfig = ReadTraffic(traffic, errors);
             DirectoryConfig directoryConfig = ReadDirectory(directory, errors);
             UpdateConfig updateConfig = ReadUpdate(update, errors);
+            bool sharedMapRandom = Flag(parked, "estacionados.habilitado", "habilitado", true, errors);
 
             CheckServerText(name, "servidor.nome", errors);
             CheckServerText(mapName, "mapa.nome", errors);
@@ -132,6 +140,7 @@ namespace PBSLoaderCommonMultiplayer.Server.Config
                 Traffic = trafficConfig,
                 Directory = directoryConfig,
                 Update = updateConfig,
+                SharedMapRandom = sharedMapRandom,
                 IdentityFile = resolvedIdentity,
             }, errors);
         }

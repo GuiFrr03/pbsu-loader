@@ -235,6 +235,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                 try { _p2pVisuals.HandleOffer(VisualOffer.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
+            if (type == MessageType.MapRandomSeed)
+            {
+                try { MapRandomSync.Apply(MapRandomSeed.Decode(packet).Seed); } catch (MalformedPacketException) { }
+                return;
+            }
             if (type == MessageType.SignOffer && _p2pSigns != null)
             {
                 try { _p2pSigns.HandleOffer(SignOffer.Decode(packet)); } catch (MalformedPacketException) { }
@@ -383,6 +388,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _connection.SessionPacket = null;
             _p2pVisuals?.Dispose();
             _p2pSigns?.Dispose();
+            MapRandomSync.Clear();
             Puppets.Dispose();
             Roster.PlayerAdded -= OnPlayerAdded;
             Roster.PlayerRemoved -= OnPlayerRemoved;
