@@ -1,0 +1,66 @@
+using System;
+using System.Runtime.InteropServices;
+using Il2CppInterop.Runtime;
+using MelonLoader;
+using MelonLoader.NativeUtils;
+using UnityEngine;
+
+namespace PBSLoaderCommonUtils.Entrada
+{
+    /// <summary>
+    /// Gancho nativo nas leituras de tecla que os scripts do jogo fazem direto do Input (GetKey/GetKeyDown/GetKeyUp com
+    /// KeyCode), que passam por fora do Rewired: números trocam a câmera, S, espaço, F5..F8 e Shift/Ctrl acionam o ônibus,
+    /// Esc fecha o jogo. Enquanto <see cref="Bloqueando"/>, todas devolvem "solta"; quem pediu o bloqueio lê as próprias
+    /// teclas por <see cref="Desceu"/>, que chama a função original.
+    /// </summary>
+    internal static class TeclasDiretas
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate byte LerTecla(int tecla);
+
+        // Os delegates de desvio precisam viver enquanto o gancho existir: o GC não pode recolhê-los.
+        static readonly LerTecla DesvioSegurada = tecla => Bloqueando ? (byte)0 : _segurada!.Trampoline(tecla);
+        static readonly LerTecla DesvioDesceu = tecla => Bloqueando ? (byte)0 : _desceu!.Trampoline(tecla);
+        static readonly LerTecla DesvioSubiu = tecla => Bloqueando ? (byte)0 : _subiu!.Trampoline(tecla);
+
+        static NativeHook<LerTecla>? _segurada, _desceu, _subiu;
+
+        /// <summary>Lido a cada chamada do jogo; o <see cref="Teclado"/> atualiza uma vez por quadro.</summary>
+        internal static volatile bool Bloqueando;
+
+        static bool _tentou;
+
+        internal static bool Instalado => _desceu != null;
+
+        internal static void Instalar()
+        {
+            if (_tentou) return;
+            _tentou = true;
+            try
+            {
+                _segurada = Ganchar("UnityEngine.Input::GetKeyInt(UnityEngine.KeyCode)", DesvioSegurada);
+                _desceu = Ganchar("UnityEngine.Input::GetKeyDownInt(UnityEngine.KeyCode)", DesvioDesceu);
+                _subiu = Ganchar("UnityEngine.Input::GetKeyUpInt(UnityEngine.KeyCode)", DesvioSubiu);
+            }
+            catch (Exception e)
+            {
+                // Sem o gancho, digitar no chat ainda suspende o Rewired; só as teclas lidas direto continuam valendo.
+                MelonLogger.Warning("[Teclado] gancho das teclas diretas do jogo indisponível: " + e.Message);
+                Bloqueando = false;
+            }
+        }
+
+        static NativeHook<LerTecla> Ganchar(string icall, LerTecla desvio)
+        {
+            IntPtr alvo = IL2CPP.il2cpp_resolve_icall(icall);
+            if (alvo == IntPtr.Zero) throw new InvalidOperationException("icall não encontrado: " + icall);
+            var gancho = new NativeHook<LerTecla>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
+            gancho.Attach();
+            return gancho;
+        }
+
+        /// <summary>A tecla desceu neste quadro, mesmo com o bloqueio ligado.</summary>
+        internal static bool Desceu(KeyCode tecla) =>
+            _desceu != null ? _desceu.Trampoline((int)tecla) != 0 : Input.GetKeyDown(tecla);
+    }
+}

@@ -15,7 +15,8 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// <summary>
     /// Chat multiplayer posicionado ao lado direito do radar (canto inferior esquerdo, 272..692 x 24..286 em 1080p).
     /// Em repouso mostra apenas mensagens recentes sem roubar cliques; ao apertar o atalho (padrão T), abre o histórico
-    /// rolável e o campo de texto suspendendo os comandos do ônibus até enviar (Enter) ou fechar (Esc).
+    /// rolável e o campo de texto já com foco, com os comandos do ônibus (Rewired e teclas lidas direto) cortados até
+    /// enviar (Enter) ou fechar (Esc).
     /// </summary>
     internal sealed class ChatHud : IDisposable
     {
@@ -77,8 +78,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         Text? _placeholderText;
 
         bool _composing;
-        int _focusDelayFrames;
+        // A tecla que abriu o chat (T) pode cair no campo no mesmo quadro em que ele ganha foco; ela é apagada no seguinte.
+        int _openedFrame = -1;
         bool _scrollToBottom;
+        GameObject? _ownEventSystem;
 
         internal ChatHud(Func<bool> isInMatch, Func<bool> isEnabled, Action<string> onSend)
         {
@@ -159,7 +162,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             if (_composing)
             {
-                Teclado.SuspenderJogo(InputOwner, true);
+                Teclado.BloquearTeclasDiretas(InputOwner, true);
                 Mouse.Soltar(InputOwner, true);
                 HandleComposerKeys();
             }
@@ -190,19 +193,40 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             EnsureBuilt();
             _composing = true;
-            _focusDelayFrames = 1; // evita que a tecla T que abriu o chat seja digitada no campo
+            _openedFrame = Time.frameCount;
             _scrollToBottom = true;
             if (_input != null && !_input.WasCollected) _input.text = "";
             ApplyComposerChrome(true);
-            Teclado.SuspenderJogo(InputOwner, true);
+            Teclado.BloquearTeclasDiretas(InputOwner, true);
             Mouse.Soltar(InputOwner, true);
+            Focus();
+        }
+
+        // Sem EventSystem na cena o InputField não ganha foco e as letras iam para o ônibus.
+        void Focus()
+        {
+            if (_input == null || _input.WasCollected) return;
+            if (EventSystem.current == null)
+            {
+                if (_ownEventSystem == null || _ownEventSystem.WasCollected)
+                {
+                    _ownEventSystem = new GameObject("PBSLoaderCommonMultiplayer_EventSystem");
+                    UnityEngine.Object.DontDestroyOnLoad(_ownEventSystem);
+                    _ownEventSystem.AddComponent<EventSystem>();
+                    _ownEventSystem.AddComponent<StandaloneInputModule>();
+                }
+                EventSystem.current = _ownEventSystem.GetComponent<EventSystem>();
+            }
+            EventSystem.current?.SetSelectedGameObject(_input.gameObject);
+            _input.Select();
+            _input.ActivateInputField();
         }
 
         void CloseComposer()
         {
             if (!_composing) return;
             _composing = false;
-            _focusDelayFrames = 0;
+            _openedFrame = -1;
             if (_input != null && !_input.WasCollected)
             {
                 _input.text = "";
@@ -219,25 +243,22 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void HandleComposerKeys()
         {
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (Teclado.TeclaDesceu(KeyCode.Escape))
             {
                 CloseComposer();
                 return;
             }
+            if (_input == null || _input.WasCollected) return;
 
-            if (_focusDelayFrames > 0)
+            if (_openedFrame >= 0 && Time.frameCount > _openedFrame)
             {
-                _focusDelayFrames--;
-                if (_focusDelayFrames == 0 && _input != null && !_input.WasCollected)
-                {
-                    _input.text = "";
-                    _input.Select();
-                    _input.ActivateInputField();
-                }
-                return;
+                if (Time.frameCount - _openedFrame <= 2) _input.text = "";
+                else _openedFrame = -1;
             }
+            // Um clique em outro lugar ou um script do jogo pode tirar o foco; quem está digitando não deve perder o campo.
+            if (!_input.isFocused) Focus();
 
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+            if (Teclado.TeclaDesceu(KeyCode.Return) || Teclado.TeclaDesceu(KeyCode.KeypadEnter))
             {
                 string raw = _input != null && !_input.WasCollected ? _input.text : "";
                 string? normalized = TextRules.NormalizeChatMessage(raw);
@@ -300,7 +321,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void ReleaseInput()
         {
-            Teclado.SuspenderJogo(InputOwner, false);
+            Teclado.BloquearTeclasDiretas(InputOwner, false);
             Mouse.Soltar(InputOwner, false);
         }
 
@@ -561,6 +582,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_canvas != null && !_canvas.WasCollected)
                 UnityEngine.Object.Destroy(_canvas);
             _canvas = null;
+            if (_ownEventSystem != null && !_ownEventSystem.WasCollected)
+                UnityEngine.Object.Destroy(_ownEventSystem);
+            _ownEventSystem = null;
         }
     }
 }
