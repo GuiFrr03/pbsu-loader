@@ -81,7 +81,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                     break;
                 case 7:
                     Observe();
-                    WaitFor(() => GhostPuppet() is { HasAppliedSign: true } && StepSeconds > 1, 20, "letreiro recebido aparece no fantasma", CheckSignAndMoveFar, "mp_sinc_letreiro");
+                    WaitFor(() => GhostPuppet() is { HasAppliedSign: true, UsesVehicleColliders: true } && StepSeconds > 1, 20,
+                        "letreiro recebido e colisores do veículo no fantasma", CheckSignAndMoveFar, "mp_sinc_letreiro");
                     break;
                 case 8:
                     WaitFor(() => GhostPuppet() is { ActiveDisplay: DisplayLod.Hidden } && StepSeconds > 1, 20, "fantasma oculto além de 440 m", ReturnNear, null);
@@ -191,7 +192,29 @@ namespace PBSLoaderCommonMultiplayer.Client
             Check(MapRandomSync.ActiveSeed != null && MapRandomSync.StepsSeeded > 0,
                 $"sorteios do mapa com a semente do servidor ({MapRandomSync.StepsSeeded} passos de carga de tile)");
             SendTestSign();
+            SendLocalLayout();
             Next();
+        }
+
+        // O fantasma usa o mesmo ônibus do host: anuncia os bancos e colisores lidos do ônibus local.
+        void SendLocalLayout()
+        {
+            VehicleLayoutPublisher publisher = Game!.LayoutPublisher;
+            Check(Game.Features.HasVehicleLayouts && Game.Features.HasRides, "servidor anuncia carona e colisores do veículo");
+            VehicleLayoutReader.Summary summary = publisher.LastSummary;
+            Note($"ônibus local: {summary.Seats} banco(s), {summary.BoxColliders} BoxCollider, {summary.MeshColliders} MeshCollider, {summary.Skipped} colisor(es) ignorado(s)");
+            Check(publisher.Current is { Colliders.Count: > 0 }, $"colisores do ônibus local lidos e enviados ({publisher.Current?.Colliders.Count ?? 0} caixa(s), {publisher.Sent} envio(s))");
+            Note("fontes dos bancos: " + VehicleLayoutReader.DescribeSeatSources(Game.LocalSections));
+            Check(publisher.Current is { Seats.Count: > 0 }, $"bancos do ônibus local lidos ({publisher.Current?.Seats.Count ?? 0})");
+            Check(publisher.Sent <= 2, $"lista reenviada só quando muda ({publisher.Sent} envio(s))");
+            if (publisher.Current is { } layout)
+            {
+                foreach (ColliderBox box in layout.Colliders.Take(4))
+                    Note($"caixa da seção {box.Section}: centro {box.Center}, tamanho {box.Size}");
+                foreach (SeatPlace seat in layout.Seats.Take(3))
+                    Note($"banco da seção {seat.Section}: {seat.Local}, virado para {seat.YawDegrees:0}°");
+                _ghost!.AnnounceLayout(layout);
+            }
         }
 
         // Faz o papel do SignTransfer da sala P2P: o letreiro não existe na pasta do mapa e chega só como imagens.
@@ -216,6 +239,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             RemotePuppet puppet = GhostPuppet()!;
             Check(puppet.Sign?.Sign == TestSign && puppet.Sign.State == SignState.Ready, $"letreiro do fantasma montado com imagens recebidas ({puppet.Sign?.Sign}, {puppet.Sign?.State})");
+            int expected = Game!.LayoutPublisher.Current?.Colliders.Count ?? -1;
+            Check(puppet.UsesVehicleColliders && puppet.ColliderCount == expected, $"fantasma com os colisores do veículo ({puppet.ColliderCount}/{expected})");
             DropObserver();
             _ghost!.OffsetMetres = 460f;
             Next();

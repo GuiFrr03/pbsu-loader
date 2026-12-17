@@ -23,6 +23,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly RemoteWalkerManager _walkers;
         readonly LocalVisualProvider? _p2pVisuals;
         readonly SignTransfer? _p2pSigns;
+        readonly VehicleLayoutPublisher _layoutPublisher;
         readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
         readonly Dictionary<ushort, (string VehicleId, string Skin)> _knownVehicles = new();
@@ -50,6 +51,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _trafficLights = new TrafficLightSync(Anchor, CurrentTrafficClockSeconds);
             _traffic = new TrafficPuppetManager(Anchor);
             _walkers = new RemoteWalkerManager(connection, Roster, Anchor);
+            _layoutPublisher = new VehicleLayoutPublisher(connection);
             Puppets = new PuppetDirector(Roster, Anchor, content, contentRoot);
             if (content == null)
             {
@@ -89,6 +91,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal string? LocalVisualStatus => _p2pVisuals?.LocalStatusText;
 
         internal RemoteRoster Roster { get; } = new();
+
+        /// <summary>O que o servidor ou o host aceita além do protocolo base; nada até chegar o <see cref="SessionFeatures"/>.</summary>
+        internal SessionFeatures Features { get; private set; } = new(SessionFeatureFlags.None);
+
+        internal VehicleLayoutPublisher LayoutPublisher => _layoutPublisher;
+
+        internal IReadOnlyList<UnityEngine.Transform> LocalSections => _capture.SectionTransforms;
 
         internal MapAnchor Anchor { get; } = new();
 
@@ -235,6 +244,23 @@ namespace PBSLoaderCommonMultiplayer.Client
                 try { _p2pVisuals.HandleOffer(VisualOffer.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
+            if (type == MessageType.SessionFeatures)
+            {
+                try
+                {
+                    Features = SessionFeatures.Decode(packet);
+                    _layoutPublisher.Supported = Features.HasVehicleLayouts;
+                }
+                catch (MalformedPacketException)
+                {
+                }
+                return;
+            }
+            if (type == MessageType.VehicleLayout)
+            {
+                try { Puppets.ApplyLayout(VehicleLayout.Decode(packet)); } catch (MalformedPacketException) { }
+                return;
+            }
             if (type == MessageType.MapRandomSeed)
             {
                 try { MapRandomSync.Apply(MapRandomSeed.Decode(packet).Seed); } catch (MalformedPacketException) { }
@@ -347,6 +373,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (sections > 0 && _capture.Generation != _announcedGeneration) Announce(sections);
             // Captura e anúncio do visual P2P rodam só depois de Announce(sections) para nunca preceder ChangeVehicle na rede.
             _p2pVisuals?.Tick(_capture.Generation, sections > 0 && _capture.Generation == _announcedGeneration, time);
+            _layoutPublisher.Tick(time, _capture.Generation, sections > 0 && _capture.Generation == _announcedGeneration, _capture.SectionTransforms);
             if (sections == 0) return;
             if (!_pacer.IsDue(nowMs)) return;
             LocalVehicleState? state = _capture.Read(nowMs);

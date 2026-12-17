@@ -63,6 +63,27 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
         }
 
         [Fact]
+        public void LayoutsWithinToleranceCountAsTheSame()
+        {
+            VehicleLayout layout = Layout(seats: 2, colliders: 2);
+            VehicleLayout swayed = layout with
+            {
+                Seats = new[] { layout.Seats[0] with { Local = layout.Seats[0].Local + new Vector3(0.03f, 0, 0), YawDegrees = 180.5f }, layout.Seats[1] },
+                Colliders = new[] { layout.Colliders[0] with { Size = layout.Colliders[0].Size + new Vector3(0, 0.04f, 0) }, layout.Colliders[1] },
+            };
+
+            Assert.True(layout.IsCloseTo(swayed, 0.05f));
+            Assert.True((layout with { Seats = new[] { layout.Seats[0] with { YawDegrees = -179.6f }, layout.Seats[1] } }).IsCloseTo(layout, 0.05f));
+            Assert.False(layout.IsCloseTo(swayed, 0.02f));
+            Assert.False(layout.IsCloseTo(Layout(seats: 3, colliders: 2), 0.05f));
+            Assert.False(layout.IsCloseTo(Layout(seats: 2, colliders: 1), 0.05f));
+            Assert.False(layout.IsCloseTo(Layout(seats: 2, colliders: 2, section: 1), 0.05f));
+            Assert.False(layout.IsCloseTo(layout with { Seats = new[] { layout.Seats[0] with { YawDegrees = 185f }, layout.Seats[1] } }, 0.05f));
+            Assert.False(layout.IsCloseTo(layout with { Colliders = new[] { layout.Colliders[0] with { Section = 1 }, layout.Colliders[1] } }, 0.05f));
+            Assert.False(layout.IsCloseTo(layout with { Colliders = new[] { layout.Colliders[0] with { Center = Vector3.Zero }, layout.Colliders[1] } }, 0.05f));
+        }
+
+        [Fact]
         public void LayoutFitsOnlyBusesWithEverySectionItUses()
         {
             Assert.True(Layout(2, 1, section: 1).FitsSections(2));
@@ -143,6 +164,25 @@ namespace PBSLoaderCommonMultiplayer.Tests.Protocol
             Assert.Equal(VehicleLayout.MaxSeats, layout.Seats.Count);
             Assert.Equal(flatFloor, Assert.Single(layout.Colliders));
             Assert.Equal(layout.Colliders, VehicleLayout.Decode(layout.Encode()).Colliders);
+        }
+
+        [Fact]
+        public void CreateOrdersIndependentlyOfReadingOrder()
+        {
+            SeatPlace front = new(0, new Vector3(0.6f, 1f, 4f), 0f), frontLeft = new(0, new Vector3(-0.6f, 1f, 4.002f), 0f);
+            SeatPlace back = new(0, new Vector3(0.6f, 1f, -3f), 0f), trailer = new(1, new Vector3(0.6f, 1f, 2f), 0f);
+            ColliderBox body = new(0, new Vector3(0, 2, 0.8f), new Vector3(2.5f, 3f, 10f));
+            ColliderBox trailerBody = new(1, new Vector3(0, 2, -9f), new Vector3(2.5f, 3f, 6.7f));
+            ColliderBox wallLeft = new(0, new Vector3(-1.2f, 1, 0), new Vector3(0.1f, 2f, 9f));
+            ColliderBox wallRight = new(0, new Vector3(1.2f, 1, 0), new Vector3(0.1f, 2f, 9.0001f));
+
+            VehicleLayout a = VehicleLayout.Create(new[] { trailer, back, front, frontLeft }, new[] { wallRight, trailerBody, wallLeft, body });
+            VehicleLayout b = VehicleLayout.Create(new[] { frontLeft, front, trailer, back }, new[] { body, wallLeft, wallRight, trailerBody });
+
+            Assert.Equal(new[] { frontLeft, front, back, trailer }, a.Seats);
+            Assert.Equal(a.Seats, b.Seats);
+            Assert.Equal(new[] { body, trailerBody, wallLeft, wallRight }, a.Colliders);
+            Assert.Equal(a.Colliders, b.Colliders);
         }
 
         static byte[] RawSeat(byte section, Vector3 local) => MessageCodec.Begin(MessageType.VehicleLayout).WriteUInt16(0).WriteByte(1)

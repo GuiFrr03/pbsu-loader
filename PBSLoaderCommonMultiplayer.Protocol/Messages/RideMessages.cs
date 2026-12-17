@@ -57,12 +57,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
 
         /// <summary>
         /// Lista pronta para enviar: descarta banco ou colisor que o <see cref="Decode"/> recusaria (caixa com lado negativo,
-        /// valor não finito, longe demais da seção) e corta no máximo de cada um. Os índices dos bancos são os desta lista.
+        /// valor não finito, longe demais da seção), põe numa ordem que não depende da ordem de leitura e corta no máximo
+        /// de cada um. Os índices dos bancos são os desta lista: bancos da frente para trás, colisores do maior ao menor.
         /// </summary>
         public static VehicleLayout Create(IEnumerable<SeatPlace> seats, IEnumerable<ColliderBox> colliders) => new(
             0,
-            seats.Where(IsValid).Take(MaxSeats).ToArray(),
-            colliders.Where(IsValid).Take(MaxColliders).ToArray());
+            seats.Where(IsValid)
+                .OrderBy(s => s.Section).ThenByDescending(s => Centimetres(s.Local.Z)).ThenBy(s => Centimetres(s.Local.X)).ThenBy(s => Centimetres(s.Local.Y))
+                .Take(MaxSeats).ToArray(),
+            colliders.Where(IsValid)
+                .OrderByDescending(c => MathF.Round(c.Size.X * c.Size.Y * c.Size.Z, 1)).ThenBy(c => c.Section)
+                .ThenByDescending(c => Centimetres(c.Center.Z)).ThenBy(c => Centimetres(c.Center.X)).ThenBy(c => Centimetres(c.Center.Y))
+                .Take(MaxColliders).ToArray());
+
+        /// <summary>A carroceria balança milímetros entre leituras: a ordem usa centímetros para não trocar à toa.</summary>
+        static int Centimetres(float metres) => (int)MathF.Round(metres * 100f);
 
         public static bool IsValid(SeatPlace seat) => seat.Section < ProtocolLimits.MaxSections && IsOffset(seat.Local);
 
@@ -75,6 +84,33 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
             && MathF.Abs(v.X) <= MaxOffset && MathF.Abs(v.Y) <= MaxOffset && MathF.Abs(v.Z) <= MaxOffset;
 
         static bool IsSize(Vector3 v) => IsOffset(v) && v.X >= 0f && v.Y >= 0f && v.Z >= 0f;
+
+        /// <summary>
+        /// Mesmos bancos e colisores, com diferença de no máximo <paramref name="toleranceMetres"/> em cada coordenada e
+        /// 1 grau por banco. A carroceria balança na suspensão, então duas leituras seguidas quase nunca são idênticas.
+        /// </summary>
+        public bool IsCloseTo(VehicleLayout other, float toleranceMetres)
+        {
+            if (Seats.Count != other.Seats.Count || Colliders.Count != other.Colliders.Count) return false;
+            for (int i = 0; i < Seats.Count; i++)
+            {
+                SeatPlace a = Seats[i], b = other.Seats[i];
+                float turn = MathF.Abs(((a.YawDegrees - b.YawDegrees) % 360f + 540f) % 360f - 180f);
+                if (a.Section != b.Section || !Near(a.Local, b.Local, toleranceMetres) || turn > 1f) return false;
+            }
+            for (int i = 0; i < Colliders.Count; i++)
+            {
+                ColliderBox a = Colliders[i], b = other.Colliders[i];
+                if (a.Section != b.Section || !Near(a.Center, b.Center, toleranceMetres) || !Near(a.Size, b.Size, toleranceMetres)) return false;
+            }
+            return true;
+        }
+
+        static bool Near(Vector3 a, Vector3 b, float tolerance)
+        {
+            Vector3 d = Vector3.Abs(a - b);
+            return d.X <= tolerance && d.Y <= tolerance && d.Z <= tolerance;
+        }
 
         public bool FitsSections(int sectionCount)
         {

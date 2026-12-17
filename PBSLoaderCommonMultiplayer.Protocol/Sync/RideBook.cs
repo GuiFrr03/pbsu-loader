@@ -25,7 +25,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
     /// </summary>
     public sealed class RideBook
     {
-        /// <summary>Bancos aceitos de um motorista que ainda não mandou <see cref="VehicleLayout"/> (o cliente usa a grade genérica).</summary>
+        /// <summary>Bancos aceitos de um motorista sem <see cref="VehicleLayout"/> com bancos (o cliente usa a grade genérica).</summary>
         public const int GenericSeatLimit = 64;
 
         /// <summary>
@@ -49,12 +49,19 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
 
         public RideState? RideOf(ushort passengerId) => _ridesByPassenger.TryGetValue(passengerId, out RideState? ride) ? ride : null;
 
-        /// <summary>Guarda os bancos do motorista e tira quem estava num banco que deixou de existir.</summary>
+        /// <summary>
+        /// Guarda os bancos do motorista e tira quem estava num banco que deixou de existir. Lista sem bancos (o ônibus em
+        /// jogo não tinha marcadores) mantém a grade genérica.
+        /// </summary>
         public IReadOnlyList<RideEnd> SetLayout(VehicleLayout layout)
         {
             _layouts[layout.PlayerId] = layout;
-            return EndRides(r => r.DriverId == layout.PlayerId && r.SeatIndex >= layout.Seats.Count, RideChange.SeatRemoved);
+            int seats = SeatCountOf(layout.PlayerId);
+            return EndRides(r => r.DriverId == layout.PlayerId && r.SeatIndex >= seats, RideChange.SeatRemoved);
         }
+
+        int SeatCountOf(ushort driverId) =>
+            _layouts.TryGetValue(driverId, out VehicleLayout? layout) && layout.Seats.Count > 0 ? layout.Seats.Count : GenericSeatLimit;
 
         public void SetAcceptsRides(ushort driverId, bool accepts)
         {
@@ -123,8 +130,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
 
         RideRefusal? CheckSeat(ushort passengerId, RideRequest request)
         {
-            int seatCount = _layouts.TryGetValue(request.DriverId, out VehicleLayout? layout) ? layout.Seats.Count : GenericSeatLimit;
-            if (request.SeatIndex >= seatCount) return RideRefusal.SeatInvalid;
+            if (request.SeatIndex >= SeatCountOf(request.DriverId)) return RideRefusal.SeatInvalid;
             bool taken = _ridesByPassenger.Values.Any(r =>
                 r.PassengerId != passengerId && r.DriverId == request.DriverId && r.SeatIndex == request.SeatIndex);
             return taken ? RideRefusal.SeatTaken : null;

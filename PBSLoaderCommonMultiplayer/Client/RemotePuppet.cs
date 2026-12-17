@@ -24,6 +24,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         const float PlaceholderDelaySeconds = 0.25f;
         const float ClearCheckSeconds = 0.5f;
 
+        /// <summary>Piso e parede do ônibus podem vir achatados; a física do Unity precisa de alguma espessura.</summary>
+        const float MinColliderThickness = 0.05f;
+
         readonly RemotePlayer _player;
         readonly VisualEntry[] _entries;
         readonly SkinEntry? _skin;
@@ -32,6 +35,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly FrameBudgetQueue _work;
         readonly List<GameObject> _sections = new();
         readonly List<BoxCollider> _colliders = new();
+        bool _usesVehicleColliders;
         readonly GenericPassengers _passengers;
         readonly PuppetMapMarker _mapMarker;
         readonly PuppetAudio _audio;
@@ -511,16 +515,49 @@ namespace PBSLoaderCommonMultiplayer.Client
             return true;
         }
 
+        /// <summary>Colisores reais do ônibus do outro jogador no lugar da caixa calculada pelas malhas do pacote visual.</summary>
+        internal void ApplyLayout(VehicleLayout layout)
+        {
+            if (layout.Colliders.Count == 0 || !layout.FitsSections(_sections.Count)) return;
+            // As caixas novas podem já tocar o ônibus local: nascem desligadas e passam pela mesma checagem de sobreposição.
+            if (_collidersOn) DisableColliders(Time.unscaledTime, 0f);
+            foreach (BoxCollider old in _colliders)
+                if (old != null && !old.WasCollected) UnityEngine.Object.Destroy(old);
+            _colliders.Clear();
+            foreach (ColliderBox box in layout.Colliders)
+            {
+                GameObject section = _sections[box.Section];
+                EnsureKinematicBody(section);
+                var collider = section.AddComponent<BoxCollider>();
+                collider.enabled = _collidersOn;
+                collider.center = LocalVehicleCapture.ToUnity(box.Center);
+                collider.size = Vector3.Max(LocalVehicleCapture.ToUnity(box.Size), Vector3.one * MinColliderThickness);
+                _colliders.Add(collider);
+            }
+            _usesVehicleColliders = true;
+        }
+
+        internal bool UsesVehicleColliders => _usesVehicleColliders;
+
+        internal int ColliderCount => _colliders.Count;
+
+        static void EnsureKinematicBody(GameObject section)
+        {
+            if (section.GetComponent<Rigidbody>() != null) return;
+            var body = section.AddComponent<Rigidbody>();
+            body.isKinematic = true;
+            body.useGravity = false;
+        }
+
         void SizeColliders(IReadOnlyList<SectionBox> boxes)
         {
+            if (_usesVehicleColliders) return;
             for (int s = 0; s < _sections.Count; s++)
             {
                 SectionBox box = s < boxes.Count ? boxes[s] : PuppetBounds.Default;
                 if (s >= _colliders.Count)
                 {
-                    var body = _sections[s].AddComponent<Rigidbody>();
-                    body.isKinematic = true;
-                    body.useGravity = false;
+                    EnsureKinematicBody(_sections[s]);
                     var collider = _sections[s].AddComponent<BoxCollider>();
                     collider.enabled = _collidersOn;
                     _colliders.Add(collider);

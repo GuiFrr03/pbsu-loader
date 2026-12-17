@@ -41,6 +41,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             return _sections.Count;
         }
 
+        /// <summary>Seções já estáveis, na ordem do snapshot; vazia antes de <see cref="Sections"/> estabilizar.</summary>
+        internal IReadOnlyList<Transform> SectionTransforms => _sections;
+
         /// <summary>Geração do <see cref="Veiculo"/> que as seções descrevem.</summary>
         internal int Generation => _generation;
 

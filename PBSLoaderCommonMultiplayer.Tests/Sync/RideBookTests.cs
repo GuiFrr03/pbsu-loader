@@ -162,6 +162,19 @@ namespace PBSLoaderCommonMultiplayer.Tests.Sync
         }
 
         [Fact]
+        public void LayoutWithoutSeatsKeepsTheGenericGrid()
+        {
+            var book = new RideBook();
+            book.Board(Passenger, new RideRequest(Driver, 40), NearOpenBus());
+
+            Assert.Empty(book.SetLayout(RideMessageTests.Layout(seats: 0, colliders: 2) with { PlayerId = Driver }));
+
+            Assert.NotNull(book.RideOf(Passenger));
+            Assert.NotNull(book.Board(Other, new RideRequest(Driver, 41), NearOpenBus()).Granted);
+            Assert.Equal(RideRefusal.SeatInvalid, Refusal(book, Other, new RideRequest(Driver, RideBook.GenericSeatLimit), NearOpenBus()));
+        }
+
+        [Fact]
         public void ShorterLayoutDropsOnlyPassengersOnRemovedSeats()
         {
             var book = new RideBook();

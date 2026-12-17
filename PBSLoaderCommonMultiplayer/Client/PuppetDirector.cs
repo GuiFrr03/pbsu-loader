@@ -33,6 +33,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly FrameBudgetQueue _work;
         readonly bool _p2pNoLod;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
+        readonly Dictionary<ushort, (VehicleChoice Vehicle, VehicleLayout Layout)> _layouts = new();
         readonly List<RemotePuppet> _ordered = new();
         readonly List<LodPlayerInput> _inputs = new();
         readonly PuppetNameplates _nameplates = new();
@@ -93,6 +94,22 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal double WorstQueueRunMs => _work.WorstRunMs;
 
         internal bool TryGet(ushort id, out RemotePuppet puppet) => _puppets.TryGetValue(id, out puppet!);
+
+        /// <summary>
+        /// Bancos e colisores reais do ônibus do jogador. Vale só para o veículo com que chegou: depois de uma troca, o
+        /// fantoche volta à caixa das malhas até o novo chegar.
+        /// </summary>
+        internal VehicleLayout? LayoutOf(RemotePlayer player) =>
+            _layouts.TryGetValue(player.Id, out (VehicleChoice Vehicle, VehicleLayout Layout) entry) && entry.Vehicle == player.Vehicle
+                ? entry.Layout
+                : null;
+
+        internal void ApplyLayout(VehicleLayout layout)
+        {
+            if (!_roster.TryGet(layout.PlayerId, out RemotePlayer player)) return;
+            _layouts[player.Id] = (player.Vehicle, layout);
+            if (_puppets.TryGetValue(player.Id, out RemotePuppet? puppet)) puppet.ApplyLayout(layout);
+        }
 
         internal void DisableAllColliders(float timeSeconds, float graceSeconds)
         {
@@ -234,7 +251,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 : new[] { _library.For(vehicleId, 0), _library.For(vehicleId, 1), _library.For(vehicleId, 2) };
             SkinEntry skin = _skins.For(vehicleId, player.Vehicle.Skin);
             SignEntry sign = _signs.For(player.Sign);
-            _puppets[player.Id] = new RemotePuppet(player, entries, skin, sign, _audio, _anchor, _work);
+            var created = new RemotePuppet(player, entries, skin, sign, _audio, _anchor, _work);
+            _puppets[player.Id] = created;
+            if (LayoutOf(player) is { } layout) created.ApplyLayout(layout);
         }
 
         void OnSignChanged(RemotePlayer player)
@@ -261,6 +280,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void Remove(RemotePlayer player)
         {
+            _layouts.Remove(player.Id);
             if (!_puppets.Remove(player.Id, out RemotePuppet? puppet)) return;
             VehicleChoice previous = puppet.Vehicle;
             puppet.Dispose();

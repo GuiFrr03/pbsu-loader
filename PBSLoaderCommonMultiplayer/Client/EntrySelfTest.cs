@@ -84,12 +84,23 @@ namespace PBSLoaderCommonMultiplayer.Client
             Next();
         }
 
+        const string VehicleFlag = "--pbsloadercommonmultiplayer-teste-onibus=";
+
+        /// <summary>Parte do nome do ônibus a usar no teste; sem a opção, o menor já instalado.</summary>
+        static string? WantedVehicle =>
+            Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith(VehicleFlag, StringComparison.OrdinalIgnoreCase))?.Substring(VehicleFlag.Length);
+
+        static bool IsWanted(ContentRow row) =>
+            WantedVehicle is not { Length: > 0 } wanted
+            || row.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+            || row.ItemName.Contains(wanted, StringComparison.OrdinalIgnoreCase);
+
         // O plano de cada ônibus chega em segundo plano; assim que um já instalado aparece, ele passa a ser o escolhido.
         bool PreferInstalledVehicle()
         {
-            if (VehicleState()?.Installed == true) return true;
+            if (VehicleState()?.Installed == true && Flow.Content.SelectedVehicle is { } selected && IsWanted(selected)) return true;
             ContentRow? installed = Flow.Content.VehicleRows()
-                .Where(r => Flow.Session?.State(r.ManifestSha256)?.Installed == true)
+                .Where(r => Flow.Session?.State(r.ManifestSha256)?.Installed == true && IsWanted(r))
                 .OrderBy(r => r.TotalBytes)
                 .FirstOrDefault();
             if (installed != null) Flow.Content.SelectVehicle(installed);

@@ -56,6 +56,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal void AnnounceSign(string sign) => _connection.Send(new SetSign(sign).Encode(), reliable: true);
 
+        internal void AnnounceLayout(VehicleLayout layout) => _connection.Send((layout with { PlayerId = 0 }).Encode(), reliable: true);
+
         void SendWalkerState()
         {
             if (WalkingAt is { } position)
