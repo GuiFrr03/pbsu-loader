@@ -383,6 +383,13 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 return DisplaySlot.BackDigital;
             if (partName.Contains("plate_side", StringComparison.OrdinalIgnoreCase))
                 return DisplaySlot.SidePlate;
+            int scroll = partName.IndexOf("scroll_panel", StringComparison.OrdinalIgnoreCase);
+            if (scroll >= 0)
+            {
+                int digit = scroll + "scroll_panel".Length;
+                char n = digit < partName.Length ? partName[digit] : '1';
+                return n switch { '2' => DisplaySlot.Scroll2, '3' => DisplaySlot.Scroll3, _ => DisplaySlot.Scroll1 };
+            }
             return DisplaySlot.None;
         }
     }

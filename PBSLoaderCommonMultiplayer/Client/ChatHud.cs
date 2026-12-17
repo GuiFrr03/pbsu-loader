@@ -82,6 +82,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         int _openedFrame = -1;
         bool _scrollToBottom;
         GameObject? _ownEventSystem;
+        // Ao recuperar o foco o InputField seleciona todo o texto; o cursor volta para o fim no quadro seguinte.
+        bool _restoreCaret;
 
         internal ChatHud(Func<bool> isInMatch, Func<bool> isEnabled, Action<string> onSend)
         {
@@ -206,15 +208,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         void Focus()
         {
             if (_input == null || _input.WasCollected) return;
-            if (EventSystem.current == null)
+            // Só cria um se a cena não tiver nenhum, nem desligado; ele some ao fechar o chat, para não sobrar no menu.
+            if (EventSystem.current == null && UnityEngine.Object.FindObjectOfType<EventSystem>(true) == null)
             {
-                if (_ownEventSystem == null || _ownEventSystem.WasCollected)
-                {
-                    _ownEventSystem = new GameObject("PBSLoaderCommonMultiplayer_EventSystem");
-                    UnityEngine.Object.DontDestroyOnLoad(_ownEventSystem);
-                    _ownEventSystem.AddComponent<EventSystem>();
-                    _ownEventSystem.AddComponent<StandaloneInputModule>();
-                }
+                _ownEventSystem = new GameObject("PBSLoaderCommonMultiplayer_EventSystem");
+                _ownEventSystem.AddComponent<EventSystem>();
+                _ownEventSystem.AddComponent<StandaloneInputModule>();
                 EventSystem.current = _ownEventSystem.GetComponent<EventSystem>();
             }
             EventSystem.current?.SetSelectedGameObject(_input.gameObject);
@@ -227,6 +226,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (!_composing) return;
             _composing = false;
             _openedFrame = -1;
+            _restoreCaret = false;
             if (_input != null && !_input.WasCollected)
             {
                 _input.text = "";
@@ -239,6 +239,13 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             ApplyComposerChrome(false);
             ReleaseInput();
+            DestroyOwnEventSystem();
+        }
+
+        void DestroyOwnEventSystem()
+        {
+            if (_ownEventSystem != null && !_ownEventSystem.WasCollected) UnityEngine.Object.Destroy(_ownEventSystem);
+            _ownEventSystem = null;
         }
 
         void HandleComposerKeys()
@@ -256,7 +263,19 @@ namespace PBSLoaderCommonMultiplayer.Client
                 else _openedFrame = -1;
             }
             // Um clique em outro lugar ou um script do jogo pode tirar o foco; quem está digitando não deve perder o campo.
-            if (!_input.isFocused) Focus();
+            if (_restoreCaret && _input.isFocused)
+            {
+                _restoreCaret = false;
+                int end = _input.text.Length;
+                _input.caretPosition = end;
+                _input.selectionAnchorPosition = end;
+                _input.selectionFocusPosition = end;
+            }
+            if (!_input.isFocused)
+            {
+                Focus();
+                _restoreCaret = _input.text.Length > 0;
+            }
 
             if (Teclado.TeclaDesceu(KeyCode.Return) || Teclado.TeclaDesceu(KeyCode.KeypadEnter))
             {
@@ -582,9 +601,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_canvas != null && !_canvas.WasCollected)
                 UnityEngine.Object.Destroy(_canvas);
             _canvas = null;
-            if (_ownEventSystem != null && !_ownEventSystem.WasCollected)
-                UnityEngine.Object.Destroy(_ownEventSystem);
-            _ownEventSystem = null;
+            DestroyOwnEventSystem();
         }
     }
 }

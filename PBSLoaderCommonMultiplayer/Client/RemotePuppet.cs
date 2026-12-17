@@ -780,6 +780,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                         // A linha não tem imagem para esta classe: volta a textura do próprio ônibus, como o jogo faz.
                         renderer.sharedMaterials = original;
                         renderer.SetPropertyBlock(EmptyBlock());
+                        // O original é o material apagado; as peças acesas voltam no ApplyLights deste mesmo quadro.
+                        _lightsApplied = false;
                         continue;
                     }
                     Material[] mats = new Material[original.Length];

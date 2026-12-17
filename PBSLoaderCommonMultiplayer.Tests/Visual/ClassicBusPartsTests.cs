@@ -239,6 +239,8 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         [InlineData("_anim001_off__scroll_panel2__emissive_", DisplaySlot.Scroll2)]
         [InlineData("_t2_scroll_panel3_emissive_", DisplaySlot.Scroll3)]
         [InlineData("_scroll_panel1_", DisplaySlot.Scroll1)]
+        [InlineData("scroll_panel2.001", DisplaySlot.Scroll2)]
+        [InlineData("_scroll_panel_", DisplaySlot.Scroll1)]
         [InlineData("_t1__display_back_emissive_", DisplaySlot.BackDigital)]
         [InlineData("TDE2", DisplaySlot.BackDigital)]
         [InlineData("_t1_Letreiro_Traseiro__anim001_off_", DisplaySlot.BackDigital)]
