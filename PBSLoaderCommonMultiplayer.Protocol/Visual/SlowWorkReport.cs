@@ -8,15 +8,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
 {
     /// <summary>
     /// Junta os passos do multiplayer que estouraram o quadro e os quadros lentos em que os fantoches quase não gastaram
-    /// tempo (GC, shader, o próprio jogo ou outra parte do mod), para o log separar uma causa da outra.
+    /// tempo (GC, shader, o próprio jogo ou outra parte do mod), para o log separar uma causa da outra. Os quadros lentos de
+    /// fora saem num resumo mais espaçado: numa sala cheia eles aparecem a cada poucos segundos e enchiam o log.
     /// </summary>
     public sealed class SlowWorkReport
     {
         readonly double _intervalSeconds;
+        readonly double _outsideIntervalSeconds;
         readonly double _slowFrameMs;
         readonly double _modShareMs;
         readonly Dictionary<string, (int Count, double WorstMs)> _steps = new(StringComparer.Ordinal);
         double _startSeconds = double.NaN;
+        double _outsideStartSeconds = double.NaN;
         int _outsideFrames;
         double _worstOutsideMs;
 
@@ -24,10 +27,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         /// Quadro acima de <paramref name="slowFrameMs"/> conta como lento; se os fantoches gastaram nele menos que
         /// <paramref name="modShareMs"/>, a lentidão é atribuída a outra coisa.
         /// </summary>
-        public SlowWorkReport(double intervalSeconds = 2, double slowFrameMs = 50, double modShareMs = 8)
+        public SlowWorkReport(double intervalSeconds = 2, double slowFrameMs = 50, double modShareMs = 8, double outsideIntervalSeconds = 30)
         {
             if (!(intervalSeconds > 0)) throw new ArgumentOutOfRangeException(nameof(intervalSeconds));
+            if (!(outsideIntervalSeconds > 0)) throw new ArgumentOutOfRangeException(nameof(outsideIntervalSeconds));
             _intervalSeconds = intervalSeconds;
+            _outsideIntervalSeconds = outsideIntervalSeconds;
             _slowFrameMs = slowFrameMs;
             _modShareMs = modShareMs;
         }
@@ -46,7 +51,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         public void AddFrame(double nowSeconds, double frameMs, double modMsInThatFrame)
         {
             if (!(frameMs > _slowFrameMs) || modMsInThatFrame >= _modShareMs) return;
-            Start(nowSeconds);
+            if (double.IsNaN(_outsideStartSeconds)) _outsideStartSeconds = nowSeconds;
             _outsideFrames++;
             _worstOutsideMs = Math.Max(_worstOutsideMs, frameMs);
         }
@@ -54,25 +59,32 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         /// <summary>Linha do intervalo, ou null se ainda não fechou ou se nada passou do limite.</summary>
         public string? TakeReport(double nowSeconds)
         {
-            if (IsEmpty || nowSeconds - _startSeconds < _intervalSeconds) return null;
+            bool stepsDue = _steps.Count > 0 && nowSeconds - _startSeconds >= _intervalSeconds;
+            bool outsideDue = _outsideFrames > 0 && nowSeconds - _outsideStartSeconds >= _outsideIntervalSeconds;
+            if (!stepsDue && !outsideDue) return null;
             var line = new StringBuilder();
-            if (_steps.Count > 0)
+            if (stepsDue)
             {
                 line.Append("passos lentos: ");
                 line.Append(string.Join("; ", _steps
                     .OrderByDescending(s => s.Value.WorstMs)
                     .Select(s => string.Format(CultureInfo.InvariantCulture, "{0} {1}x, pior {2:0} ms", s.Key, s.Value.Count, s.Value.WorstMs))));
             }
-            if (_outsideFrames > 0)
+            if (outsideDue)
             {
                 if (line.Length > 0) line.Append(" | ");
                 line.Append(string.Format(CultureInfo.InvariantCulture,
-                    "{0} quadro(s) acima de {1:0} ms com os fantoches abaixo de {3:0} ms, pior {2:0} ms", _outsideFrames, _slowFrameMs, _worstOutsideMs, _modShareMs));
+                    "{0} quadro(s) acima de {1:0} ms em {4:0} s com os fantoches abaixo de {3:0} ms, pior {2:0} ms",
+                    _outsideFrames, _slowFrameMs, _worstOutsideMs, _modShareMs, nowSeconds - _outsideStartSeconds));
+                _outsideFrames = 0;
+                _worstOutsideMs = 0;
+                _outsideStartSeconds = double.NaN;
             }
-            _steps.Clear();
-            _outsideFrames = 0;
-            _worstOutsideMs = 0;
-            _startSeconds = double.NaN;
+            if (stepsDue)
+            {
+                _steps.Clear();
+                _startSeconds = double.NaN;
+            }
             return line.ToString();
         }
 

@@ -31,6 +31,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal int Attempts { get; set; }
         internal long NextAttemptMs { get; set; }
         internal long LastWantedMs { get; set; }
+        internal long LoadedBytes { get; set; }
         internal int ActiveUsers { get; set; }
         internal long Done;
         internal long Total = -1;
@@ -53,15 +54,14 @@ namespace PBSLoaderCommonMultiplayer.Client
 
     /// <summary>
     /// Pacotes de visualização da partida por nível de detalhe (LOD2, LOD1 e LOD0). Download e leitura rodam numa thread de
-    /// trabalho; a montagem no Unity entra na fila de quadros. O cache em disco respeita a cota LRU, e pacotes LOD0/LOD1 sem
-    /// uso são descarregados da memória após o tempo de folga para manter a RAM estável ao aproximar e afastar.
+    /// trabalho; a montagem no Unity entra na fila de quadros. O cache em disco respeita a cota LRU, e os pacotes sem uso ficam
+    /// na memória dentro da reserva de <see cref="IdleVisualBudget"/>, para quem entra e sai do raio não montar tudo de novo.
     /// </summary>
     internal sealed class VisualLibrary : IDisposable
     {
         const int MaxParallelFetches = 2;
         const int MaxAttempts = 3;
         const long RetryDelayMs = 30_000;
-        const long IdleUnloadMs = 30_000;
 
         readonly ContentSession? _content;
         readonly string _cacheRoot;
@@ -134,6 +134,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             entry.Assets = null;
             entry.P2pShaHex = shaHex;
             entry.Bounds = bounds;
+            entry.LoadedBytes = loaded.Bytes;
             entry.State = VisualState.Building;
             var assets = new PuppetAssets(loaded, lod: 0);
             entry.Assets = assets;
@@ -231,6 +232,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _trimPending = true;
                 (LoadedVisualPackage loaded, IReadOnlyList<SectionBox> bounds) = fetch.Result;
                 entry.Bounds = bounds;
+                entry.LoadedBytes = loaded.Bytes;
                 entry.State = VisualState.Building;
                 var assets = new PuppetAssets(loaded, entry.Lod);
                 entry.Assets = assets;
@@ -255,13 +257,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void UnloadIdle(long nowMs)
         {
-            foreach (VisualEntry entry in _entries.Values)
-            {
-                if (entry.State != VisualState.Ready || entry.ActiveUsers > 0) continue;
-                long limit = entry.Lod >= 2 ? IdleUnloadMs * 2 : IdleUnloadMs;
-                if (nowMs - entry.LastWantedMs < limit) continue;
-                ReleaseAssets(entry, "sem uso");
-            }
+            IEnumerable<IdleVisual> idle = _entries.Values
+                .Where(e => e.State == VisualState.Ready && e.ActiveUsers == 0)
+                .Select(e => new IdleVisual(e.Key, e.Lod, e.LoadedBytes, nowMs - e.LastWantedMs));
+            foreach (string key in IdleVisualBudget.PickToUnload(idle))
+                ReleaseAssets(_entries[key], "sem uso");
         }
 
         /// <summary>Descarrega imediatamente malhas, texturas e materiais de veículos sem nenhum fantoche ativo.</summary>

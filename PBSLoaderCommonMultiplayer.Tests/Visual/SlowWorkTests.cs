@@ -75,7 +75,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         [Fact]
         public void SlowFramesOnlyCountWhenThePuppetsWereCheap()
         {
-            var report = new SlowWorkReport(intervalSeconds: 2, slowFrameMs: 50, modShareMs: 8);
+            var report = new SlowWorkReport(intervalSeconds: 2, slowFrameMs: 50, modShareMs: 8, outsideIntervalSeconds: 2);
             report.AddFrame(0, 16, 1);
             report.AddFrame(0, 120, 30);
             Assert.True(report.IsEmpty);
@@ -83,17 +83,31 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             report.AddFrame(1, 90, 2);
             report.AddFrame(1.5, 140, 0);
 
-            Assert.Equal("2 quadro(s) acima de 50 ms com os fantoches abaixo de 8 ms, pior 140 ms", report.TakeReport(3));
+            Assert.Equal("2 quadro(s) acima de 50 ms em 2 s com os fantoches abaixo de 8 ms, pior 140 ms", report.TakeReport(3));
+        }
+
+        [Fact]
+        public void OutsideFramesWaitForTheirLongerSummaryWhileStepsKeepTheirPace()
+        {
+            var report = new SlowWorkReport(intervalSeconds: 2, outsideIntervalSeconds: 30);
+            report.AddFrame(0, 90, 0);
+            report.AddStep(1, "pintura", 20);
+
+            Assert.Equal("passos lentos: pintura 1x, pior 20 ms", report.TakeReport(3));
+            report.AddFrame(10, 200, 0);
+            Assert.Null(report.TakeReport(20));
+            Assert.Equal("2 quadro(s) acima de 50 ms em 30 s com os fantoches abaixo de 8 ms, pior 200 ms", report.TakeReport(30));
+            Assert.True(report.IsEmpty);
         }
 
         [Fact]
         public void BothKindsShareOneLine()
         {
-            var report = new SlowWorkReport(intervalSeconds: 1);
+            var report = new SlowWorkReport(intervalSeconds: 1, outsideIntervalSeconds: 1);
             report.AddStep(0, "letreiro", 9);
             report.AddFrame(0, 60, 0);
 
-            Assert.Equal("passos lentos: letreiro 1x, pior 9 ms | 1 quadro(s) acima de 50 ms com os fantoches abaixo de 8 ms, pior 60 ms",
+            Assert.Equal("passos lentos: letreiro 1x, pior 9 ms | 1 quadro(s) acima de 50 ms em 1 s com os fantoches abaixo de 8 ms, pior 60 ms",
                 report.TakeReport(1));
         }
 
@@ -102,6 +116,7 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         {
             Assert.Throws<ArgumentOutOfRangeException>(() => new SlowWorkReport(intervalSeconds: 0));
             Assert.Throws<ArgumentOutOfRangeException>(() => new SlowWorkReport(intervalSeconds: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SlowWorkReport(outsideIntervalSeconds: 0));
         }
     }
 }
