@@ -6,6 +6,13 @@ Cada componente tem versão e release próprios no GitHub, com a tag `<component
 
 - **Aviso de projeto da comunidade (`CommunityNoticeScreen`):** depois da abertura do jogo, uma tela cheia avisa que o PBSLoader é um projeto da comunidade feito por fãs, sem ligação ou afiliação com a MEP, e que não existe versão para celular. Embaixo ficam os grupos de suporte (Discord e Facebook). "Continuar", Enter ou Esc fecham; volta a cada vez que o jogo abre. Não aparece nos tours de inspeção.
 
+## PBSLoaderCommonMultiplayer 0.10.2 (2026-12-17)
+
+- **Letreiro personalizado do jogo nas Salas Privadas:** o mod lê a pasta do letreiro personalizado escolhido no jogo (pasta numerada em `dest/` dos mods) e manda as imagens para a sala; antes só procurava o letreiro na pasta `dest/` do mapa e não achava nada. Na sala ele aparece como `personalizado-<código>`; trocar uma imagem com o jogo aberto chega aos outros em poucos segundos.
+- O pacote do letreiro aceita também `lona.png` e `placa3.png`. Quem estiver na 0.10.1 ou anterior não vê um letreiro que use esses arquivos: atualize todos da sala.
+- Quando o letreiro da linha não é encontrado na pasta do mapa, o log diz onde procurou.
+- O complemento "Dest Multiplayer 307" (feito para a 0.8.6, dá erro ao carregar) deixa de ser necessário e pode ser removido. Servidor dedicado sem mudança.
+
 ## PBSLoaderCommonMultiplayer 0.10.1 (2026-12-17)
 
 - **Menos travada quando alguém entra na sessão:** as pinturas e os letreiros dos outros jogadores são decodificados, reduzidos a no máximo 2048 px e ganham os mipmaps numa thread de trabalho (`TextureDecoder`, StbImageSharp); a thread principal só envia a textura pronta à placa de vídeo, direto da memória do .NET. Imagem que declara mais de 16,7 MP é ignorada; se a decodificação falhar, volta ao `LoadImage` do Unity.
