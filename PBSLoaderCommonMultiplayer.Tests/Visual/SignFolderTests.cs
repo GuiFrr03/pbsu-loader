@@ -20,13 +20,14 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             folder.Write("lona.png", ContentData.PngHeader(512, 128, seed: 2));
             folder.Write("placa3.png", ContentData.PngHeader(128, 32, seed: 3));
             folder.Write("scrollPanel1.png", ContentData.PngHeader(128, 32, seed: 4));
+            folder.Write("fundo.png", ContentData.PngHeader(128, 32, seed: 7));
             folder.Write("2.png", ContentData.Random(300, 5));
             folder.Write("3.png", ContentData.PngHeader(9000, 64, seed: 6));
 
             Dictionary<string, byte[]>? images = SignFolder.ReadImages(folder.Path, CancellationToken.None);
 
             Assert.NotNull(images);
-            Assert.Equal(new[] { "1.png", "lona.png", "placa3.png" }, Sorted(images!.Keys));
+            Assert.Equal(new[] { "1.png", "lona.png", "placa3.png", "scrollPanel1.png" }, Sorted(images!.Keys));
         }
 
         [Fact]

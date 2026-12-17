@@ -16,8 +16,34 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
     /// <summary>Peça pertencente a uma folha de porta (<c>_rdoor_1x1_</c>, <c>_ldoor_2x2_</c>).</summary>
     public readonly record struct DoorPart(bool IsLeft, int DoorNumber, int Leaf);
 
-    /// <summary>Tipo de letreiro/itinerário de uma peça no mod clássico.</summary>
-    public enum DisplaySlot { None, FrontDigital, SideScroll, Back, Plate }
+    /// <summary>
+    /// Tipo de letreiro/itinerário de uma peça no mod clássico, com as mesmas classes que o carregador do jogo monta em
+    /// <c>TrocaItinerario</c> (cada uma lê a sua imagem da pasta da linha).
+    /// </summary>
+    public enum DisplaySlot
+    {
+        None,
+        /// <summary>LED frontal, quadros <c>1.png</c>..<c>3.png</c>.</summary>
+        FrontDigital,
+        /// <summary>Capelinha digital (<c>capelinhaDigital.png</c>).</summary>
+        BackDigital,
+        /// <summary>Lona só com a linha (<c>lonaLinha.png</c>).</summary>
+        RouteCloth,
+        /// <summary>Lona só com o destino (<c>lonaDestino.png</c>).</summary>
+        DestinationCloth,
+        /// <summary>Capelinha de PVC (<c>capelinhaPVC.png</c>).</summary>
+        RoutePlate,
+        /// <summary>Placa lateral (<c>placa1.png</c>).</summary>
+        SidePlate,
+        /// <summary>Placa frontal 1 (<c>placa2.png</c>).</summary>
+        FrontPlate1,
+        /// <summary>Placa frontal 2 (<c>placa3.png</c>).</summary>
+        FrontPlate2,
+        /// <summary>Letreiro rolante 1..3 (<c>scrollPanel1.png</c>..).</summary>
+        Scroll1,
+        Scroll2,
+        Scroll3,
+    }
 
     /// <summary>
     /// Regras de peças do mod clássico para fantoches: filtra camadas de chuva e quadros extras de animação de limpadores
@@ -315,7 +341,28 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         public static bool IsAnimatedOnPuppet(string? partName) =>
             IsWheelRelated(partName) || DoorOf(partName) != null || DisplayOf(partName) != DisplaySlot.None;
 
-        /// <summary>Identifica peças de letreiro/itinerário (<c>_display_front_</c>, <c>_scroll_panel1_</c>, <c>_display_back_</c>, etc.).</summary>
+        // Mesma ordem e mesmos marcadores de MEPControlesBus no jogo 307: a sigla curta (TDE1...) e o nome longo valem
+        // igual, e a primeira classe que casa é a da peça.
+        static readonly (string[] Tags, DisplaySlot Slot)[] DisplayTags =
+        {
+            (new[] { "TDE1", "_display_front_" }, DisplaySlot.FrontDigital),
+            (new[] { "TDE2", "_display_back_" }, DisplaySlot.BackDigital),
+            (new[] { "TDL1", "_old_display_route_" }, DisplaySlot.RouteCloth),
+            (new[] { "TDL2", "_old_display_destination_" }, DisplaySlot.DestinationCloth),
+            (new[] { "_plate_route_small_" }, DisplaySlot.RoutePlate),
+            (new[] { "_plate_side_" }, DisplaySlot.SidePlate),
+            (new[] { "_plate_front1_" }, DisplaySlot.FrontPlate1),
+            (new[] { "_plate_front2_" }, DisplaySlot.FrontPlate2),
+            (new[] { "_scroll_panel1_" }, DisplaySlot.Scroll1),
+            (new[] { "_scroll_panel2_" }, DisplaySlot.Scroll2),
+            (new[] { "_scroll_panel3_" }, DisplaySlot.Scroll3),
+        };
+
+        /// <summary>
+        /// Classe de letreiro da peça, pelos marcadores que o carregador do jogo usa (<c>_display_front_</c> é LED,
+        /// <c>_old_display_route_</c> é lona, etc.). Nomes antigos sem sublinhado (<c>display_front</c>) e os letreiros de
+        /// ônibus nativos (<c>Letreiros</c>, <c>Letreiro_Traseiro</c>) também entram.
+        /// </summary>
         public static DisplaySlot DisplayOf(string? partName)
         {
             if (string.IsNullOrEmpty(partName)) return DisplaySlot.None;
@@ -324,16 +371,18 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 || partName.Contains("click", StringComparison.OrdinalIgnoreCase))
                 return DisplaySlot.None;
 
+            foreach ((string[] tags, DisplaySlot slot) in DisplayTags)
+                foreach (string tag in tags)
+                    if (partName.Contains(tag, StringComparison.OrdinalIgnoreCase)) return slot;
+
             if (partName.Contains("display_front", StringComparison.OrdinalIgnoreCase)
                 || partName.StartsWith("Letreiros", StringComparison.OrdinalIgnoreCase))
                 return DisplaySlot.FrontDigital;
-            if (partName.Contains("scroll_panel", StringComparison.OrdinalIgnoreCase))
-                return DisplaySlot.SideScroll;
             if (partName.Contains("display_back", StringComparison.OrdinalIgnoreCase)
                 || partName.Contains("letreiro_traseiro", StringComparison.OrdinalIgnoreCase))
-                return DisplaySlot.Back;
+                return DisplaySlot.BackDigital;
             if (partName.Contains("plate_side", StringComparison.OrdinalIgnoreCase))
-                return DisplaySlot.Plate;
+                return DisplaySlot.SidePlate;
             return DisplaySlot.None;
         }
     }

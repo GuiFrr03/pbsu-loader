@@ -14,7 +14,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 {
     internal enum SignState { Idle, Loading, Ready, Unavailable }
 
-    /// <summary>Texturas de itinerário (letreiro digital 1..3, capelinha/lona e placa) carregadas da pasta <c>dest/</c> do mapa.</summary>
+    /// <summary>Texturas de itinerário (LED 1..3 e uma imagem por classe de letreiro) carregadas da pasta <c>dest/</c> do mapa.</summary>
     internal sealed class SignEntry
     {
         internal SignEntry(string sign)
@@ -27,8 +27,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal SignState State { get; set; }
         internal int ActiveUsers { get; set; }
         internal Material[]? FrontFrames { get; set; }
-        internal Material? BackMaterial { get; set; }
-        internal Material? PlateMaterial { get; set; }
+        internal Dictionary<DisplaySlot, Material> SlotMaterials { get; } = new();
         internal List<UnityEngine.Object> Owned { get; } = new();
         internal Task<Dictionary<string, PreparedImage>?>? ReadTask { get; set; }
         // Imagens recebidas de outro jogador na sala P2P; ficam para remontar o letreiro depois de liberado.
@@ -45,8 +44,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         const int MaxTextureSide = 2048;
 
         static readonly IReadOnlyList<string> FrontCandidates = SignPackage.FrontFiles;
-        static readonly IReadOnlyList<string> BackCandidates = SignPackage.BackFiles;
-        static readonly IReadOnlyList<string> PlateCandidates = SignPackage.PlateFiles;
+        static readonly DisplaySlot[] SingleSlots = Enum.GetValues<DisplaySlot>().Where(s => SignPackage.FileFor(s) != null).ToArray();
 
         readonly ContentSession? _content;
         readonly FrameBudgetQueue _work;
@@ -191,9 +189,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                     }
                 }
                 entry.FrontFrames = frames.Count > 0 ? frames.ToArray() : null;
-                entry.BackMaterial = FirstOf(built, BackCandidates) ?? entry.FrontFrames?.FirstOrDefault();
-                entry.PlateMaterial = FirstOf(built, PlateCandidates) ?? entry.FrontFrames?.FirstOrDefault();
-                entry.State = entry.FrontFrames != null || entry.BackMaterial != null ? SignState.Ready : SignState.Unavailable;
+                entry.SlotMaterials.Clear();
+                foreach (DisplaySlot slot in SingleSlots)
+                    if (built.TryGetValue(SignPackage.FileFor(slot)!, out Material? m)) entry.SlotMaterials[slot] = m;
+                entry.State = entry.FrontFrames != null || entry.SlotMaterials.Count > 0 ? SignState.Ready : SignState.Unavailable;
                 if (entry.State == SignState.Ready)
                     MelonLogger.Msg($"[Multiplayer] letreiro \"{entry.Sign}\" pronto ({frames.Count} quadro(s))");
                 return false;
@@ -293,13 +292,6 @@ namespace PBSLoaderCommonMultiplayer.Client
             return null;
         }
 
-        static Material? FirstOf(Dictionary<string, Material> built, IReadOnlyList<string> candidates)
-        {
-            foreach (string name in candidates)
-                if (built.TryGetValue(name, out Material? m)) return m;
-            return null;
-        }
-
         /// <summary>Libera texturas e materiais de letreiros sem nenhum fantoche ativo.</summary>
         internal void PruneUnused()
         {
@@ -316,8 +308,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (obj != null && !obj.WasCollected) UnityEngine.Object.Destroy(obj);
             entry.Owned.Clear();
             entry.FrontFrames = null;
-            entry.BackMaterial = null;
-            entry.PlateMaterial = null;
+            entry.SlotMaterials.Clear();
             entry.ReadTask = null;
             entry.BuildGeneration++;
             if (entry.State is SignState.Ready or SignState.Loading) entry.State = SignState.Idle;

@@ -40,6 +40,49 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
             Assert.Equal(SignPackage.Pack(SampleFiles()), SignPackage.Pack(reversed));
         }
 
+        [Theory]
+        [InlineData(DisplaySlot.BackDigital, "capelinhaDigital.png")]
+        [InlineData(DisplaySlot.RouteCloth, "lonaLinha.png")]
+        [InlineData(DisplaySlot.DestinationCloth, "lonaDestino.png")]
+        [InlineData(DisplaySlot.RoutePlate, "capelinhaPVC.png")]
+        [InlineData(DisplaySlot.SidePlate, "placa1.png")]
+        [InlineData(DisplaySlot.FrontPlate1, "placa2.png")]
+        [InlineData(DisplaySlot.FrontPlate2, "placa3.png")]
+        [InlineData(DisplaySlot.Scroll1, "scrollPanel1.png")]
+        [InlineData(DisplaySlot.Scroll3, "scrollPanel3.png")]
+        public void EachSignKindReadsTheGamesImage(DisplaySlot slot, string expected) =>
+            Assert.Equal(expected, SignPackage.FileFor(slot));
+
+        [Fact]
+        public void LedFramesNeverFallBackToClothImages()
+        {
+            Assert.Null(SignPackage.FileFor(DisplaySlot.FrontDigital));
+            Assert.DoesNotContain(SignPackage.FrontFiles, name => name.StartsWith("lona", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void WireNamesStayTheOnesOlderClientsAccept()
+        {
+            // Um nome a mais aqui faz a 0.10.2 recusar o pacote inteiro numa sala com versões misturadas.
+            string[] olderClients =
+            {
+                "1.png", "2.png", "3.png", "lonaDestino.png", "lona.png", "1.jpg", "2.jpg", "3.jpg",
+                "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "placa1.png", "placa2.png", "placa3.png",
+            };
+
+            Assert.True(SignPackage.AllowedFiles.All(olderClients.Contains));
+            Assert.Contains("scrollPanel2.png", SignPackage.LocalFiles);
+            Assert.DoesNotContain("scrollPanel2.png", SignPackage.AllowedFiles);
+        }
+
+        [Fact]
+        public void PackLeavesLocalOnlyImagesOut()
+        {
+            var files = new Dictionary<string, byte[]> { ["1.png"] = new byte[] { 1 }, ["scrollPanel1.png"] = new byte[] { 2 } };
+
+            Assert.Equal(new[] { "1.png" }, SignPackage.Unpack(SignPackage.Pack(files))!.Keys);
+        }
+
         [Fact]
         public void PackDropsUnknownEmptyAndOversizedFiles()
         {

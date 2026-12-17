@@ -10,7 +10,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
 {
     /// <summary>
     /// Leitura das imagens de uma pasta de letreiro, seja a <c>dest/&lt;linha&gt;/</c> do mapa, seja a pasta numerada do
-    /// letreiro personalizado do jogo. Só entram os nomes de <see cref="SignPackage.AllowedFiles"/>.
+    /// letreiro personalizado do jogo. Só entram os nomes de <see cref="SignPackage.LocalFiles"/>; o pacote da rede filtra
+    /// de novo por <see cref="SignPackage.AllowedFiles"/>.
     /// </summary>
     public static class SignFolder
     {
@@ -19,7 +20,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         const int CustomSignHashChars = 12;
 
         static readonly IReadOnlyList<string> SortedFiles =
-            SignPackage.AllowedFiles.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+            SignPackage.LocalFiles.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
 
         /// <summary>
         /// Imagens da pasta com nome conhecido, até <see cref="SignPackage.MaxImageBytes"/> e com dimensões aceitas pelo

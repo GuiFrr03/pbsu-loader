@@ -16,12 +16,42 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         public const int MaxPackageBytes = 24 << 20;
         const int MaxFileNameBytes = 32;
 
-        public static readonly IReadOnlyList<string> FrontFiles = new[] { "1.png", "2.png", "3.png", "lonaDestino.png", "lona.png", "1.jpg", "2.jpg", "3.jpg" };
-        public static readonly IReadOnlyList<string> BackFiles = new[] { "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "1.png" };
-        public static readonly IReadOnlyList<string> PlateFiles = new[] { "placa1.png", "placa2.png", "placa3.png", "1.png" };
+        /// <summary>Quadros do LED frontal, na ordem em que se alternam.</summary>
+        public static readonly IReadOnlyList<string> FrontFiles = new[] { "1.png", "2.png", "3.png", "1.jpg", "2.jpg", "3.jpg" };
 
-        public static readonly IReadOnlyCollection<string> AllowedFiles =
-            new HashSet<string>(FrontFiles.Concat(BackFiles).Concat(PlateFiles), StringComparer.OrdinalIgnoreCase);
+        // Uma imagem por classe, como o jogo: sem ela a peça fica com a textura do próprio ônibus, nunca com a de outra
+        // classe (era assim que a lona aparecia no LED e o LED na lona).
+        static readonly Dictionary<DisplaySlot, string> SingleFiles = new()
+        {
+            [DisplaySlot.BackDigital] = "capelinhaDigital.png",
+            [DisplaySlot.RouteCloth] = "lonaLinha.png",
+            [DisplaySlot.DestinationCloth] = "lonaDestino.png",
+            [DisplaySlot.RoutePlate] = "capelinhaPVC.png",
+            [DisplaySlot.SidePlate] = "placa1.png",
+            [DisplaySlot.FrontPlate1] = "placa2.png",
+            [DisplaySlot.FrontPlate2] = "placa3.png",
+            [DisplaySlot.Scroll1] = "scrollPanel1.png",
+            [DisplaySlot.Scroll2] = "scrollPanel2.png",
+            [DisplaySlot.Scroll3] = "scrollPanel3.png",
+        };
+
+        // Nomes que a 0.10.2 já aceita na rede. Um pacote com nome fora desta lista é recusado inteiro por ela, então as
+        // imagens novas ficam só na leitura local.
+        static readonly string[] WireFiles =
+        {
+            "1.png", "2.png", "3.png", "lonaDestino.png", "lona.png", "1.jpg", "2.jpg", "3.jpg",
+            "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "placa1.png", "placa2.png", "placa3.png",
+        };
+
+        /// <summary>Nomes que podem ir num pacote para a sala.</summary>
+        public static readonly IReadOnlyCollection<string> AllowedFiles = new HashSet<string>(WireFiles, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Nomes lidos de uma pasta de letreiro no disco: os da rede e os que só a leitura local usa.</summary>
+        public static readonly IReadOnlyCollection<string> LocalFiles =
+            new HashSet<string>(WireFiles.Concat(SingleFiles.Values), StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Imagem da classe de letreiro, ou null para o LED frontal (que usa <see cref="FrontFiles"/>) e para None.</summary>
+        public static string? FileFor(DisplaySlot slot) => SingleFiles.TryGetValue(slot, out string? name) ? name : null;
 
         /// <summary>
         /// Empacota as imagens em ordem de nome, para o mesmo letreiro dar o mesmo hash em qualquer máquina. Devolve null se

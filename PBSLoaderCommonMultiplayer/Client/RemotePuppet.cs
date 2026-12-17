@@ -445,7 +445,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             DisplaySlot display = ClassicBusParts.DisplayOf(part.Name);
             if (display != DisplaySlot.None)
-                slot.Displays.Add((renderer, display));
+                slot.Displays.Add((renderer, display, renderer.sharedMaterials));
 
             string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
             if (skinSlot != null)
@@ -713,7 +713,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal List<GameObject> Containers { get; } = new();
             internal List<(Renderer Renderer, int Slot, LightFlags Flag, Material Unlit, Material Lit)> Lights { get; } = new();
             internal List<(Renderer Renderer, int Slot, string SkinSlot, bool HasBaseColor)> Skins { get; } = new();
-            internal List<(Renderer Renderer, DisplaySlot Slot)> Displays { get; } = new();
+            internal List<(Renderer Renderer, DisplaySlot Slot, Material[] Original)> Displays { get; } = new();
             internal PuppetWheels Wheels { get; } = new();
             internal PuppetDoors Doors { get; } = new();
             internal int RendererCount { get; private set; }
@@ -758,20 +758,20 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _appliedSign = sign;
                 _appliedSignFrame = frame;
 
-                Material? frontMat = frameCount > 0 ? sign.FrontFrames![frame] : sign.BackMaterial;
-                Material? backMat = sign.BackMaterial ?? frontMat;
-                Material? plateMat = sign.PlateMaterial ?? frontMat;
-                foreach ((Renderer renderer, DisplaySlot slot) in Displays)
+                Material? frontMat = frameCount > 0 ? sign.FrontFrames![frame] : null;
+                foreach ((Renderer renderer, DisplaySlot slot, Material[] original) in Displays)
                 {
                     if (renderer == null || renderer.WasCollected) continue;
-                    Material? chosen = slot switch
+                    Material? chosen = slot == DisplaySlot.FrontDigital
+                        ? frontMat
+                        : sign.SlotMaterials.TryGetValue(slot, out Material? m) ? m : null;
+                    if (chosen == null || chosen.WasCollected)
                     {
-                        DisplaySlot.Back => backMat,
-                        DisplaySlot.Plate => plateMat,
-                        _ => frontMat,
-                    };
-                    if (chosen == null || chosen.WasCollected) continue;
-                    Material[] mats = renderer.sharedMaterials;
+                        // A linha não tem imagem para esta classe: volta a textura do próprio ônibus, como o jogo faz.
+                        renderer.sharedMaterials = original;
+                        continue;
+                    }
+                    Material[] mats = new Material[original.Length];
                     for (int i = 0; i < mats.Length; i++) mats[i] = chosen;
                     renderer.sharedMaterials = mats;
                 }
