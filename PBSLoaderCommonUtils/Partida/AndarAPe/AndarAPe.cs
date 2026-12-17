@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using MelonLoader;
 using UnityEngine;
 
@@ -20,42 +21,39 @@ namespace PBSLoaderCommonUtils.Partida
             ForcaPulo, Sensibilidade, CampoDeVisao, DistanciaParaEntrar, VelocidadeMaximaParaDescer, Balanco;
         internal static MelonPreferences_Entry<bool> InverterY;
 
-        /// <summary>Verdadeiro quando o antigo mod avulso <c>FreeWalk</c> está instalado e assumiu o controle.</summary>
-        public static bool DesativadoPorLegado { get; private set; }
+        /// <summary>
+        /// Sempre falso: o andar a pé do core manda, e o antigo mod avulso <c>FreeWalk</c> é tirado do ar ao abrir o jogo.
+        /// Continua público para os mods que já o consultam.
+        /// </summary>
+        public static bool DesativadoPorLegado => false;
 
         /// <summary>O jogador está andando a pé neste momento.</summary>
-        public static bool Andando => !DesativadoPorLegado && Pedestre.Andando;
+        public static bool Andando => Pedestre.Andando;
 
         /// <summary>O jogador está andando dentro do salão do ônibus.</summary>
-        public static bool DentroDoOnibus => !DesativadoPorLegado && Pedestre.Andando && Pedestre.Dentro;
+        public static bool DentroDoOnibus => Pedestre.Andando && Pedestre.Dentro;
 
         /// <summary>O jogador está agachado enquanto anda a pé.</summary>
-        public static bool Agachado => !DesativadoPorLegado && Pedestre.Andando && Pedestre.Agachado;
+        public static bool Agachado => Pedestre.Andando && Pedestre.Agachado;
 
         /// <summary>Posição atual dos pés do jogador no mundo (ou <see cref="Vector3.zero"/> quando não está a pé).</summary>
-        public static Vector3 PosicaoPe => !DesativadoPorLegado && Pedestre.Andando ? Pedestre.Pe : Vector3.zero;
+        public static Vector3 PosicaoPe => Pedestre.Andando ? Pedestre.Pe : Vector3.zero;
 
         /// <summary>Alterna entre dirigir e andar a pé (mesma ação do atalho configurado).</summary>
         public static void Alternar()
         {
-            if (DesativadoPorLegado) return;
             Pedestre.Alternar();
         }
 
         /// <summary>Desce do banco do motorista para andar a pé (devolve false se recusado, ex.: ônibus em movimento).</summary>
-        public static bool Descer() => !DesativadoPorLegado && Pedestre.Descer();
+        public static bool Descer() => Pedestre.Descer();
 
         /// <summary>Volta ao banco do motorista (com <paramref name="forcar"/> = true, sobe de qualquer distância).</summary>
-        public static bool Subir(bool forcar = false) => !DesativadoPorLegado && Pedestre.Subir(forcar);
+        public static bool Subir(bool forcar = false) => Pedestre.Subir(forcar);
 
         internal static void Iniciar()
         {
-            if (ModLegadoPresente())
-            {
-                DesativadoPorLegado = true;
-                MelonLogger.Warning("[AndarAPe] Mod avulso 'FreeWalk' detectado; mantendo o avulso ativo para evitar conflito. Você pode removê-lo da pasta Mods — o modo andar a pé agora é nativo do core.");
-                return;
-            }
+            DesligarModLegado();
 
             var c = MelonPreferences.CreateCategory(Categoria, "Andar a pé (explorar ônibus e mapa)");
             TeclaDescer = Atalhos.Registrar(Categoria, "Descer", "Descer / subir no ônibus", "G", Pedestre.Alternar,
@@ -86,13 +84,11 @@ namespace PBSLoaderCommonUtils.Partida
 
         internal static void CenaMudou()
         {
-            if (DesativadoPorLegado) return;
             Pedestre.CenaMudou();
         }
 
         internal static void Quadro()
         {
-            if (DesativadoPorLegado) return;
             Pedestre.Quadro();
             // A pé, o MouseOrbitCSHARP fica parado (ele move a câmera e, na câmera livre, lê W/A/S/D direto do
             // Input); quem posiciona a câmera é o Pedestre.
@@ -101,31 +97,38 @@ namespace PBSLoaderCommonUtils.Partida
 
         internal static void QuadroTardio()
         {
-            if (DesativadoPorLegado) return;
             Pedestre.PosicionarCamera();
         }
 
         internal static void Desenhar()
         {
-            if (DesativadoPorLegado) return;
             Interacao.Desenhar();
         }
 
-        static bool ModLegadoPresente()
+        // Os dois disputariam a câmera, o W/A/S/D e o banco do motorista, e o avulso não deixa a carona do multiplayer
+        // encerrar o modo a pé. A Utils inicia antes (MelonPriority -1000), então o avulso sai antes de criar qualquer coisa;
+        // os patches Harmony dele, aplicados no registro, são desfeitos aqui.
+        static void DesligarModLegado()
         {
-            foreach (var m in MelonBase.RegisteredMelons)
+            foreach (var m in MelonBase.RegisteredMelons.ToArray())
             {
                 var nome = m?.Info?.Name;
-                if (nome != null && (nome.Equals("FreeWalk", StringComparison.OrdinalIgnoreCase)
+                if (nome == null || !(nome.Equals("FreeWalk", StringComparison.OrdinalIgnoreCase)
                     || nome.Equals("AndarAPe", StringComparison.OrdinalIgnoreCase)))
-                    return true;
+                    continue;
+                try
+                {
+                    m.HarmonyInstance?.UnpatchSelf();
+                    m.Unregister("o andar a pé do PBSLoader substitui o mod avulso", false);
+                    MelonLogger.Warning($"[AndarAPe] Mod avulso '{nome}' desligado: o andar a pé do PBSLoader faz o mesmo. Pode apagar o .dll dele da pasta Mods.");
+                }
+                catch (Exception e)
+                {
+                    MelonLogger.Warning($"[AndarAPe] não consegui desligar o mod avulso '{nome}': {e.Message}");
+                }
             }
-            return false;
         }
 
-        internal static string Resumo() =>
-            DesativadoPorLegado
-                ? "andar a pé: delegado ao mod avulso FreeWalk\n"
-                : $"andar a pé: {Pedestre.Estado()}\n";
+        internal static string Resumo() => $"andar a pé: {Pedestre.Estado()}\n";
     }
 }
