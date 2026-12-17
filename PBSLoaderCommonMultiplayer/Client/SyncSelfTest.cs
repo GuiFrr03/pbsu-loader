@@ -21,7 +21,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         const float StillMetresPerSecond = 0.5f;
         const double MaxFrameMs = 33;
         const byte TestPassengers = 12;
-        const int MenuSubstep = 10;
+        const int MenuSubstep = 11;
+        static readonly System.Numerics.Vector3 WalkerOffset = new(0f, 0f, 6f);
         static readonly Vector3 ForcedShift = new(-300f, 0f, -300f);
 
         GhostClient? _ghost;
@@ -81,9 +82,12 @@ namespace PBSLoaderCommonMultiplayer.Client
                     WaitFor(() => GhostPuppet() is { ActiveDisplay: DisplayLod.Hidden } && StepSeconds > 1, 20, "fantasma oculto além de 440 m", ReturnNear, null);
                     break;
                 case 8:
-                    WaitFor(() => GhostNearHost() && StepSeconds > 1, 20, "fantasma volta a 15 m antes do deslocamento", ForceOriginShift, null);
+                    WaitFor(() => GhostNearHost() && StepSeconds > 1, 20, "fantasma volta a 15 m antes do deslocamento", StartGhostWalking, null);
                     break;
-                case 9: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
+                case 9:
+                    WaitFor(() => GhostWalkerRoot() != null && StepSeconds > 2, 20, "fantasma a pé aparece", CheckWalkerBody, "mp_sinc_pedestre");
+                    break;
+                case 10: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
                 case MenuSubstep: WaitForMenu(); break;
             }
         }
@@ -173,7 +177,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             Check(puppet.VisiblePassengers == TestPassengers, $"passageiros genéricos no LOD0 ({puppet.VisiblePassengers}/{TestPassengers})");
             if (puppet.Skin is { State: not SkinState.Unavailable })
                 Check(puppet.HasAppliedSkin, $"pintura do fantasma aplicada ({puppet.Skin.SkinName}, estado {puppet.Skin.State})");
-            double worst = Game!.Puppets.WorstFrameMs;
+            int trafficEngines = Game!.Puppets.Audio.TrafficEngineCount;
+            Note("áudio dos ônibus do tráfego: " + PuppetAudioLibrary.DescribeTrafficBusAudio());
+            if (Il2Cpp.MEPAI_BusesSlots.instance == null) Note("mapa sem ônibus de tráfego: motor procedural para ônibus sem arquivo local");
+            else Check(trafficEngines > 0, $"sons de motor dos ônibus do tráfego disponíveis ({trafficEngines})");
+            double worst = Game.Puppets.WorstFrameMs;
             Check(worst < MaxFrameMs, $"pior quadro do multiplayer com troca de LOD: {worst:0.0} ms ({Game.Puppets.WorstFrameDetail}; fila máx: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
             DropObserver();
             _ghost!.OffsetMetres = 460f;
@@ -216,6 +224,32 @@ namespace PBSLoaderCommonMultiplayer.Client
                 : System.Numerics.Vector3.Distance(ghost.Sections[0].Position, host.Sections[0].Position + new System.Numerics.Vector3(GhostClient.DefaultOffsetMetres, 0, 0));
             Check(distance < SameSpotMetres, $"fantasma aparece a {GhostClient.DefaultOffsetMetres} m do ônibus em coordenadas de mapa (erro {distance:0.00} m)");
             Next();
+        }
+
+        void StartGhostWalking()
+        {
+            _ghost!.WalkingAt = Game!.LastSent!.Sections[0].Position + WalkerOffset;
+            Next();
+        }
+
+        GameObject? GhostWalkerRoot() =>
+            GhostSeenHere() is { } ghost && Game!.Walkers.TryGetAvatarRoot(ghost.Id, out GameObject? root) ? root : null;
+
+        void CheckWalkerBody()
+        {
+            GameObject walker = GhostWalkerRoot()!;
+            int bodies = RemoteWalkerManager.CountVisibleBodies(walker);
+            var near = new System.Collections.Generic.List<string>();
+            foreach (Animator figure in UnityEngine.Object.FindObjectsOfType<Animator>())
+            {
+                float metres = (figure.transform.position - walker.transform.position).magnitude;
+                if (metres < 30f) near.Add($"{figure.transform.root.name}/{figure.name} a {metres:0.0} m");
+            }
+            Note("figuras animadas a até 30 m do fantasma a pé: " + string.Join("; ", near));
+            Check(Game!.Walkers.AvatarsSpawned == 1, $"avatar a pé criado uma vez só (criações: {Game.Walkers.AvatarsSpawned})");
+            Check(bodies == 1, $"fantasma a pé com um corpo só (corpos visíveis: {bodies})");
+            _ghost!.WalkingAt = null;
+            ForceOriginShift();
         }
 
         void ForceOriginShift()

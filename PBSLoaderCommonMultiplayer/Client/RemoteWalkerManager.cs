@@ -269,8 +269,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         bool CanSpawnInScene() =>
             Sdk.Fase == Fase.Dirigindo && !Mapa.CarregandoTiles && _anchor.SceneName.Length > 0;
 
+        internal int AvatarsSpawned { get; private set; }
+
         void SpawnAvatar(WalkerAvatar avatar)
         {
+            AvatarsSpawned++;
             GameObject? go = null;
             try
             {
@@ -279,23 +282,19 @@ namespace PBSLoaderCommonMultiplayer.Client
                 {
                     go.name = $"MP_Pedestre_{avatar.PlayerId}";
                     PedsMEPSegueWayPointSoPedestre? ped = go.GetComponent<PedsMEPSegueWayPointSoPedestre>();
+                    GameObject? animatedBody = null;
                     if (ped != null && !ped.WasCollected)
                     {
-                        // PedsMEPSegueWayPointSoPedestre.Awake já chama Setup3DModel() ao instanciar o prefab;
-                        // chamar de novo sem checar duplica o modelo 3D dentro do mesmo objeto.
-                        if (ped.modeloEmPe == null || ped.modeloEmPe.WasCollected)
+                        // O Awake do pedestre já monta o modelo ao instanciar; cada Setup3DModel a mais cria outros corpos.
+                        if (ped.modelo == null || ped.modelo.WasCollected)
                             ped.Setup3DModel();
-                        avatar.Anim = ped.anim ?? go.GetComponentInChildren<Animator>(true);
+                        animatedBody = ped.modelo;
                         avatar.IdAnimAnda = ped.idAnimAnda;
                         avatar.IdAnimSentado = ped.idAnimSentado;
                         avatar.IdAnimTipoAnda = ped.idAnimTipoAnda;
                         if (ped.guardaCuva != null && !ped.guardaCuva.WasCollected) ped.guardaCuva.SetActive(false);
-                        if (ped.modeloEmPe != null && !ped.modeloEmPe.WasCollected) ped.modeloEmPe.SetActive(true);
                     }
-                    else
-                    {
-                        avatar.Anim = go.GetComponentInChildren<Animator>(true);
-                    }
+                    avatar.Anim = KeepSingleBody(go, animatedBody);
                     StripPedestrianAi(go);
                     go.SetActive(true);
                 }
@@ -312,6 +311,42 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             go.transform.SetPositionAndRotation(_anchor.ToWorld(avatar.TargetMapPos), Quaternion.Euler(0f, avatar.TargetYaw, 0f));
             avatar.Root = go;
+        }
+
+        // O Setup3DModel do jogo põe dois corpos no pedestre (modelo, com o Animator, e modeloEmPe); o jogo alterna
+        // entre eles, mas o avatar sem IA mostraria os dois sobrepostos.
+        static Animator? KeepSingleBody(GameObject root, GameObject? preferredBody)
+        {
+            Animator[] bodies = root.GetComponentsInChildren<Animator>(true);
+            Animator? kept = null;
+            foreach (Animator body in bodies)
+            {
+                if (body == null || body.WasCollected) continue;
+                if (preferredBody != null && !preferredBody.WasCollected && body.gameObject.Pointer == preferredBody.Pointer) kept = body;
+            }
+            foreach (Animator body in bodies)
+            {
+                if (body == null || body.WasCollected) continue;
+                kept ??= body;
+                GameObject owner = body.gameObject;
+                if (owner.Pointer == root.Pointer) continue;
+                owner.SetActive(body.Pointer == kept.Pointer);
+            }
+            return kept;
+        }
+
+        internal static int CountVisibleBodies(GameObject root)
+        {
+            int visible = 0;
+            foreach (Animator body in root.GetComponentsInChildren<Animator>(false))
+                if (body != null && !body.WasCollected && body.GetComponentInChildren(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>(), false) != null) visible++;
+            return visible;
+        }
+
+        internal bool TryGetAvatarRoot(ushort playerId, out GameObject? root)
+        {
+            root = _avatars.TryGetValue(playerId, out WalkerAvatar? avatar) && avatar.Root != null && !avatar.Root.WasCollected ? avatar.Root : null;
+            return root != null;
         }
 
         static void StripPedestrianAi(GameObject go)

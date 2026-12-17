@@ -28,6 +28,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal byte Passengers { get; set; }
 
+        // Com valor, o fantasma anda a pé nesta posição de mapa em vez de só dirigir.
+        internal System.Numerics.Vector3? WalkingAt { get; set; }
+
+        bool _sentWalking;
+
         internal bool Joined => _pacer != null && !_connection.Lost;
 
         internal void Tick(long nowMs, LocalVehicleState? mirror)
@@ -39,6 +44,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _connection.SessionPacket = packet => Roster.Apply(packet, JoinFlow.NowMs);
             }
             if (!Joined || mirror == null || !_pacer!.IsDue(nowMs)) return;
+            SendWalkerState();
             var offset = new System.Numerics.Vector3(OffsetMetres, 0, 0);
             LocalVehicleState shifted = mirror with
             {
@@ -46,6 +52,20 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Passengers = Passengers,
             };
             _connection.Send(_pacer.Build(shifted, nowMs).Encode(), reliable: false);
+        }
+
+        void SendWalkerState()
+        {
+            if (WalkingAt is { } position)
+            {
+                _connection.Send(new PlayerWalkerState(0, WalkerFlags.Active, position, 0f, 0f).Encode(), reliable: false);
+                _sentWalking = true;
+            }
+            else if (_sentWalking)
+            {
+                _connection.Send(new PlayerWalkerState(0, WalkerFlags.None, System.Numerics.Vector3.Zero, 0f, 0f).Encode(), reliable: true);
+                _sentWalking = false;
+            }
         }
 
         public void Dispose() => _connection.Dispose();

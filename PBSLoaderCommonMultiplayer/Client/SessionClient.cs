@@ -78,6 +78,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal bool IsLocalWalking => _walkers.IsLocalWalking;
 
+        internal RemoteWalkerManager Walkers => _walkers;
+
         internal bool IsPlayerWalking(ushort playerId) => _walkers.IsWalking(playerId);
 
         internal string? LocalVisualStatus => _p2pVisuals?.LocalStatusText;

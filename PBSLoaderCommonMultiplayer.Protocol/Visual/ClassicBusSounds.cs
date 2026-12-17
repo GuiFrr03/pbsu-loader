@@ -108,5 +108,16 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 return null;
             }
         }
+
+        // O mesmo ônibus remoto tem o mesmo som de tráfego em todo cliente e em toda sessão; string.GetHashCode muda a cada
+        // execução do .NET.
+        public static int TrafficSoundIndex(string? vehicleId, int optionCount)
+        {
+            if (optionCount <= 0) return -1;
+            uint hash = 2166136261;
+            foreach (char c in (vehicleId ?? string.Empty).ToUpperInvariant())
+                hash = (hash ^ c) * 16777619;
+            return (int)(hash % (uint)optionCount);
+        }
     }
 }

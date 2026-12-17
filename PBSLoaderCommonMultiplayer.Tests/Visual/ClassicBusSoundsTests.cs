@@ -62,6 +62,19 @@ file=Sons/freio.ogg
         }
 
         [Fact]
+        public void TrafficSoundIndexIsStableAndInRange()
+        {
+            Assert.Equal(-1, ClassicBusSounds.TrafficSoundIndex("Bus.ini", 0));
+            Assert.Equal(0, ClassicBusSounds.TrafficSoundIndex(null, 1));
+            int index = ClassicBusSounds.TrafficSoundIndex("Marcopolo.ini", 7);
+            Assert.InRange(index, 0, 6);
+            Assert.Equal(index, ClassicBusSounds.TrafficSoundIndex("MARCOPOLO.INI", 7));
+            var spread = new System.Collections.Generic.HashSet<int>();
+            for (int i = 0; i < 40; i++) spread.Add(ClassicBusSounds.TrafficSoundIndex($"Onibus{i}.ini", 5));
+            Assert.True(spread.Count > 1);
+        }
+
+        [Fact]
         public void HandlesMissingOrUnsafeSoundFilesGracefully()
         {
             using var folder = new TempFolder();

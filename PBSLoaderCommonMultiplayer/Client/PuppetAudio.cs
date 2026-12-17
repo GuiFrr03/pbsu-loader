@@ -41,6 +41,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         AudioClip? _fallbackDoorAir;
         AudioClip? _fallbackBrakeAir;
         AudioClip? _reverseBeep;
+        List<(AudioClip Idle, AudioClip? Moving)>? _trafficEngines;
         bool _disposed;
 
         internal PuppetAudioLibrary(ContentSession? content = null)
@@ -69,6 +70,11 @@ namespace PBSLoaderCommonMultiplayer.Client
                 set.UsesRealEngine = set.EngineIdle != null;
             }
 
+            if (set.EngineIdle == null && TrafficBusEngine(vehicleId) is { } traffic)
+            {
+                set.EngineIdle = traffic.Idle;
+                set.EngineRev = traffic.Moving;
+            }
             set.EngineIdle ??= _fallbackEngine ??= BuildEngineLoop();
             set.Horn ??= _fallbackHorn ??= BuildBusHornLoop();
             set.Door ??= _fallbackDoorAir ??= BuildAirHiss("MP_PortaAr", 0.72f, 0.08f, 0.22f, 0.35f);
@@ -88,6 +94,66 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (ClassicBusSounds.FindLocal(installedRoot, vehicleId) is { } fromInstalled) return fromInstalled;
             }
             return ClassicBusSounds.FindLocal(Caminhos.ModsDeOnibus, vehicleId);
+        }
+
+        // Os clipes são do jogo (prefabs do tráfego) e não entram em OwnedClips: destruí-los tiraria o som dos ônibus AI.
+        internal int TrafficEngineCount => (_trafficEngines is { Count: > 0 } ? _trafficEngines : _trafficEngines = CollectTrafficBusEngines()).Count;
+
+        (AudioClip Idle, AudioClip? Moving)? TrafficBusEngine(string vehicleId)
+        {
+            if (_trafficEngines == null || _trafficEngines.Count == 0) _trafficEngines = CollectTrafficBusEngines();
+            int index = ClassicBusSounds.TrafficSoundIndex(vehicleId, _trafficEngines.Count);
+            return index < 0 ? null : _trafficEngines[index];
+        }
+
+        static List<(AudioClip Idle, AudioClip? Moving)> CollectTrafficBusEngines()
+        {
+            var engines = new List<(AudioClip, AudioClip?)>();
+            try
+            {
+                Il2Cpp.MEPAI_BusesSlots? slots = Il2Cpp.MEPAI_BusesSlots.instance;
+                if (slots == null || slots.WasCollected || slots.prefabsBusesRight == null) return engines;
+                foreach (GameObject prefab in slots.prefabsBusesRight)
+                {
+                    if (prefab == null || prefab.WasCollected) continue;
+                    Il2Cpp.NovoAI_SegueWaypoint? ai = prefab.GetComponentInChildren<Il2Cpp.NovoAI_SegueWaypoint>(true);
+                    AudioClip? idle = Alive(ai?.somParado) ?? Alive(ai?.componenteAudio?.clip) ?? FirstLoopingClip(prefab);
+                    if (idle == null) continue;
+                    engines.Add((idle, Alive(ai?.somAndando)));
+                }
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                MelonLoader.MelonLogger.Warning($"[Multiplayer] som dos ônibus do tráfego: {e.GetType().Name}: {e.Message}");
+            }
+            return engines;
+        }
+
+        static AudioClip? Alive(AudioClip? clip) => clip != null && !clip.WasCollected ? clip : null;
+
+        static AudioClip? FirstLoopingClip(GameObject prefab)
+        {
+            foreach (AudioSource source in prefab.GetComponentsInChildren<AudioSource>(true))
+                if (source != null && !source.WasCollected && source.loop && Alive(source.clip) is { } clip) return clip;
+            return null;
+        }
+
+        internal static string DescribeTrafficBusAudio()
+        {
+            Il2Cpp.MEPAI_BusesSlots? slots = Il2Cpp.MEPAI_BusesSlots.instance;
+            if (slots == null || slots.WasCollected || slots.prefabsBusesRight == null) return "sem MEPAI_BusesSlots";
+            var parts = new List<string>();
+            foreach (GameObject prefab in slots.prefabsBusesRight)
+            {
+                if (prefab == null || prefab.WasCollected) continue;
+                Il2Cpp.NovoAI_SegueWaypoint? ai = prefab.GetComponentInChildren<Il2Cpp.NovoAI_SegueWaypoint>(true);
+                var sources = new List<string>();
+                foreach (AudioSource source in prefab.GetComponentsInChildren<AudioSource>(true))
+                    sources.Add($"{source.name}:{Alive(source.clip)?.name ?? "-"}{(source.loop ? " (loop)" : "")}");
+                parts.Add($"{prefab.name}: IA {(ai != null)}, parado {Alive(ai?.somParado)?.name ?? "-"}, andando {Alive(ai?.somAndando)?.name ?? "-"}, "
+                    + $"aleatório {ai?.podeRandomizarAudio}, fontes [{string.Join(", ", sources)}]");
+            }
+            return string.Join(" | ", parts);
         }
 
         static AudioClip? LoadOwned(VehicleSoundSet set, string? path)
@@ -218,6 +284,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 set.OwnedClips.Clear();
             }
             _byVehicle.Clear();
+            _trafficEngines = null;
             Destroy(ref _fallbackEngine);
             Destroy(ref _fallbackHorn);
             Destroy(ref _fallbackDoorAir);

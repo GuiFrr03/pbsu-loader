@@ -26,6 +26,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly VisualSkinLibrary _skins;
         readonly VisualSignLibrary _signs;
         readonly PuppetAudioLibrary _audio;
+
+        internal PuppetAudioLibrary Audio => _audio;
         readonly FrameBudgetQueue _work;
         readonly bool _p2pNoLod;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
