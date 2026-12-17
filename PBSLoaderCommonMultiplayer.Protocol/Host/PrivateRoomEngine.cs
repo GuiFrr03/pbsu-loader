@@ -228,7 +228,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                         HandleChangeVehicle(slot, ChangeVehicle.Decode(packet));
                         break;
                     case MessageType.SetSign:
-                        HandleSetSign(slot, SetSign.Decode(packet));
+                        HandleSetSign(slot, SetSign.Decode(packet), nowMs);
                         break;
                     case MessageType.VisualOffer:
                         HandleVisualOffer(slot, VisualOffer.Decode(packet));
@@ -404,10 +404,12 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             BroadcastExcept(slot.PeerId, new VehicleChanged(slot.PlayerId, slot.Vehicle).Encode(), reliable: true);
         }
 
-        void HandleSetSign(Slot slot, SetSign sign)
+        void HandleSetSign(Slot slot, SetSign sign, long nowMs)
         {
             if (!TextRules.IsValidSign(sign.Text)) return;
             slot.Sign = sign.Text;
+            if (slot.SignPackage != null && !string.Equals(slot.SignPackage.Sign, slot.Sign, StringComparison.OrdinalIgnoreCase))
+                WithdrawSignPackage(slot, nowMs);
             BroadcastExcept(slot.PeerId, new SignChanged(slot.PlayerId, slot.Sign).Encode(), reliable: true);
         }
 
@@ -465,6 +467,38 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             BroadcastExcept(slot.PeerId, slot.SignPackage.Encode(), reliable: true);
         }
 
+        // O cliente para de servir o pacote antigo ao trocar de letreiro; quem já esperava por ele passa para outro
+        // jogador que ofereça o mesmo pacote.
+        void WithdrawSignPackage(Slot slot, long nowMs)
+        {
+            string hex = slot.SignShaHex!;
+            slot.SignPackage = null;
+            slot.SignShaHex = null;
+            if (_incomingVisuals.TryGetValue(hex, out IncomingVisual? incoming) && incoming.SourcePeerId == slot.PeerId)
+            {
+                _incomingVisuals.Remove(hex);
+                if (_waitingForVisual.ContainsKey(hex) && FindVisualOwner(hex, exceptPeerId: slot.PeerId) is { } other)
+                    StartIncomingVisual(hex, incoming.ShaBytes, other, nowMs);
+            }
+            PruneUnusedVisuals();
+        }
+
+        Slot? FindVisualOwner(string hex, int exceptPeerId) =>
+            _slots.Values.FirstOrDefault(s => s.Joined && s.PeerId != exceptPeerId && OfferedBytes(s, hex) > 0);
+
+        void StartIncomingVisual(string hex, byte[] shaBytes, Slot owner, long nowMs)
+        {
+            _incomingVisuals[hex] = new IncomingVisual
+            {
+                SourcePeerId = owner.PeerId,
+                ShaBytes = (byte[])shaBytes.Clone(),
+                Buffer = new byte[OfferedBytes(owner, hex)],
+                NextOffset = 0,
+                LastActivityMs = nowMs,
+            };
+            _transport.Send(owner.PeerId, new VisualRequest(shaBytes).Encode(), reliable: true);
+        }
+
         static uint OfferedBytes(Slot slot, string hex)
         {
             if (string.Equals(slot.VisualShaHex, hex, StringComparison.OrdinalIgnoreCase)) return slot.VisualTotalBytes;
@@ -482,9 +516,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             }
 
             // Encontra um jogador que anunciou este visual e pede a ele uma única vez.
-            Slot? owner = _slots.Values.FirstOrDefault(s => s.Joined && s.PeerId != requester.PeerId && OfferedBytes(s, hex) > 0);
+            Slot? owner = FindVisualOwner(hex, exceptPeerId: requester.PeerId);
             if (owner == null) return;
-            uint totalBytes = OfferedBytes(owner, hex);
 
             if (!_waitingForVisual.TryGetValue(hex, out HashSet<int>? waiters))
             {
@@ -493,18 +526,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             }
             waiters.Add(requester.PeerId);
 
-            if (!_incomingVisuals.ContainsKey(hex))
-            {
-                _incomingVisuals[hex] = new IncomingVisual
-                {
-                    SourcePeerId = owner.PeerId,
-                    ShaBytes = (byte[])request.VisualSha256.Clone(),
-                    Buffer = new byte[totalBytes],
-                    NextOffset = 0,
-                    LastActivityMs = nowMs,
-                };
-                _transport.Send(owner.PeerId, new VisualRequest(request.VisualSha256).Encode(), reliable: true);
-            }
+            if (!_incomingVisuals.ContainsKey(hex)) StartIncomingVisual(hex, request.VisualSha256, owner, nowMs);
         }
 
         void HandleVisualChunk(Slot sender, VisualChunk chunk, long nowMs)

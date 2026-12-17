@@ -341,6 +341,71 @@ namespace PBSLoaderCommonMultiplayer.Tests.Host
         }
 
         [Fact]
+        public void ChangingSignWithdrawsTheOldPackageAndHandsTheTransferToAnotherOwner()
+        {
+            var transport = new FakeHostTransport();
+            using ServerIdentity identity = ServerIdentity.Create();
+            var engine = new PrivateRoomEngine(transport, identity,
+                new PrivateRoomConfig("Sala", "Mapa", MaxPlayers: 5, Password: "", SnapshotRateHz: 20), nowMs: 1000);
+            JoinPeer(engine, transport, peerId: 10, "Dono", "", new VehicleChoice("a.ini", "s.txt", 1), 1100);
+            JoinPeer(engine, transport, peerId: 20, "Outro dono", "", new VehicleChoice("b.ini", "s.txt", 1), 1150);
+            JoinPeer(engine, transport, peerId: 30, "Amigo", "", new VehicleChoice("c.ini", "s.txt", 1), 1200);
+
+            byte[] package = SignPackage.Pack(new Dictionary<string, byte[]> { ["1.png"] = new byte[VisualChunk.MaxChunkBytes + 100] })!;
+            byte[] sha = SHA256.HashData(package);
+            engine.OnPacket(10, new SignOffer(0, "Linha 1", sha, (uint)package.Length).Encode(), 1300);
+            engine.OnPacket(20, new SignOffer(0, "Linha 1", sha, (uint)package.Length).Encode(), 1310);
+            engine.OnPacket(30, new VisualRequest(sha).Encode(), 1400);
+            Assert.Single(transport.OfType(10, MessageType.VisualRequest));
+            engine.OnPacket(10, new VisualChunk(sha, 0, (uint)package.Length, package.AsSpan(0, VisualChunk.MaxChunkBytes).ToArray()).Encode(), 1450);
+            transport.ClearSent();
+
+            engine.OnPacket(10, new SetSign("linha 1").Encode(), 1480);
+            Assert.Empty(transport.OfType(20, MessageType.VisualRequest));
+
+            engine.OnPacket(10, new SetSign("Linha 2").Encode(), 1500);
+            Assert.Single(transport.OfType(20, MessageType.VisualRequest));
+            for (uint offset = 0; offset < package.Length; offset += VisualChunk.MaxChunkBytes)
+            {
+                int length = (int)Math.Min(VisualChunk.MaxChunkBytes, package.Length - offset);
+                engine.OnPacket(20, new VisualChunk(sha, offset, (uint)package.Length, package.AsSpan((int)offset, length).ToArray()).Encode(), 1550);
+            }
+            for (int t = 0; t < 4; t++) engine.Tick(1600 + t * 50);
+            Assert.Equal(package, transport.OfType(30, MessageType.VisualChunk).SelectMany(c => VisualChunk.Decode(c).Data).ToArray());
+
+            engine.OnPacket(20, new SetSign("Linha 3").Encode(), 1800);
+            Assert.Equal(0, engine.CachedVisualCount);
+            transport.ClearSent();
+            JoinPeer(engine, transport, peerId: 40, "Novo", "", new VehicleChoice("d.ini", "s.txt", 1), 1900);
+            Assert.Empty(transport.OfType(40, MessageType.SignOffer));
+        }
+
+        [Fact]
+        public void WithdrawnPackageWithoutAnotherOwnerStopsTheTransfer()
+        {
+            var transport = new FakeHostTransport();
+            using ServerIdentity identity = ServerIdentity.Create();
+            var engine = new PrivateRoomEngine(transport, identity,
+                new PrivateRoomConfig("Sala", "Mapa", MaxPlayers: 4, Password: "", SnapshotRateHz: 20), nowMs: 1000);
+            JoinPeer(engine, transport, peerId: 10, "Dono", "", new VehicleChoice("a.ini", "s.txt", 1), 1100);
+            JoinPeer(engine, transport, peerId: 30, "Amigo", "", new VehicleChoice("c.ini", "s.txt", 1), 1200);
+
+            byte[] package = SignPackage.Pack(new Dictionary<string, byte[]> { ["1.png"] = new byte[VisualChunk.MaxChunkBytes + 100] })!;
+            byte[] sha = SHA256.HashData(package);
+            engine.OnPacket(10, new SignOffer(0, "Linha 1", sha, (uint)package.Length).Encode(), 1300);
+            engine.OnPacket(30, new VisualRequest(sha).Encode(), 1400);
+            engine.OnPacket(10, new SetSign("").Encode(), 1500);
+            transport.ClearSent();
+
+            engine.OnPacket(10, new VisualChunk(sha, 0, (uint)package.Length, package.AsSpan(0, VisualChunk.MaxChunkBytes).ToArray()).Encode(), 1550);
+            for (int t = 0; t < 4; t++) engine.Tick(1600 + t * 50);
+            Assert.Empty(transport.OfType(30, MessageType.VisualChunk));
+
+            engine.OnPacket(30, new VisualRequest(sha).Encode(), 1800);
+            Assert.Empty(transport.OfType(10, MessageType.VisualRequest));
+        }
+
+        [Fact]
         public void WalkerStateRoundTripsAndRelaysAcrossPrivateRoomAndDedicatedSession()
         {
             // 1. Wire round-trip (ativo e inativo)

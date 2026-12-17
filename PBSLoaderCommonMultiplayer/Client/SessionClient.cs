@@ -65,6 +65,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _knownVehicles[p.Id] = (p.Vehicle.VehicleId, p.Vehicle.Skin);
             Roster.PlayerAdded += OnPlayerAdded;
             Roster.PlayerRemoved += OnPlayerRemoved;
+            Roster.PlayerSignChanged += OnPlayerSignChanged;
             Roster.PlayerVehicleChanged += OnPlayerVehicleChanged;
             SpawnProtectionHooks.LocalRepositionRequested += OnLocalReposition;
             Sdk.QuadroTardio += OnLateFrame;
@@ -177,9 +178,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         void OnPlayerRemoved(RemotePlayer p)
         {
             _knownVehicles.Remove(p.Id);
+            _p2pSigns?.OnRemotePlayerRemoved(p.Id);
             MelonLogger.Msg($"[Multiplayer] {p.Name} ({p.Id}) saiu");
             FeedEvent?.Invoke($"{p.Name} saiu da sessão", FeedEventKind.Leave);
         }
+
+        void OnPlayerSignChanged(RemotePlayer p) => _p2pSigns?.OnRemoteSignChanged(p.Id, p.Sign);
 
         void OnPlayerVehicleChanged(RemotePlayer p)
         {
@@ -459,6 +463,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Puppets.Dispose();
             Roster.PlayerAdded -= OnPlayerAdded;
             Roster.PlayerRemoved -= OnPlayerRemoved;
+            Roster.PlayerSignChanged -= OnPlayerSignChanged;
             Roster.PlayerVehicleChanged -= OnPlayerVehicleChanged;
             Roster.Clear();
             _walkers.Dispose();

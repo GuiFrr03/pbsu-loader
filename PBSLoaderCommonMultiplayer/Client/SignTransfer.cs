@@ -35,6 +35,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly CancellationTokenSource _closed = new();
         readonly Dictionary<string, Download> _downloads = new(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> _receivedShaBySign = new(StringComparer.OrdinalIgnoreCase);
+        readonly SignOfferBook _offers = new();
         readonly List<(string Sign, string ShaHex, Task<Dictionary<string, byte[]>?> Task)> _unpacking = new();
 
         string _localSign = "";
@@ -72,6 +73,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             if (_disposed) return;
             string hex = Convert.ToHexString(offer.PackageSha256).ToLowerInvariant();
+            _offers.Record(offer.PlayerId, hex, offer.Sign);
             if (_receivedShaBySign.TryGetValue(offer.Sign, out string? known) && known == hex) return;
             if (_downloads.ContainsKey(hex) || _unpacking.Any(u => u.ShaHex == hex)) return;
             if (_downloads.Count >= MaxConcurrentDownloads || _signs.HasLocalSign(offer.Sign)) return;
@@ -87,6 +89,23 @@ namespace PBSLoaderCommonMultiplayer.Client
             MelonLogger.Msg($"[Multiplayer] P2P: pedindo letreiro \"{offer.Sign}\" ({offer.TotalBytes / 1024} KB)");
         }
 
+        internal void OnRemoteSignChanged(ushort playerId, string sign)
+        {
+            if (!_disposed) DropOrphanedDownload(_offers.SignChanged(playerId, sign));
+        }
+
+        internal void OnRemotePlayerRemoved(ushort playerId)
+        {
+            if (!_disposed) DropOrphanedDownload(_offers.Forget(playerId));
+        }
+
+        // Sem ninguém oferecendo o pacote, nenhum bloco chega mais; a vaga volta antes do prazo de DownloadTimeoutMs.
+        void DropOrphanedDownload(string? hex)
+        {
+            if (hex == null || !_downloads.Remove(hex, out Download? download)) return;
+            MelonLogger.Msg($"[Multiplayer] P2P: letreiro \"{download.Sign}\" não é mais oferecido; download largado");
+        }
+
         internal void HandleRequest(VisualRequest request)
         {
             if (_disposed || _localPackage == null || _localSha == null) return;
@@ -100,6 +119,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_disposed) return;
             string hex = Convert.ToHexString(chunk.VisualSha256).ToLowerInvariant();
             if (!_downloads.TryGetValue(hex, out Download? download)) return;
+            // O host recomeça do zero quando passa o envio para outro jogador que tem o mesmo pacote.
+            if (chunk.Offset == 0) download.NextOffset = 0;
             if (chunk.TotalBytes != download.Buffer.Length || chunk.Offset != download.NextOffset)
             {
                 _downloads.Remove(hex);
@@ -192,6 +213,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _closed.Cancel();
             _downloads.Clear();
             _unpacking.Clear();
+            _offers.Clear();
             _localPackage = null;
             _localSha = null;
         }
