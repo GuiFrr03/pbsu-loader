@@ -10,7 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <Version>0.10.0</Version>
+    <Version>0.10.1</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -44,7 +44,7 @@
 
   <!-- O MelonLoader carrega de UserLibs as bibliotecas dos mods; a pasta Mods é só para mods. -->
   <Target Name="InstallDependenciesIntoGame" AfterTargets="Build" Condition="'$(Instalar)' == 'true' And Exists('$(GameDir)\UserLibs')">
-    <Copy SourceFiles="$(OutDir)PBSLoaderCommonMultiplayer.Protocol.dll;$(OutDir)LiteNetLib.dll" DestinationFolder="$(GameDir)\UserLibs" ContinueOnError="true" />
+    <Copy SourceFiles="$(OutDir)PBSLoaderCommonMultiplayer.Protocol.dll;$(OutDir)LiteNetLib.dll;$(OutDir)StbImageSharp.dll" DestinationFolder="$(GameDir)\UserLibs" ContinueOnError="true" />
   </Target>
 
 </Project>

@@ -9,7 +9,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
     /// </summary>
     public sealed class FrameBudgetQueue
     {
-        readonly List<Func<bool>> _jobs = new();
+        readonly List<(Func<bool> Job, string Label)> _jobs = new();
         readonly Func<long> _clockTicks;
         readonly long _ticksPerMillisecond;
         readonly Action<Func<bool>, Exception> _failed;
@@ -29,10 +29,24 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         /// <summary>Maior tempo gasto num <see cref="Run"/>, em ms.</summary>
         public double WorstRunMs { get; private set; }
 
-        public void Add(Func<bool> job) => _jobs.Add(job);
+        /// <summary>
+        /// Um passo sozinho não pode ser cortado pelo orçamento: o que passar deste limite vai para <see cref="SlowStep"/>
+        /// com o rótulo do trabalho, para o log apontar qual peça travou o quadro.
+        /// </summary>
+        public double SlowStepMs { get; set; } = double.PositiveInfinity;
+
+        public event Action<string, double>? SlowStep;
+
+        public void Add(Func<bool> job, string label = "") => _jobs.Add((job, label));
 
         /// <summary>Tira o trabalho da fila sem rodar o resto; false se ele não estava nela.</summary>
-        public bool Remove(Func<bool> job) => _jobs.Remove(job);
+        public bool Remove(Func<bool> job)
+        {
+            int index = _jobs.FindIndex(j => j.Job == job);
+            if (index < 0) return false;
+            _jobs.RemoveAt(index);
+            return true;
+        }
 
         /// <summary>
         /// Roda ao menos um passo, para a fila sempre andar, e continua enquanto o tempo gasto for menor que
@@ -45,8 +59,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             int steps = 0;
             while (_jobs.Count > 0 && (steps == 0 || _clockTicks() - start < budget))
             {
-                Func<bool> job = _jobs[0];
+                (Func<bool> job, string label) = _jobs[0];
                 steps++;
+                long stepStart = _clockTicks();
                 bool more;
                 try
                 {
@@ -54,14 +69,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
                 }
                 catch (Exception e) when (e is not OutOfMemoryException)
                 {
-                    _jobs.Remove(job);
+                    Remove(job);
                     _failed(job, e);
                     continue;
                 }
-                if (!more) _jobs.Remove(job);
+                ReportIfSlow(label, stepStart);
+                if (!more) Remove(job);
             }
             WorstRunMs = Math.Max(WorstRunMs, (_clockTicks() - start) / (double)_ticksPerMillisecond);
             return steps;
+        }
+
+        void ReportIfSlow(string label, long stepStart)
+        {
+            double ms = (_clockTicks() - stepStart) / (double)_ticksPerMillisecond;
+            if (ms > SlowStepMs) SlowStep?.Invoke(label.Length > 0 ? label : "sem rótulo", ms);
         }
     }
 }

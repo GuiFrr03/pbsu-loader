@@ -35,13 +35,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal int ActiveUsers { get; set; }
         internal Dictionary<string, Texture2D>? Textures { get; set; }
         internal List<Texture2D> Owned { get; } = new();
-        internal Task<Dictionary<string, byte[]>?>? Fetch { get; set; }
+        internal Task<Dictionary<string, PreparedImage>?>? Fetch { get; set; }
     }
 
     /// <summary>
     /// Carrega sob demanda as texturas de pintura (<c>skin001</c>..) escolhidas pelos outros jogadores: usa a pasta local do
-    /// ônibus quando ele já está instalado, ou baixa do servidor só o <c>.txt</c> e as imagens da pintura. A decodificação em
-    /// <see cref="Texture2D"/> roda na <see cref="FrameBudgetQueue"/> (uma textura por passo) para não travar quadros.
+    /// ônibus quando ele já está instalado, ou baixa do servidor só o <c>.txt</c> e as imagens da pintura. A decodificação e
+    /// os mips saem numa thread de trabalho; a <see cref="FrameBudgetQueue"/> só envia cada textura pronta à placa de vídeo.
     /// </summary>
     internal sealed class VisualSkinLibrary : IDisposable
     {
@@ -49,6 +49,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         const int MaxAttempts = 3;
         const long RetryDelayMs = 30_000;
         const long IdleUnloadMs = 30_000;
+        // Pinturas de 3513×2048 chegam a ocupar ~40 MB com mips em RGBA32 e levam vários ms só para subir à placa.
+        const int MaxTextureSide = 2048;
 
         readonly ContentSession? _content;
         readonly string _cacheRoot;
@@ -135,14 +137,14 @@ namespace PBSLoaderCommonMultiplayer.Client
                     ?? await VehicleSkin.GetAsync(client, vehicle, skinName, cacheDir, stagingDir, token).ConfigureAwait(false);
                 if (files == null || files.Count == 0) return null;
 
-                var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                var images = new Dictionary<string, PreparedImage>(StringComparer.OrdinalIgnoreCase);
                 foreach (KeyValuePair<string, string> pair in files)
                 {
                     token.ThrowIfCancellationRequested();
                     if (!File.Exists(pair.Value) || new FileInfo(pair.Value).Length > VehicleSkin.MaxImageBytes) continue;
                     byte[] bytes = await File.ReadAllBytesAsync(pair.Value, token).ConfigureAwait(false);
                     if (!VehicleSkin.HasAcceptableSize(bytes)) continue;
-                    images[pair.Key] = bytes;
+                    if (PreparedImage.Prepare(bytes, MaxTextureSide) is { } image) images[pair.Key] = image;
                 }
                 return images.Count > 0 ? images : null;
             }, token);
@@ -150,12 +152,12 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         void Finish(SkinEntry entry, long nowMs)
         {
-            Task<Dictionary<string, byte[]>?> fetch = entry.Fetch!;
+            Task<Dictionary<string, PreparedImage>?> fetch = entry.Fetch!;
             entry.Fetch = null;
             if (fetch.Status == TaskStatus.RanToCompletion)
             {
                 entry.Attempts = 0;
-                Dictionary<string, byte[]>? images = fetch.Result;
+                Dictionary<string, PreparedImage>? images = fetch.Result;
                 if (images == null || images.Count == 0)
                 {
                     entry.State = SkinState.Unavailable;
@@ -172,10 +174,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             MelonLogger.Warning($"[Multiplayer] pintura \"{entry.SkinName}\" de {entry.Vehicle?.Id}: {error?.GetType().Name}: {error?.Message}");
         }
 
-        void EnqueueBuild(SkinEntry entry, Dictionary<string, byte[]> images)
+        void EnqueueBuild(SkinEntry entry, Dictionary<string, PreparedImage> images)
         {
             entry.State = SkinState.Building;
-            List<KeyValuePair<string, byte[]>> pending = images.ToList();
+            List<KeyValuePair<string, PreparedImage>> pending = images.ToList();
             var built = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
             int next = 0;
             _work.Add(() =>
@@ -183,7 +185,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (_disposed) return false;
                 if (next < pending.Count)
                 {
-                    KeyValuePair<string, byte[]> item = pending[next++];
+                    KeyValuePair<string, PreparedImage> item = pending[next++];
                     Texture2D? texture = BuildTexture(entry, item.Value);
                     if (texture != null) built[item.Key] = texture;
                     if (next < pending.Count) return true;
@@ -198,17 +200,15 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (built.Count > 0)
                     MelonLogger.Msg($"[Multiplayer] pintura \"{entry.SkinName}\" de {entry.Vehicle?.Id} pronta ({built.Count} textura(s))");
                 return false;
-            });
+            }, "pintura");
         }
 
-        Texture2D? BuildTexture(SkinEntry entry, byte[] bytes)
+        // Sem Compress(true): pinturas reais podem ter largura que não é múltiplo de 4 (ex.: 3513×2048).
+        Texture2D? BuildTexture(SkinEntry entry, PreparedImage image)
         {
-            // Sem Compress(true): pinturas reais podem ter largura que não é múltiplo de 4 (ex.: 3513×2048).
-            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true);
-            texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
-            if (!ImageConversion.LoadImage(texture, bytes, true))
+            Texture2D? texture = image.CreateTexture();
+            if (texture == null)
             {
-                UnityEngine.Object.Destroy(texture);
                 MelonLogger.Warning($"[Multiplayer] falha ao decodificar textura da pintura \"{entry.SkinName}\" de {entry.Vehicle?.Id}");
                 return null;
             }

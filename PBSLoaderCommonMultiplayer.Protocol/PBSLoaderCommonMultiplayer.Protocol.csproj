@@ -16,6 +16,11 @@
     <Version>0.1.0</Version>
   </PropertyGroup>
 
+  <!-- Decodifica pinturas e letreiros fora da thread principal do jogo; mesma versão fixada no servidor. -->
+  <ItemGroup>
+    <PackageReference Include="StbImageSharp" Version="[2.30.16]" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="PBSLoaderCommonMultiplayer.Tests" />
   </ItemGroup>

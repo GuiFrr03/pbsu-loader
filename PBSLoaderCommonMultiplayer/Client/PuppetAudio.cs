@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
@@ -23,6 +24,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal AudioClip? Brake;
         internal bool UsesRealEngine;
         internal List<AudioClip> OwnedClips { get; } = new();
+        // Clipes que o carregador do jogo ainda pode estar preenchendo numa thread dele.
+        internal List<AudioClip> BackgroundClips { get; } = new();
     }
 
     /// <summary>
@@ -33,9 +36,15 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class PuppetAudioLibrary : IDisposable
     {
         const int SampleRate = 22050;
+        const float SoundLoadTimeoutSeconds = 15f;
 
         readonly ContentSession? _content;
         readonly Dictionary<string, VehicleSoundSet> _byVehicle = new(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, Task<BusSoundFiles?>> _searching = new(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, (VehicleSoundSet Set, float Since)> _loading = new(StringComparer.OrdinalIgnoreCase);
+        // Destruir um clipe que o carregador ainda preenche quebraria a corrotina dele: esses esperam aqui até terminar.
+        readonly List<AudioClip> _releasedWhileLoading = new();
+        static bool _loggedSyncAudio;
         AudioClip? _fallbackEngine;
         AudioClip? _fallbackHorn;
         AudioClip? _fallbackDoorAir;
@@ -53,13 +62,31 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal AudioClip? ReverseBeep => _disposed ? null : _reverseBeep ??= BuildReverseBeep();
 
-        internal VehicleSoundSet For(string vehicleId)
+        /// <summary>
+        /// Sons do modelo, ou null enquanto a pasta do mod é procurada numa thread de trabalho e enquanto o carregador do
+        /// jogo decodifica os clipes em segundo plano. Chamar de novo nos quadros seguintes.
+        /// </summary>
+        internal VehicleSoundSet? For(string vehicleId)
         {
             if (_disposed) return new VehicleSoundSet();
             if (_byVehicle.TryGetValue(vehicleId, out VehicleSoundSet? existing)) return existing;
+            if (_loading.TryGetValue(vehicleId, out (VehicleSoundSet Set, float Since) loading))
+            {
+                if (loading.Set.BackgroundClips.Any(IsPending) && Time.unscaledTime - loading.Since < SoundLoadTimeoutSeconds) return null;
+                _loading.Remove(vehicleId);
+                return Complete(vehicleId, loading.Set);
+            }
+
+            if (!_searching.TryGetValue(vehicleId, out Task<BusSoundFiles?>? search))
+            {
+                _searching[vehicleId] = StartSoundSearch(vehicleId);
+                return null;
+            }
+            if (!search.IsCompleted) return null;
+            _searching.Remove(vehicleId);
 
             var set = new VehicleSoundSet();
-            BusSoundFiles? local = FindBusSounds(vehicleId);
+            BusSoundFiles? local = search.Status == TaskStatus.RanToCompletion ? search.Result : null;
             if (local != null)
             {
                 set.EngineIdle = LoadOwned(set, local.EngineIdle);
@@ -67,8 +94,24 @@ namespace PBSLoaderCommonMultiplayer.Client
                 set.Horn = LoadOwned(set, local.Horn);
                 set.Door = LoadOwned(set, local.Door);
                 set.Brake = LoadOwned(set, local.Brake);
-                set.UsesRealEngine = set.EngineIdle != null;
             }
+            if (set.BackgroundClips.Count > 0)
+            {
+                _loading[vehicleId] = (set, Time.unscaledTime);
+                return null;
+            }
+            return Complete(vehicleId, set);
+        }
+
+        // Clipe que falhou na decodificação sai do conjunto para cair no som do tráfego ou no procedural, como antes.
+        VehicleSoundSet Complete(string vehicleId, VehicleSoundSet set)
+        {
+            set.EngineIdle = Usable(set, set.EngineIdle);
+            set.EngineRev = Usable(set, set.EngineRev);
+            set.Horn = Usable(set, set.Horn);
+            set.Door = Usable(set, set.Door);
+            set.Brake = Usable(set, set.Brake);
+            set.UsesRealEngine = set.EngineIdle != null;
 
             if (set.EngineIdle == null && TrafficBusEngine(vehicleId) is { } traffic)
             {
@@ -84,16 +127,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             return set;
         }
 
-        BusSoundFiles? FindBusSounds(string vehicleId)
+        // Só os caminhos são resolvidos aqui; a leitura do .ini e dos sounds1 vai para a thread de trabalho.
+        Task<BusSoundFiles?> StartSoundSearch(string vehicleId)
         {
-            if (string.IsNullOrWhiteSpace(vehicleId)) return null;
+            if (string.IsNullOrWhiteSpace(vehicleId)) return Task.FromResult<BusSoundFiles?>(null);
             CatalogVehicle? vehicle = _content?.Catalog?.Vehicles.FirstOrDefault(v => v.Id == vehicleId);
-            if (_content != null && vehicle != null)
-            {
-                string installedRoot = _content.ItemRoot(ContentKind.Bus, vehicle.Folder);
-                if (ClassicBusSounds.FindLocal(installedRoot, vehicleId) is { } fromInstalled) return fromInstalled;
-            }
-            return ClassicBusSounds.FindLocal(Caminhos.ModsDeOnibus, vehicleId);
+            string? installedRoot = _content != null && vehicle != null ? _content.ItemRoot(ContentKind.Bus, vehicle.Folder) : null;
+            string localModsRoot = Caminhos.ModsDeOnibus;
+            return Task.Run(() =>
+                (installedRoot != null ? ClassicBusSounds.FindLocal(installedRoot, vehicleId) : null)
+                ?? ClassicBusSounds.FindLocal(localModsRoot, vehicleId));
         }
 
         // Os clipes são do jogo (prefabs do tráfego) e não entram em OwnedClips: destruí-los tiraria o som dos ônibus AI.
@@ -159,24 +202,109 @@ namespace PBSLoaderCommonMultiplayer.Client
         static AudioClip? LoadOwned(VehicleSoundSet set, string? path)
         {
             if (string.IsNullOrEmpty(path)) return null;
-            AudioClip? clip = Carregar.Som(path);
-            if (clip != null) set.OwnedClips.Add(clip);
+            AudioClip? clip = LoadInBackground(path, out bool background);
+            if (clip == null) return null;
+            set.OwnedClips.Add(clip);
+            if (background) set.BackgroundClips.Add(clip);
             return clip;
+        }
+
+        AudioClip? Usable(VehicleSoundSet set, AudioClip? clip)
+        {
+            if (clip == null) return null;
+            if (!clip.WasCollected && LoadState(clip) != AudioDataLoadState.Failed) return clip;
+            set.OwnedClips.Remove(clip);
+            set.BackgroundClips.Remove(clip);
+            Release(clip);
+            return null;
+        }
+
+        static AudioDataLoadState LoadState(AudioClip clip)
+        {
+            try
+            {
+                return Il2CppRuntimeAudioClipLoader.Manager.GetAudioClipLoadState(clip);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                return clip.loadState;
+            }
+        }
+
+        // Antes de a thread do carregador começar, o estado ainda é Unloaded.
+        static bool IsPending(AudioClip clip) =>
+            clip != null && !clip.WasCollected && LoadState(clip) is AudioDataLoadState.Loading or AudioDataLoadState.Unloaded;
+
+        void Release(AudioClip clip)
+        {
+            if (clip == null || clip.WasCollected) return;
+            if (IsPending(clip)) _releasedWhileLoading.Add(clip);
+            else UnityEngine.Object.Destroy(clip);
+        }
+
+        void ReleaseAll(VehicleSoundSet set)
+        {
+            foreach (AudioClip clip in set.OwnedClips)
+                if (set.BackgroundClips.Contains(clip)) Release(clip);
+                else if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
+            set.OwnedClips.Clear();
+            set.BackgroundClips.Clear();
+        }
+
+        /// <summary>Destrói os clipes soltos durante o carregamento que já terminaram de carregar.</summary>
+        internal void Tick()
+        {
+            for (int i = _releasedWhileLoading.Count - 1; i >= 0; i--)
+            {
+                AudioClip clip = _releasedWhileLoading[i];
+                if (clip != null && !clip.WasCollected && IsPending(clip)) continue;
+                if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
+                _releasedWhileLoading.RemoveAt(i);
+            }
+        }
+
+        // O Carregar.Som passa pelo MepUtils.CarregaSom, que decodifica o .ogg inteiro na thread principal. O mesmo
+        // carregador em segundo plano é o que o rádio do jogo usa; o clipe toca em silêncio até os dados chegarem.
+        static AudioClip? LoadInBackground(string path, out bool background)
+        {
+            background = false;
+            try
+            {
+                AudioClip? clip = Il2CppRuntimeAudioClipLoader.Manager.Load(path, false, true, false);
+                if (clip != null && !clip.WasCollected)
+                {
+                    clip.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+                    background = true;
+                    return clip;
+                }
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                if (!_loggedSyncAudio)
+                {
+                    _loggedSyncAudio = true;
+                    MelonLoader.MelonLogger.Warning($"[Multiplayer] som carregado na thread principal ({e.GetType().Name}: {e.Message})");
+                }
+            }
+            return Carregar.Som(path);
         }
 
         /// <summary>Libera os clipes carregados de disco de ônibus que não estão mais sendo usados por nenhum jogador remoto.</summary>
         internal void PruneUnused(HashSet<string> activeVehicleIds)
         {
-            var stale = new List<string>();
-            foreach (KeyValuePair<string, VehicleSoundSet> pair in _byVehicle)
+            foreach (string key in _byVehicle.Keys.Where(k => !activeVehicleIds.Contains(k)).ToList())
             {
-                if (activeVehicleIds.Contains(pair.Key)) continue;
-                foreach (AudioClip clip in pair.Value.OwnedClips)
-                    if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
-                pair.Value.OwnedClips.Clear();
-                stale.Add(pair.Key);
+                ReleaseAll(_byVehicle[key]);
+                _byVehicle.Remove(key);
             }
-            foreach (string key in stale) _byVehicle.Remove(key);
+            foreach (string key in _loading.Keys.Where(k => !activeVehicleIds.Contains(k)).ToList())
+            {
+                ReleaseAll(_loading[key].Set);
+                _loading.Remove(key);
+            }
+            foreach (string key in _searching.Keys.Where(k => !activeVehicleIds.Contains(k)).ToList())
+                _searching.Remove(key);
+            Tick();
         }
 
         static AudioClip BuildEngineLoop()
@@ -277,13 +405,14 @@ namespace PBSLoaderCommonMultiplayer.Client
         public void Dispose()
         {
             _disposed = true;
-            foreach (VehicleSoundSet set in _byVehicle.Values)
-            {
-                foreach (AudioClip clip in set.OwnedClips)
-                    if (clip != null && !clip.WasCollected) UnityEngine.Object.Destroy(clip);
-                set.OwnedClips.Clear();
-            }
+            foreach (VehicleSoundSet set in _byVehicle.Values) ReleaseAll(set);
+            foreach ((VehicleSoundSet set, _) in _loading.Values) ReleaseAll(set);
             _byVehicle.Clear();
+            _loading.Clear();
+            _searching.Clear();
+            // Os que ainda carregam ficam para trás, perdidos até o jogo fechar, em vez de quebrar o carregador do jogo.
+            Tick();
+            _releasedWhileLoading.Clear();
             _trafficEngines = null;
             Destroy(ref _fallbackEngine);
             Destroy(ref _fallbackHorn);
@@ -454,6 +583,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         void EnsureSources()
         {
             _sounds ??= _library.For(_vehicleId);
+            if (_sounds == null) return;
+            bool missingSource = (_engineSource == null && _sounds.EngineIdle != null)
+                || (_engineRevSource == null && _sounds.EngineRev != null)
+                || (_hornSource == null && _sounds.Horn != null)
+                || _fxSource == null;
+            if (!missingSource) return;
             AudioMixerGroup? mixer = FindGameMixerGroup();
 
             if (_engineSource == null && _engineHost != null && !_engineHost.WasCollected && _sounds.EngineIdle is { } idleClip)

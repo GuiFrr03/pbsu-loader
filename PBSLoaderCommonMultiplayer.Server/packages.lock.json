@@ -21,7 +21,10 @@
         "contentHash": "Z8TmFcz6oeULVSVGDvbF1h+gnCoy/6NbWrlsQg9f2i+lzqXtUoU4+2RJIm8/s/14uSu0OqTv6JcSngTw3tlkTQ=="
       },
       "pbsloadercommonmultiplayer.protocol": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "StbImageSharp": "[2.30.16, 2.30.16]"
+        }
       }
     },
     "net8.0/win-x64": {}

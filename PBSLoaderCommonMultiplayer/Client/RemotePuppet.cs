@@ -353,7 +353,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 CompletePending(slot);
                 return false;
             };
-            _work.Add(slot.Job);
+            _work.Add(slot.Job, "peças do fantoche");
         }
 
         void CompletePending(ModelSlot slot)

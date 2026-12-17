@@ -145,7 +145,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 entry.Assets = null;
                 entry.State = VisualState.Failed;
-            }));
+            }), "visual P2P");
         }
 
         /// <summary>Marca uma entrada P2P como falha de carregamento.</summary>
@@ -242,7 +242,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 {
                     entry.Assets = null;
                     entry.State = VisualState.Failed;
-                }));
+                }), $"LOD{entry.Lod} montagem");
                 return;
             }
             Exception? error = fetch.Exception?.GetBaseException();

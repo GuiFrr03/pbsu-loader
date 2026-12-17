@@ -8,6 +8,11 @@
         "resolved": "2.1.5",
         "contentHash": "inIiisoxrbxLgTPeKDzkfdEVuQuITo/cCdZYrNs0iUNTlg1AnnTi2orYqHL5Dqz0yo5qeOX5zvywh0RIUi675g=="
       },
+      "StbImageSharp": {
+        "type": "Transitive",
+        "resolved": "2.30.16",
+        "contentHash": "qg1i+NHihXVKLKYacGKrauhSQIGL31eBWcTC4Vc7jnGmBFj87LkRuCdXB5aDZisWMRnB6x2mcfwYXQxMWEG/lw=="
+      },
       "pbsloadercommoninterface": {
         "type": "Project",
         "dependencies": {
@@ -15,7 +20,10 @@
         }
       },
       "pbsloadercommonmultiplayer.protocol": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "StbImageSharp": "[2.30.16, 2.30.16]"
+        }
       },
       "pbsloadercommonutils": {
         "type": "Project"

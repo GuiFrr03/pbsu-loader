@@ -6,6 +6,13 @@ Cada componente tem versão e release próprios no GitHub, com a tag `<component
 
 - **Aviso de projeto da comunidade (`CommunityNoticeScreen`):** depois da abertura do jogo, uma tela cheia avisa que o PBSLoader é um projeto da comunidade feito por fãs, sem ligação ou afiliação com a MEP, e que não existe versão para celular. Embaixo ficam os grupos de suporte (Discord e Facebook). "Continuar", Enter ou Esc fecham; volta a cada vez que o jogo abre. Não aparece nos tours de inspeção.
 
+## PBSLoaderCommonMultiplayer 0.10.1 (2026-12-17)
+
+- **Menos travada quando alguém entra na sessão:** as pinturas e os letreiros dos outros jogadores são decodificados, reduzidos a no máximo 2048 px e ganham os mipmaps numa thread de trabalho (`TextureDecoder`, StbImageSharp); a thread principal só envia a textura pronta à placa de vídeo, direto da memória do .NET. Imagem que declara mais de 16,7 MP é ignorada; se a decodificação falhar, volta ao `LoadImage` do Unity.
+- **Som dos ônibus dos outros sem travar:** a procura dos arquivos de som do mod roda numa thread de trabalho e os clipes são decodificados em segundo plano pelo carregador do próprio jogo. Clipe com defeito cai no som do tráfego ou no procedural, como antes. A busca do mixer de áudio deixou de rodar a cada quadro.
+- **Log de desempenho mais preciso:** a linha `[Multiplayer] [Desempenho] passos lentos` diz qual trabalho passou de 8 ms (pintura, letreiro, montagem de LOD, criação do fantoche, pose e som, troca de LOD) e conta os quadros lentos em que os fantoches quase não gastaram tempo.
+- O zip passa a levar `UserLibs/StbImageSharp.dll`. Compatível com qualquer mp-servidor que aceite a 0.10.0 (protocolo sem mudança).
+
 ## PBSLoaderCommonMultiplayer 0.10.0 / mp-servidor 0.9.0 (2026-12-17)
 
 - **Carona no ônibus de outro jogador (ADR-MP10):** a pé, perto de um ônibus com a porta aberta, **F** pede carona e senta no banco livre mais próximo; **E** troca para o banco livre para onde se olha; **F** de novo desce. A câmera fica no banco, o seu ônibus fica parado e você volta a ele ao descer ou se o motorista sair. Quem dirige decide: opção "Aceitar caronas" (ligada) e "Tirar do ônibus" na lista de jogadores; quem foi tirado não sobe de novo naquele ônibus. Vale no servidor dedicado (mp-servidor 0.9.0) e nas Salas Privadas. Precisa do modo a pé da PBSLoaderCommonUtils; com o FreeWalk antigo instalado a carona fica indisponível.

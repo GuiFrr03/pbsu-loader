@@ -132,7 +132,10 @@
         }
       },
       "pbsloadercommonmultiplayer.protocol": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "StbImageSharp": "[2.30.16, 2.30.16]"
+        }
       }
     }
   }

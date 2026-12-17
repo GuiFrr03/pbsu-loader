@@ -19,6 +19,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     internal sealed class PuppetDirector : IDisposable
     {
         internal const double BudgetMs = 4.0;
+        const double SlowStepMs = 8.0;
 
         readonly RemoteRoster _roster;
         readonly MapAnchor _anchor;
@@ -42,6 +43,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly Stopwatch _frame = new();
         readonly List<(ushort Id, float? Distance, bool Visible)> _shadowInputs = new();
         readonly PuppetLoadReport _load = new();
+        readonly SlowWorkReport _slow = new();
+        double _lastTickMs;
         bool _skippedWork;
 
         internal PuppetDirector(RemoteRoster roster, RideRoster rides, MapAnchor anchor, ContentSession? content, string cacheRoot)
@@ -52,6 +55,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             _p2pNoLod = content == null;
             _work = new FrameBudgetQueue(Stopwatch.GetTimestamp, Stopwatch.Frequency, (_, e) =>
                 MelonLogger.Warning($"[Multiplayer] fantoche: {e.GetType().Name}: {e.Message}"));
+            _work.SlowStepMs = SlowStepMs;
+            _work.SlowStep += OnSlowStep;
             _library = new VisualLibrary(content, cacheRoot, _work);
             _skins = new VisualSkinLibrary(content, cacheRoot, _work);
             _signs = new VisualSignLibrary(content, _work);
@@ -158,9 +163,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void Tick(long nowMs, bool localProtected = false, RemoteWalkerManager? walkers = null)
         {
             _frame.Restart();
+            _slow.AddFrame(Time.unscaledTime, Time.unscaledDeltaTime * 1000.0, _lastTickMs);
             _library.Tick(nowMs);
             _skins.Tick(nowMs);
             _signs.Tick();
+            _audio.Tick();
             double tLib = _frame.Elapsed.TotalMilliseconds;
             double tApply = tLib;
             if (Sdk.Fase == Fase.Dirigindo && _anchor.SceneName.Length > 0)
@@ -171,7 +178,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _inputs.Clear();
                 foreach (RemotePuppet puppet in _puppets.Values)
                 {
+                    double poseStart = _frame.Elapsed.TotalMilliseconds;
                     puppet.UpdatePose(nowMs, time);
+                    NoteIfSlow("pose e som do fantoche", poseStart);
                     _ordered.Add(puppet);
                     _inputs.Add(new LodPlayerInput(
                         puppet.Player.Id,
@@ -203,7 +212,9 @@ namespace PBSLoaderCommonMultiplayer.Client
                         _signs.Request(puppet.Sign);
                     }
                     puppet.PassengerSeats = FreeSeatsOf(puppet.Player);
+                    double lodStart = _frame.Elapsed.TotalMilliseconds;
                     puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected, shadowed.Contains(i));
+                    NoteIfSlow("troca de LOD", lodStart);
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
             }
@@ -225,6 +236,16 @@ namespace PBSLoaderCommonMultiplayer.Client
                 WorstFrameDetail = $"lib={tLib:0.0} apply={tApply - tLib:0.0} fila={total - tApply:0.0}";
             }
             ReportLoad(total);
+            _lastTickMs = total;
+            if (_slow.TakeReport(Time.unscaledTime) is { } slowLine) MelonLogger.Msg("[Multiplayer] [Desempenho] " + slowLine);
+        }
+
+        void OnSlowStep(string label, double ms) => _slow.AddStep(Time.unscaledTime, label, ms);
+
+        void NoteIfSlow(string label, double startMs)
+        {
+            double ms = _frame.Elapsed.TotalMilliseconds - startMs;
+            if (ms > SlowStepMs) _slow.AddStep(Time.unscaledTime, label, ms);
         }
 
         // Em sala privada P2P não há LOD1/LOD2: cada ônibus remoto aparece direto em detalhe total (LOD0).
@@ -261,6 +282,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (!puppet.Lost) return;
                 puppet.Dispose();
             }
+            double createStart = _frame.Elapsed.TotalMilliseconds;
             string vehicleId = player.Vehicle.VehicleId;
             VisualEntry[] entries = _p2pNoLod
                 ? new[] { _library.ForP2p(player.Id, vehicleId), _library.For(vehicleId, 1), _library.For(vehicleId, 2) }
@@ -270,6 +292,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             var created = new RemotePuppet(player, entries, skin, sign, _audio, _anchor, _work);
             _puppets[player.Id] = created;
             if (LayoutOf(player) is { } layout) created.ApplyLayout(layout);
+            NoteIfSlow("criar fantoche", createStart);
         }
 
         void OnSignChanged(RemotePlayer player)
@@ -309,6 +332,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             _roster.PlayerRemoved -= Remove;
             _roster.PlayerVehicleChanged -= OnVehicleChanged;
             _roster.PlayerSignChanged -= OnSignChanged;
+            _work.SlowStep -= OnSlowStep;
             foreach (RemotePuppet puppet in _puppets.Values) puppet.Dispose();
             _puppets.Clear();
             _nameplates.Dispose();
