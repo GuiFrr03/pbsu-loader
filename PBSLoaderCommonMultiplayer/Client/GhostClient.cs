@@ -54,6 +54,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             _connection.Send(_pacer.Build(shifted, nowMs).Encode(), reliable: false);
         }
 
+        internal void AnnounceSign(string sign) => _connection.Send(new SetSign(sign).Encode(), reliable: true);
+
         void SendWalkerState()
         {
             if (WalkingAt is { } position)

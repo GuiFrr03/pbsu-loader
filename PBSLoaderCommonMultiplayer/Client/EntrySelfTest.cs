@@ -76,7 +76,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         void OpenVehicles()
         {
             Check(Flow.Content.Vehicles.Aberta, "tela de veículo aberta");
-            ContentRow? smallest = Flow.Content.VehicleRows().OrderBy(r => r.TotalBytes).FirstOrDefault();
+            ContentRow? smallest = Flow.Content.VehicleRows()
+                .OrderByDescending(r => Flow.Session?.State(r.ManifestSha256)?.Installed == true)
+                .ThenBy(r => r.TotalBytes)
+                .FirstOrDefault();
             if (!Check(smallest != null, "o servidor tem ônibus")) { Finish(); return; }
             Flow.Content.SelectVehicle(smallest!);
             Next();

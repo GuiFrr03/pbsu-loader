@@ -31,6 +31,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal Material? PlateMaterial { get; set; }
         internal List<UnityEngine.Object> Owned { get; } = new();
         internal Task<Dictionary<string, byte[]>?>? ReadTask { get; set; }
+        // Imagens recebidas de outro jogador na sala P2P; ficam para remontar o letreiro depois de liberado.
+        internal Dictionary<string, byte[]>? ReceivedFiles { get; set; }
+        internal int BuildGeneration { get; set; }
     }
 
     /// <summary>
@@ -41,9 +44,9 @@ namespace PBSLoaderCommonMultiplayer.Client
     {
         const long MaxSignImageBytes = 8L << 20;
 
-        static readonly string[] FrontCandidates = { "1.png", "2.png", "3.png", "lonaDestino.png", "1.jpg", "2.jpg", "3.jpg" };
-        static readonly string[] BackCandidates = { "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "1.png" };
-        static readonly string[] PlateCandidates = { "placa1.png", "placa2.png", "1.png" };
+        static readonly IReadOnlyList<string> FrontCandidates = SignPackage.FrontFiles;
+        static readonly IReadOnlyList<string> BackCandidates = SignPackage.BackFiles;
+        static readonly IReadOnlyList<string> PlateCandidates = SignPackage.PlateFiles;
 
         readonly ContentSession? _content;
         readonly FrameBudgetQueue _work;
@@ -69,6 +72,12 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal void Request(SignEntry? entry)
         {
             if (entry == null || entry.State != SignState.Idle) return;
+            if (entry.ReceivedFiles != null)
+            {
+                entry.State = SignState.Loading;
+                EnqueueBuild(entry, entry.ReceivedFiles);
+                return;
+            }
             string? destRoot = ResolveDestRoot();
             if (destRoot == null)
             {
@@ -79,6 +88,40 @@ namespace PBSLoaderCommonMultiplayer.Client
             string sign = entry.Sign;
             CancellationToken token = _closed.Token;
             entry.ReadTask = Task.Run(() => ReadSignFiles(destRoot, sign, token), token);
+        }
+
+        internal bool HasLocalSign(string sign)
+        {
+            string? destRoot = ResolveDestRoot();
+            if (destRoot == null || !TextRules.IsSafeFileName(sign)) return false;
+            try
+            {
+                return FindSignFolder(destRoot, sign) != null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        internal Task<Dictionary<string, byte[]>?> ReadLocalSign(string sign)
+        {
+            string? destRoot = ResolveDestRoot();
+            if (destRoot == null) return Task.FromResult<Dictionary<string, byte[]>?>(null);
+            CancellationToken token = _closed.Token;
+            return Task.Run(() => ReadSignFiles(destRoot, sign, token), token);
+        }
+
+        /// <summary>Monta o letreiro com imagens recebidas de outro jogador, a não ser que a pasta do mapa já o tenha.</summary>
+        internal void Provide(string sign, Dictionary<string, byte[]> files)
+        {
+            if (_disposed) return;
+            SignEntry entry = For(sign);
+            if (entry.State == SignState.Ready && entry.ReceivedFiles == null) return;
+            ReleaseEntry(entry);
+            entry.ReceivedFiles = files;
+            entry.State = SignState.Idle;
+            Request(entry);
         }
 
         internal void Tick()
@@ -106,9 +149,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             List<KeyValuePair<string, byte[]>> pending = files.ToList();
             var built = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
             int next = 0;
+            int generation = entry.BuildGeneration;
             _work.Add(() =>
             {
-                if (_disposed) return false;
+                if (_disposed || entry.BuildGeneration != generation) return false;
                 if (next < pending.Count)
                 {
                     KeyValuePair<string, byte[]> item = pending[next++];
@@ -249,7 +293,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             return null;
         }
 
-        static Material? FirstOf(Dictionary<string, Material> built, string[] candidates)
+        static Material? FirstOf(Dictionary<string, Material> built, IReadOnlyList<string> candidates)
         {
             foreach (string name in candidates)
                 if (built.TryGetValue(name, out Material? m)) return m;
@@ -274,7 +318,9 @@ namespace PBSLoaderCommonMultiplayer.Client
             entry.FrontFrames = null;
             entry.BackMaterial = null;
             entry.PlateMaterial = null;
-            if (entry.State == SignState.Ready) entry.State = SignState.Idle;
+            entry.ReadTask = null;
+            entry.BuildGeneration++;
+            if (entry.State is SignState.Ready or SignState.Loading) entry.State = SignState.Idle;
         }
 
         public void Dispose()

@@ -22,6 +22,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly TrafficPuppetManager _traffic;
         readonly RemoteWalkerManager _walkers;
         readonly LocalVisualProvider? _p2pVisuals;
+        readonly SignTransfer? _p2pSigns;
         readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
         readonly Dictionary<ushort, (string VehicleId, string Skin)> _knownVehicles = new();
@@ -51,7 +52,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             _walkers = new RemoteWalkerManager(connection, Roster, Anchor);
             Puppets = new PuppetDirector(Roster, Anchor, content, contentRoot);
             if (content == null)
+            {
                 _p2pVisuals = new LocalVisualProvider(connection, Roster, Puppets, vehicle, contentRoot);
+                _p2pSigns = new SignTransfer(connection, Puppets.Signs);
+            }
             foreach (RemotePlayer p in Roster.Players)
                 _knownVehicles[p.Id] = (p.Vehicle.VehicleId, p.Vehicle.Skin);
             Roster.PlayerAdded += OnPlayerAdded;
@@ -231,17 +235,35 @@ namespace PBSLoaderCommonMultiplayer.Client
                 try { _p2pVisuals.HandleOffer(VisualOffer.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
+            if (type == MessageType.SignOffer && _p2pSigns != null)
+            {
+                try { _p2pSigns.HandleOffer(SignOffer.Decode(packet)); } catch (MalformedPacketException) { }
+                return;
+            }
             if (type == MessageType.VisualRequest && _p2pVisuals != null)
             {
-                try { _p2pVisuals.HandleRequest(VisualRequest.Decode(packet)); } catch (MalformedPacketException) { }
+                try { DeliverVisualRequest(VisualRequest.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
             if (type == MessageType.VisualChunk && _p2pVisuals != null)
             {
-                try { _p2pVisuals.HandleChunk(VisualChunk.Decode(packet)); } catch (MalformedPacketException) { }
+                try { DeliverVisualChunk(VisualChunk.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
             Roster.Apply(packet, nowMs);
+        }
+
+        // Visual do ônibus e pacote do letreiro dividem as mensagens de transferência; cada um ignora hash que não é seu.
+        void DeliverVisualRequest(VisualRequest request)
+        {
+            _p2pVisuals?.HandleRequest(request);
+            _p2pSigns?.HandleRequest(request);
+        }
+
+        void DeliverVisualChunk(VisualChunk chunk)
+        {
+            _p2pVisuals?.HandleChunk(chunk);
+            _p2pSigns?.HandleChunk(chunk);
         }
 
         void UpdateServerClock(uint serverTimeMs, long localNowMs)
@@ -303,6 +325,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             _walkers.Tick(time, UnityEngine.Time.unscaledDeltaTime);
             Puppets.Tick(nowMs, localProtected, _walkers);
+            _p2pSigns?.Tick();
             if (Sdk.Fase != Fase.Dirigindo)
             {
                 _p2pVisuals?.Tick(0, false, time);
@@ -336,6 +359,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (string.Equals(current, _announcedSign, StringComparison.Ordinal)) return;
             _announcedSign = current;
             _connection.Send(new SetSign(current).Encode(), reliable: true);
+            _p2pSigns?.OnLocalSignChanged(current);
             if (current.Length > 0) MelonLogger.Msg($"[Multiplayer] letreiro anunciado: \"{current}\"");
         }
 
@@ -358,6 +382,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             SpawnProtectionHooks.LocalRepositionRequested -= OnLocalReposition;
             _connection.SessionPacket = null;
             _p2pVisuals?.Dispose();
+            _p2pSigns?.Dispose();
             Puppets.Dispose();
             Roster.PlayerAdded -= OnPlayerAdded;
             Roster.PlayerRemoved -= OnPlayerRemoved;

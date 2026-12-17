@@ -40,6 +40,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Messages
         ChatSend = 22,
         /// <summary>Mensagem de chat ou aviso de sistema difundido pelo servidor/host para os jogadores.</summary>
         ChatMessage = 23,
+        /// <summary>Sala privada P2P: o jogador tem as imagens do letreiro num pacote com este hash (<see cref="SignOffer"/>).</summary>
+        SignOffer = 24,
     }
 
     /// <summary>Só o código vai pela rede.</summary>

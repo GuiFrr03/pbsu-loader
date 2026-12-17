@@ -21,7 +21,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         const float StillMetresPerSecond = 0.5f;
         const double MaxFrameMs = 33;
         const byte TestPassengers = 12;
-        const int MenuSubstep = 11;
+        const int MenuSubstep = 12;
+        const string TestSign = "mp-teste-letreiro";
         static readonly System.Numerics.Vector3 WalkerOffset = new(0f, 0f, 6f);
         static readonly Vector3 ForcedShift = new(-300f, 0f, -300f);
 
@@ -76,18 +77,22 @@ namespace PBSLoaderCommonMultiplayer.Client
                 case 6:
                     Observe();
                     WaitFor(() => GhostPuppet() is { DistanceToCamera: < 40f } && LodShownOrUnavailable(DisplayLod.Lod0) && StepSeconds > 1.5,
-                        90, "fantasma sobe para LOD0 a 15 m", CheckLod0AndMoveFar, "mp_sinc_fantoche");
+                        90, "fantasma sobe para LOD0 a 15 m", CheckLod0AndSendSign, "mp_sinc_fantoche");
                     break;
                 case 7:
-                    WaitFor(() => GhostPuppet() is { ActiveDisplay: DisplayLod.Hidden } && StepSeconds > 1, 20, "fantasma oculto além de 440 m", ReturnNear, null);
+                    Observe();
+                    WaitFor(() => GhostPuppet() is { HasAppliedSign: true } && StepSeconds > 1, 20, "letreiro recebido aparece no fantasma", CheckSignAndMoveFar, "mp_sinc_letreiro");
                     break;
                 case 8:
-                    WaitFor(() => GhostNearHost() && StepSeconds > 1, 20, "fantasma volta a 15 m antes do deslocamento", StartGhostWalking, null);
+                    WaitFor(() => GhostPuppet() is { ActiveDisplay: DisplayLod.Hidden } && StepSeconds > 1, 20, "fantasma oculto além de 440 m", ReturnNear, null);
                     break;
                 case 9:
+                    WaitFor(() => GhostNearHost() && StepSeconds > 1, 20, "fantasma volta a 15 m antes do deslocamento", StartGhostWalking, null);
+                    break;
+                case 10:
                     WaitFor(() => GhostWalkerRoot() != null && StepSeconds > 2, 20, "fantasma a pé aparece", CheckWalkerBody, "mp_sinc_pedestre");
                     break;
-                case 10: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
+                case 11: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
                 case MenuSubstep: WaitForMenu(); break;
             }
         }
@@ -170,7 +175,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Next();
         }
 
-        void CheckLod0AndMoveFar()
+        void CheckLod0AndSendSign()
         {
             RemotePuppet puppet = GhostPuppet()!;
             Check(puppet.ActiveDisplay == DisplayLod.Lod0, $"fantasma exibido em LOD0 (atual: {puppet.ActiveDisplay})");
@@ -183,6 +188,32 @@ namespace PBSLoaderCommonMultiplayer.Client
             else Check(trafficEngines > 0, $"sons de motor dos ônibus do tráfego disponíveis ({trafficEngines})");
             double worst = Game.Puppets.WorstFrameMs;
             Check(worst < MaxFrameMs, $"pior quadro do multiplayer com troca de LOD: {worst:0.0} ms ({Game.Puppets.WorstFrameDetail}; fila máx: {Game.Puppets.WorstQueueRunMs:0.0} ms)");
+            SendTestSign();
+            Next();
+        }
+
+        // Faz o papel do SignTransfer da sala P2P: o letreiro não existe na pasta do mapa e chega só como imagens.
+        void SendTestSign()
+        {
+            Check(!Game!.Puppets.Signs.HasLocalSign(TestSign), $"letreiro \"{TestSign}\" ausente na pasta do mapa");
+            var texture = new Texture2D(64, 16, TextureFormat.RGBA32, false);
+            var pixels = new Color32[64 * 16];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(255, 160, 0, 255);
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            byte[] png = ImageConversion.EncodeToPNG(texture).ToArray();
+            UnityEngine.Object.Destroy(texture);
+
+            var files = SignPackage.Unpack(SignPackage.Pack(new System.Collections.Generic.Dictionary<string, byte[]> { ["1.png"] = png }));
+            Check(files != null, "pacote do letreiro abre do outro lado");
+            _ghost!.AnnounceSign(TestSign);
+            if (files != null) Game.Puppets.Signs.Provide(TestSign, files);
+        }
+
+        void CheckSignAndMoveFar()
+        {
+            RemotePuppet puppet = GhostPuppet()!;
+            Check(puppet.Sign?.Sign == TestSign && puppet.Sign.State == SignState.Ready, $"letreiro do fantasma montado com imagens recebidas ({puppet.Sign?.Sign}, {puppet.Sign?.State})");
             DropObserver();
             _ghost!.OffsetMetres = 460f;
             Next();

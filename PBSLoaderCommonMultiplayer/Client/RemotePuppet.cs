@@ -98,6 +98,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal bool HasAppliedSkin => _activeModel?.SkinApplied == true;
 
+        internal bool HasAppliedSign => _sign != null && _activeModel?.AppliedSign == _sign;
+
         internal VisualEntry Entry(int lod) => _entries[lod];
 
         internal bool HasReady(int lod) => _entries[lod].State == VisualState.Ready && _entries[lod].Assets != null;
@@ -599,6 +601,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             LightFlags _appliedLights;
             bool _lightsApplied;
             SignEntry? _appliedSign;
+
+            internal SignEntry? AppliedSign => _appliedSign;
             int _appliedSignFrame = -1;
             readonly List<Renderer> _shadowCandidates = new();
             bool _shadowsOn;

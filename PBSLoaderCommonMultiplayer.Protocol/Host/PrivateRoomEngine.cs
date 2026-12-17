@@ -53,6 +53,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             public string? VisualShaHex;
             public byte[]? VisualShaBytes;
             public uint VisualTotalBytes;
+            public SignOffer? SignPackage;
+            public string? SignShaHex;
             public long LastChatRefillMs;
             public double ChatTokens = 5.0;
         }
@@ -226,6 +228,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                     case MessageType.VisualOffer:
                         HandleVisualOffer(slot, VisualOffer.Decode(packet));
                         break;
+                    case MessageType.SignOffer:
+                        HandleSignOffer(slot, SignOffer.Decode(packet));
+                        break;
                     case MessageType.VisualRequest:
                         HandleVisualRequest(slot, VisualRequest.Decode(packet), nowMs);
                         break;
@@ -345,6 +350,8 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                 if (!other.Joined || other.PeerId == slot.PeerId) continue;
                 if (other.VisualShaBytes != null)
                     _transport.Send(slot.PeerId, new VisualOffer(other.PlayerId, other.VisualShaBytes, other.VisualTotalBytes).Encode(), reliable: true);
+                if (other.SignPackage != null)
+                    _transport.Send(slot.PeerId, other.SignPackage.Encode(), reliable: true);
                 if (other.LatestWalker is { IsActive: true } walker)
                     _transport.Send(slot.PeerId, walker.Encode(), reliable: true);
             }
@@ -429,6 +436,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             BroadcastExcept(slot.PeerId, announced, reliable: true);
         }
 
+        void HandleSignOffer(Slot slot, SignOffer offer)
+        {
+            slot.SignPackage = offer with { PlayerId = slot.PlayerId, PackageSha256 = (byte[])offer.PackageSha256.Clone() };
+            slot.SignShaHex = Convert.ToHexString(offer.PackageSha256).ToLowerInvariant();
+            PruneUnusedVisuals();
+            BroadcastExcept(slot.PeerId, slot.SignPackage.Encode(), reliable: true);
+        }
+
+        static uint OfferedBytes(Slot slot, string hex)
+        {
+            if (string.Equals(slot.VisualShaHex, hex, StringComparison.OrdinalIgnoreCase)) return slot.VisualTotalBytes;
+            if (string.Equals(slot.SignShaHex, hex, StringComparison.OrdinalIgnoreCase)) return slot.SignPackage!.TotalBytes;
+            return 0;
+        }
+
         void HandleVisualRequest(Slot requester, VisualRequest request, long nowMs)
         {
             string hex = Convert.ToHexString(request.VisualSha256).ToLowerInvariant();
@@ -439,8 +461,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             }
 
             // Encontra um jogador que anunciou este visual e pede a ele uma única vez.
-            Slot? owner = _slots.Values.FirstOrDefault(s => s.Joined && s.PeerId != requester.PeerId && string.Equals(s.VisualShaHex, hex, StringComparison.OrdinalIgnoreCase));
-            if (owner == null || owner.VisualTotalBytes == 0) return;
+            Slot? owner = _slots.Values.FirstOrDefault(s => s.Joined && s.PeerId != requester.PeerId && OfferedBytes(s, hex) > 0);
+            if (owner == null) return;
+            uint totalBytes = OfferedBytes(owner, hex);
 
             if (!_waitingForVisual.TryGetValue(hex, out HashSet<int>? waiters))
             {
@@ -455,7 +478,7 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
                 {
                     SourcePeerId = owner.PeerId,
                     ShaBytes = (byte[])request.VisualSha256.Clone(),
-                    Buffer = new byte[owner.VisualTotalBytes],
+                    Buffer = new byte[totalBytes],
                     NextOffset = 0,
                     LastActivityMs = nowMs,
                 };
@@ -566,7 +589,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Host
             var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Slot s in _slots.Values)
             {
-                if (s.Joined && s.VisualShaHex != null) active.Add(s.VisualShaHex);
+                if (!s.Joined) continue;
+                if (s.VisualShaHex != null) active.Add(s.VisualShaHex);
+                if (s.SignShaHex != null) active.Add(s.SignShaHex);
             }
             foreach (string key in _visualBlobs.Keys.Where(k => !active.Contains(k)).ToList())
                 _visualBlobs.Remove(key);
