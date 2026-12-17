@@ -286,7 +286,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (!_activeModel.SkinApplied && _skin is { State: SkinState.Ready, Textures: { Count: > 0 } textures })
                     _activeModel.ApplySkin(textures);
                 if (_sign is { State: SignState.Ready })
+                {
                     _activeModel.ApplySign(_sign, timeSeconds);
+                    if (ActiveDisplay == DisplayLod.Lod0) _activeModel.ScrollSigns(timeSeconds);
+                }
                 _activeModel.ApplyLights(_lastState.Lights);
                 _activeModel.UpdateAnimations(clampedDt, _lastState, _sections, DistanceToCamera);
             }
@@ -445,7 +448,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             DisplaySlot display = ClassicBusParts.DisplayOf(part.Name);
             if (display != DisplaySlot.None)
-                slot.Displays.Add((renderer, display, renderer.sharedMaterials));
+                slot.Displays.Add((renderer, display, renderer.sharedMaterials, ModelSlot.MainTextureTiling(materials)));
 
             string? skinSlot = ClassicBusParts.SkinSlotOf(part.Name);
             if (skinSlot != null)
@@ -687,6 +690,11 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             internal SignEntry? AppliedSign => _appliedSign;
             int _appliedSignFrame = -1;
+            // Velocidade de LetreiroRolante1 no jogo (uvAnimationRate padrão), em UV por segundo.
+            const float ScrollUvPerSecond = 0.05f;
+            static readonly int MainTexSt = Shader.PropertyToID("_MainTex_ST");
+            MaterialPropertyBlock? _signBlock;
+            readonly List<(Renderer Renderer, Vector4 Tiling)> _scrolling = new();
             readonly List<Renderer> _shadowCandidates = new();
             bool _shadowsOn;
 
@@ -713,7 +721,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             internal List<GameObject> Containers { get; } = new();
             internal List<(Renderer Renderer, int Slot, LightFlags Flag, Material Unlit, Material Lit)> Lights { get; } = new();
             internal List<(Renderer Renderer, int Slot, string SkinSlot, bool HasBaseColor)> Skins { get; } = new();
-            internal List<(Renderer Renderer, DisplaySlot Slot, Material[] Original)> Displays { get; } = new();
+            internal List<(Renderer Renderer, DisplaySlot Slot, Material[] Original, Vector4 Tiling)> Displays { get; } = new();
             internal PuppetWheels Wheels { get; } = new();
             internal PuppetDoors Doors { get; } = new();
             internal int RendererCount { get; private set; }
@@ -747,6 +755,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 _appliedSign = null;
                 _appliedSignFrame = -1;
+                _scrolling.Clear();
             }
 
             internal void ApplySign(SignEntry sign, float timeSeconds)
@@ -759,7 +768,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _appliedSignFrame = frame;
 
                 Material? frontMat = frameCount > 0 ? sign.FrontFrames![frame] : null;
-                foreach ((Renderer renderer, DisplaySlot slot, Material[] original) in Displays)
+                _scrolling.Clear();
+                foreach ((Renderer renderer, DisplaySlot slot, Material[] original, Vector4 tiling) in Displays)
                 {
                     if (renderer == null || renderer.WasCollected) continue;
                     Material? chosen = slot == DisplaySlot.FrontDigital
@@ -769,12 +779,48 @@ namespace PBSLoaderCommonMultiplayer.Client
                     {
                         // A linha não tem imagem para esta classe: volta a textura do próprio ônibus, como o jogo faz.
                         renderer.sharedMaterials = original;
+                        renderer.SetPropertyBlock(EmptyBlock());
                         continue;
                     }
                     Material[] mats = new Material[original.Length];
                     for (int i = 0; i < mats.Length; i++) mats[i] = chosen;
                     renderer.sharedMaterials = mats;
+                    SetTiling(renderer, slot, tiling, timeSeconds);
+                    if (IsScroll(slot)) _scrolling.Add((renderer, tiling));
                 }
+            }
+
+            /// <summary>Desliza a imagem dos letreiros rolantes, como o LetreiroRolante1 do jogo faz a cada quadro.</summary>
+            internal void ScrollSigns(float timeSeconds)
+            {
+                foreach ((Renderer renderer, Vector4 tiling) in _scrolling)
+                    if (renderer != null && !renderer.WasCollected) SetTiling(renderer, DisplaySlot.Scroll1, tiling, timeSeconds);
+            }
+
+            static bool IsScroll(DisplaySlot slot) => slot is DisplaySlot.Scroll1 or DisplaySlot.Scroll2 or DisplaySlot.Scroll3;
+
+            // O jogo só troca a textura do material da peça, então a repetição que o modelo dá à imagem continua valendo;
+            // o material do letreiro é um só para todos os ônibus, e a repetição de cada peça vai no bloco de propriedades.
+            void SetTiling(Renderer renderer, DisplaySlot slot, Vector4 tiling, float timeSeconds)
+            {
+                _signBlock ??= new MaterialPropertyBlock();
+                if (IsScroll(slot))
+                {
+                    tiling.z = timeSeconds * ScrollUvPerSecond % 1f;
+                    tiling.w = 0f;
+                }
+                _signBlock.SetVector(MainTexSt, tiling);
+                renderer.SetPropertyBlock(_signBlock);
+            }
+
+            static MaterialPropertyBlock EmptyBlock() => new();
+
+            internal static Vector4 MainTextureTiling(Material[] materials)
+            {
+                Material? first = materials.FirstOrDefault(m => m != null && m.HasProperty("_MainTex"));
+                if (first == null) return new Vector4(1f, 1f, 0f, 0f);
+                Vector2 scale = first.mainTextureScale, offset = first.mainTextureOffset;
+                return new Vector4(scale.x, scale.y, offset.x, offset.y);
             }
 
             internal void UpdateAnimations(float dt, InterpolatedState state, IReadOnlyList<GameObject> sections, float? distance)
@@ -861,6 +907,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 Lights.Clear();
                 Skins.Clear();
                 Displays.Clear();
+                _scrolling.Clear();
                 _shadowCandidates.Clear();
                 RendererCount = 0;
                 _appliedSkins.Clear();
