@@ -23,6 +23,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly RemoteWalkerManager _walkers;
         readonly LocalVisualProvider? _p2pVisuals;
         readonly SignTransfer? _p2pSigns;
+        // Só na sala P2P: no servidor dedicado as imagens não circulam e os outros só enxergam o letreiro pelo nome da linha.
+        readonly LocalCustomSign? _customSign;
         readonly VehicleLayoutPublisher _layoutPublisher;
         readonly SpawnProtectionState _localProtection = new();
         readonly Func<long> _clockMs;
@@ -60,6 +62,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 _p2pVisuals = new LocalVisualProvider(connection, Roster, Puppets, vehicle, contentRoot);
                 _p2pSigns = new SignTransfer(connection, Puppets.Signs);
+                _customSign = new LocalCustomSign();
             }
             foreach (RemotePlayer p in Roster.Players)
                 _knownVehicles[p.Id] = (p.Vehicle.VehicleId, p.Vehicle.Skin);
@@ -429,11 +432,13 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             if (timeSeconds < _nextSignCheck) return;
             _nextSignCheck = timeSeconds + 1f;
-            string current = LocalSignReader.Read();
+            _customSign?.Refresh();
+            (string Name, byte[] Package)? custom = _customSign?.Current;
+            string current = custom?.Name ?? LocalSignReader.Read();
             if (string.Equals(current, _announcedSign, StringComparison.Ordinal)) return;
             _announcedSign = current;
             _connection.Send(new SetSign(current).Encode(), reliable: true);
-            _p2pSigns?.OnLocalSignChanged(current);
+            _p2pSigns?.OnLocalSignChanged(current, custom?.Package);
             if (current.Length > 0) MelonLogger.Msg($"[Multiplayer] letreiro anunciado: \"{current}\"");
         }
 
@@ -459,6 +464,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Rides.Dispose();
             _p2pVisuals?.Dispose();
             _p2pSigns?.Dispose();
+            _customSign?.Dispose();
             MapRandomSync.Clear();
             Puppets.Dispose();
             Roster.PlayerAdded -= OnPlayerAdded;

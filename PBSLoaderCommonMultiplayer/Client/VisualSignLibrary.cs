@@ -42,7 +42,6 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// </summary>
     internal sealed class VisualSignLibrary : IDisposable
     {
-        const long MaxSignImageBytes = 8L << 20;
         const int MaxTextureSide = 2048;
 
         static readonly IReadOnlyList<string> FrontCandidates = SignPackage.FrontFiles;
@@ -116,6 +115,14 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 return false;
             }
+        }
+
+        /// <summary>Onde o letreiro foi procurado, para o log explicar por que não havia o que oferecer à sala.</summary>
+        internal string DescribeLookup(string sign)
+        {
+            string? destRoot = ResolveDestRoot();
+            if (destRoot == null) return "pasta dest/ do mapa não encontrada";
+            return HasLocalSign(sign) ? $"pasta \"{sign}\" em \"{destRoot}\" sem imagem reconhecida" : $"sem pasta \"{sign}\" em \"{destRoot}\"";
         }
 
         internal Task<Dictionary<string, byte[]>?> ReadLocalSign(string sign)
@@ -264,23 +271,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             try
             {
                 string? dir = FindSignFolder(destRoot, sign);
-                if (dir == null) return null;
-
-                var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string f in FrontCandidates) needed.Add(f);
-                foreach (string f in BackCandidates) needed.Add(f);
-                foreach (string f in PlateCandidates) needed.Add(f);
-
-                var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-                foreach (string name in needed)
-                {
-                    token.ThrowIfCancellationRequested();
-                    string path = ContentPaths.ResolveInside(dir, name);
-                    if (!File.Exists(path) || new FileInfo(path).Length > MaxSignImageBytes) continue;
-                    byte[] bytes = File.ReadAllBytes(path);
-                    if (VehiclePreview.HasAcceptableSize(bytes)) files[name] = bytes;
-                }
-                return files.Count > 0 ? files : null;
+                return dir == null ? null : SignFolder.ReadImages(dir, token);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or ContentRejectedException)
             {

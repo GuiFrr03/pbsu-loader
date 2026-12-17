@@ -52,7 +52,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             _signs = signs;
         }
 
-        internal void OnLocalSignChanged(string sign)
+        /// <summary>
+        /// Troca o letreiro oferecido à sala. Com <paramref name="readyPackage"/> (letreiro personalizado já empacotado) o
+        /// pacote vai direto; sem ele, as imagens saem da pasta <c>dest/</c> do mapa.
+        /// </summary>
+        internal void OnLocalSignChanged(string sign, byte[]? readyPackage = null)
         {
             if (_disposed) return;
             _localSign = sign;
@@ -62,6 +66,11 @@ namespace PBSLoaderCommonMultiplayer.Client
             _uploadOffset = 0;
             _prepareTask = null;
             if (sign.Length == 0) return;
+            if (readyPackage != null)
+            {
+                _prepareTask = Task.FromResult<byte[]?>(readyPackage);
+                return;
+            }
 
             Task<Dictionary<string, byte[]>?> read = _signs.ReadLocalSign(sign);
             _prepareTask = read.ContinueWith(
@@ -167,7 +176,11 @@ namespace PBSLoaderCommonMultiplayer.Client
         {
             if (_prepareTask is not { IsCompleted: true } done) return;
             _prepareTask = null;
-            if (done.Status != TaskStatus.RanToCompletion || done.Result is not { } package) return;
+            if (done.Status != TaskStatus.RanToCompletion || done.Result is not { } package)
+            {
+                MelonLogger.Msg($"[Multiplayer] P2P: letreiro \"{_localSign}\" sem imagens para oferecer à sala ({_signs.DescribeLookup(_localSign)})");
+                return;
+            }
             _localPackage = package;
             _localSha = SHA256.HashData(package);
             _connection.Send(new SignOffer(0, _localSign, _localSha, (uint)package.Length).Encode(), reliable: true);

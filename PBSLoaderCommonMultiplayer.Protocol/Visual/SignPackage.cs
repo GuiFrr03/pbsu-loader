@@ -6,7 +6,7 @@ using PBSLoaderCommonMultiplayer.Protocol.Wire;
 namespace PBSLoaderCommonMultiplayer.Protocol.Visual
 {
     /// <summary>
-    /// Imagens do letreiro de um jogador (pasta <c>dest/&lt;linha&gt;/</c> do mapa) num único pacote, para a sala P2P mandar
+    /// Imagens do letreiro de um jogador (pasta <c>dest/&lt;linha&gt;/</c> do mapa ou a do letreiro personalizado) num único pacote, para a sala P2P mandar
     /// o letreiro a quem não o tem instalado. Só entram os nomes de arquivo que o fantoche usa.
     /// </summary>
     public static class SignPackage
@@ -16,9 +16,9 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         public const int MaxPackageBytes = 24 << 20;
         const int MaxFileNameBytes = 32;
 
-        public static readonly IReadOnlyList<string> FrontFiles = new[] { "1.png", "2.png", "3.png", "lonaDestino.png", "1.jpg", "2.jpg", "3.jpg" };
+        public static readonly IReadOnlyList<string> FrontFiles = new[] { "1.png", "2.png", "3.png", "lonaDestino.png", "lona.png", "1.jpg", "2.jpg", "3.jpg" };
         public static readonly IReadOnlyList<string> BackFiles = new[] { "capelinhaDigital.png", "lonaLinha.png", "capelinhaPVC.png", "1.png" };
-        public static readonly IReadOnlyList<string> PlateFiles = new[] { "placa1.png", "placa2.png", "1.png" };
+        public static readonly IReadOnlyList<string> PlateFiles = new[] { "placa1.png", "placa2.png", "placa3.png", "1.png" };
 
         public static readonly IReadOnlyCollection<string> AllowedFiles =
             new HashSet<string>(FrontFiles.Concat(BackFiles).Concat(PlateFiles), StringComparer.OrdinalIgnoreCase);
