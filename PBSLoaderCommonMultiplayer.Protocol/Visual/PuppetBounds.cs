@@ -50,6 +50,14 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
             return boxes;
         }
 
+        /// <summary>Distância no plano da seção de um ponto local até a caixa; zero se o ponto está sobre ela.</summary>
+        public static float HorizontalDistance(SectionBox box, Vector3 local)
+        {
+            float dx = MathF.Max(0f, MathF.Max(box.Min.X - local.X, local.X - box.Max.X));
+            float dz = MathF.Max(0f, MathF.Max(box.Min.Z - local.Z, local.Z - box.Max.Z));
+            return MathF.Sqrt(dx * dx + dz * dz);
+        }
+
         /// <summary>Ponto pela matriz do pacote: 16 floats coluna a coluna, translação em 12, 13 e 14.</summary>
         public static Vector3 Transform(float[] m, float x, float y, float z) => new(
             m[0] * x + m[4] * y + m[8] * z + m[12],

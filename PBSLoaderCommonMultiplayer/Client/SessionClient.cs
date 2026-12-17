@@ -52,7 +52,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             _traffic = new TrafficPuppetManager(Anchor);
             _walkers = new RemoteWalkerManager(connection, Roster, Anchor);
             _layoutPublisher = new VehicleLayoutPublisher(connection);
-            Puppets = new PuppetDirector(Roster, Anchor, content, contentRoot);
+            var rides = new RideRoster();
+            Puppets = new PuppetDirector(Roster, rides, Anchor, content, contentRoot);
+            Seats = new SeatLocator(Roster, Puppets, _layoutPublisher, () => _capture.SectionTransforms);
+            Rides = new RideController(connection, Roster, rides, Puppets, Anchor, Seats, () => Features);
             if (content == null)
             {
                 _p2pVisuals = new LocalVisualProvider(connection, Roster, Puppets, vehicle, contentRoot);
@@ -64,6 +67,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             Roster.PlayerRemoved += OnPlayerRemoved;
             Roster.PlayerVehicleChanged += OnPlayerVehicleChanged;
             SpawnProtectionHooks.LocalRepositionRequested += OnLocalReposition;
+            Sdk.QuadroTardio += OnLateFrame;
             connection.SessionPacket = Receive;
         }
 
@@ -103,6 +107,10 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         internal PuppetDirector Puppets { get; }
 
+        internal RideController Rides { get; }
+
+        internal SeatLocator Seats { get; }
+
         /// <summary>Seções anunciadas ao servidor no último <see cref="ChangeVehicle"/>, ou 0 antes dele.</summary>
         internal int AnnouncedSections { get; private set; }
 
@@ -139,6 +147,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             LastSent = null;
             _connection.Send(new ChangeVehicle(newVehicle).Encode(), reliable: true);
             _p2pVisuals?.OnVehicleSwitched(newVehicle);
+            Rides.ResetScene();
             Puppets.ResetScene();
             _traffic.ResetScene();
             _walkers.ResetScene();
@@ -261,6 +270,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 try { Puppets.ApplyLayout(VehicleLayout.Decode(packet)); } catch (MalformedPacketException) { }
                 return;
             }
+            if (ReceiveRide(type, packet)) return;
             if (type == MessageType.MapRandomSeed)
             {
                 try { MapRandomSync.Apply(MapRandomSeed.Decode(packet).Seed); } catch (MalformedPacketException) { }
@@ -283,6 +293,33 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             Roster.Apply(packet, nowMs);
         }
+
+        bool ReceiveRide(MessageType? type, ReadOnlySpan<byte> packet)
+        {
+            try
+            {
+                switch (type)
+                {
+                    case MessageType.RideState:
+                        Rides.Handle(RideState.Decode(packet));
+                        return true;
+                    case MessageType.RideRefused:
+                        Rides.Handle(RideRefused.Decode(packet));
+                        return true;
+                    case MessageType.RideOptions:
+                        Rides.Handle(RideOptions.Decode(packet));
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+            catch (MalformedPacketException)
+            {
+                return true;
+            }
+        }
+
+        void OnLateFrame() => Rides.LateTick(UnityEngine.Time.unscaledDeltaTime);
 
         // Visual do ônibus e pacote do letreiro dividem as mensagens de transferência; cada um ignora hash que não é seu.
         void DeliverVisualRequest(VisualRequest request)
@@ -356,6 +393,7 @@ namespace PBSLoaderCommonMultiplayer.Client
 
             _walkers.Tick(time, UnityEngine.Time.unscaledDeltaTime);
             Puppets.Tick(nowMs, localProtected, _walkers);
+            Rides.Tick(time);
             _p2pSigns?.Tick();
             if (Sdk.Fase != Fase.Dirigindo)
             {
@@ -412,7 +450,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         public void Dispose()
         {
             SpawnProtectionHooks.LocalRepositionRequested -= OnLocalReposition;
+            Sdk.QuadroTardio -= OnLateFrame;
             _connection.SessionPacket = null;
+            Rides.Dispose();
             _p2pVisuals?.Dispose();
             _p2pSigns?.Dispose();
             MapRandomSync.Clear();

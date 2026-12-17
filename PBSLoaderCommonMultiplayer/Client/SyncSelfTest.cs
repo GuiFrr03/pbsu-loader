@@ -21,7 +21,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         const float StillMetresPerSecond = 0.5f;
         const double MaxFrameMs = 33;
         const byte TestPassengers = 12;
-        const int MenuSubstep = 12;
+        const int MenuSubstep = 21;
+        const float RideGhostOffsetMetres = 5f;
+        const float RideFarOffsetMetres = 200f;
+        const float SeatToleranceMetres = 0.3f;
         const string TestSign = "mp-teste-letreiro";
         static readonly System.Numerics.Vector3 WalkerOffset = new(0f, 0f, 6f);
         static readonly Vector3 ForcedShift = new(-300f, 0f, -300f);
@@ -31,6 +34,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         System.Numerics.Vector3 _mapBeforeShift;
         Vector3 _anchorBeforeShift;
         Vector3 _worldBeforeShift;
+        Vector3 _ownBusBeforeRide;
+        int _wantedSeat = -1;
 
         internal SyncSelfTest(MultiplayerFlow flow, string address) : base(flow, address, "teste_sincronia.txt", "mp_sinc_")
         {
@@ -91,9 +96,27 @@ namespace PBSLoaderCommonMultiplayer.Client
                     WaitFor(() => GhostNearHost() && StepSeconds > 1, 20, "fantasma volta a 15 m antes do deslocamento", StartGhostWalking, null);
                     break;
                 case 10:
+                    ObserveWalker();
                     WaitFor(() => GhostWalkerRoot() != null && StepSeconds > 2, 20, "fantasma a pé aparece", CheckWalkerBody, "mp_sinc_pedestre");
                     break;
-                case 11: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
+                case 11:
+                    WaitFor(() => Game!.IsLocalWalking && GhostPuppet() is { DoorsOpen: true } && StepSeconds > 1.5, 20,
+                        "a pé perto do fantasma com a porta aberta", RequestRide, null);
+                    break;
+                case 12: WaitFor(() => Game!.Rides.View.Active && StepSeconds > 1, 10, "carona aceita: sentado no ônibus do fantasma", CheckSeated, "mp_sinc_carona"); break;
+                case 13: WaitFor(() => Game!.Rides.LocalRide?.SeatIndex == _wantedSeat && StepSeconds > 1, 10, "trocou de banco", CheckSeatChangedAndGoFar, "mp_sinc_troca_banco"); break;
+                case 14: WaitFor(() => CameraToSeatError() < SeatToleranceMetres && OwnBusDistance() > 150f && StepSeconds > 3, 15, "câmera vai junto com o ônibus do fantasma", CheckRideFollows, null); break;
+                case 15: WaitFor(() => !Game!.Rides.View.Active && Game.Rides.LocalRide == null, 10, "desceu da carona", CheckLeft, null); break;
+                case 16:
+                    WaitFor(() => GhostWalkerRoot() != null && PBSLoaderCommonUtils.Veiculos.Veiculo.Portas.AlgumaAberta && StepSeconds > 1.5, 20,
+                        "fantasma a pé perto do ônibus local com a porta aberta", GhostRequestsRide, null);
+                    break;
+                case 17:
+                    ObserveSeatedGhost();
+                    WaitFor(() => Game!.Rides.Avatars.Visible == 1 && StepSeconds > 1, 10, "fantasma sentado no ônibus local", CheckDriverSide, "mp_sinc_passageiro"); break;
+                case 18: WaitFor(() => Game!.Rides.Avatars.Visible == 0 && _ghost!.Rides.RideOf(GhostSeenHere()!.Id) == null, 10, "motorista tirou o passageiro", GhostRetries, null); break;
+                case 19: WaitFor(() => _ghost!.LastRefusal != null, 10, "resposta ao novo pedido do passageiro tirado", FinishRides, null); break;
+                case 20: WaitFor(() => StepSeconds > 2, 10, "jogo seguiu depois do deslocamento", CheckShift, null); break;
                 case MenuSubstep: WaitForMenu(); break;
             }
         }
@@ -147,6 +170,36 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
             Vector3 focus = target.position + Vector3.up * 1.5f;
             _observer.transform.position = focus + target.rotation * new Vector3(-9f, 5f, -14f);
+            _observer.transform.LookAt(focus);
+        }
+
+        void ObserveSeatedGhost()
+        {
+            if (GhostSeenHere() is not { } ghost || !Game!.Rides.Avatars.TryGetFigure(ghost.Id, out GameObject? figure)) return;
+            if (_observer == null)
+            {
+                _observer = new GameObject("PBSLoaderCommonMultiplayer.TesteCamera");
+                Camera camera = _observer.AddComponent<Camera>();
+                camera.depth = 100;
+                camera.nearClipPlane = 0.05f;
+            }
+            Vector3 focus = figure!.transform.position + Vector3.up * 0.5f;
+            _observer.transform.position = focus + figure.transform.rotation * new Vector3(0.4f, 0.4f, 1.3f);
+            _observer.transform.LookAt(focus);
+        }
+
+        void ObserveWalker()
+        {
+            if (GhostWalkerRoot() is not { } walker) return;
+            if (_observer == null)
+            {
+                _observer = new GameObject("PBSLoaderCommonMultiplayer.TesteCamera");
+                Camera camera = _observer.AddComponent<Camera>();
+                camera.depth = 100;
+                camera.nearClipPlane = 0.1f;
+            }
+            Vector3 focus = walker.transform.position + Vector3.up * 1f;
+            _observer.transform.position = focus + walker.transform.rotation * new Vector3(1.5f, 0.6f, 3f);
             _observer.transform.LookAt(focus);
         }
 
@@ -296,7 +349,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         void CheckWalkerBody()
         {
             GameObject walker = GhostWalkerRoot()!;
-            int bodies = RemoteWalkerManager.CountVisibleBodies(walker);
+            int bodies = PedestrianFigure.CountVisibleBodies(walker);
             var near = new System.Collections.Generic.List<string>();
             foreach (Animator figure in UnityEngine.Object.FindObjectsOfType<Animator>())
             {
@@ -304,9 +357,127 @@ namespace PBSLoaderCommonMultiplayer.Client
                 if (metres < 30f) near.Add($"{figure.transform.root.name}/{figure.name} a {metres:0.0} m");
             }
             Note("figuras animadas a até 30 m do fantasma a pé: " + string.Join("; ", near));
+            Note("malhas visíveis do fantasma a pé: " + PedestrianFigure.DescribeVisibleMeshes(walker));
+            var loose = new System.Collections.Generic.List<string>();
+            foreach (SkinnedMeshRenderer skin in UnityEngine.Object.FindObjectsOfType<SkinnedMeshRenderer>())
+            {
+                if (skin == null || !skin.enabled || skin.transform.IsChildOf(walker.transform)) continue;
+                float metres = (skin.bounds.center - walker.transform.position).magnitude;
+                if (metres < 3f) loose.Add($"{skin.transform.root.name}/{skin.name} a {metres:0.0} m");
+            }
+            Check(loose.Count == 0, $"nenhum outro corpo a até 3 m do fantasma a pé ({string.Join("; ", loose)})");
             Check(Game!.Walkers.AvatarsSpawned == 1, $"avatar a pé criado uma vez só (criações: {Game.Walkers.AvatarsSpawned})");
             Check(bodies == 1, $"fantasma a pé com um corpo só (corpos visíveis: {bodies})");
+            DropObserver();
             _ghost!.WalkingAt = null;
+            StartRideTest();
+        }
+
+        void StartRideTest()
+        {
+            _ghost!.OffsetMetres = RideGhostOffsetMetres;
+            _ghost.DoorsOpen = true;
+            _ownBusBeforeRide = PBSLoaderCommonUtils.Veiculos.Veiculo.Raiz.position;
+            bool walking = PBSLoaderCommonUtils.Partida.AndarAPe.Descer();
+            Check(walking, $"jogador desce do ônibus para pedir carona ({PBSLoaderCommonUtils.Partida.AndarAPe.Andando})");
+            Next();
+        }
+
+        void RequestRide()
+        {
+            RemotePlayer ghost = GhostSeenHere()!;
+            Note($"oferta de carona na tela: {(Game!.Rides.OfferedDriver == ghost.Id ? "sim" : "não (depende do lado em que o jogador desceu)")}");
+            Check(Game.Seats.HasSeats(ghost.Id), "bancos do fantasma conhecidos aqui");
+            Check(Game.Rides.Request(ghost.Id, Time.unscaledTime), "banco livre escolhido e pedido enviado");
+            Next();
+        }
+
+        void CheckSeated()
+        {
+            RideState ride = Game!.Rides.LocalRide!;
+            Note($"sentado no banco {ride.SeatIndex} do fantasma");
+            Check(!PBSLoaderCommonUtils.Partida.AndarAPe.Andando, "saiu do modo a pé ao sentar");
+            Check(Game.Rides.View.FrozenBodies > 0, $"próprio ônibus congelado ({Game.Rides.View.FrozenBodies} corpo(s))");
+            Check(CameraToSeatError() < SeatToleranceMetres, $"câmera no banco do fantasma (erro {CameraToSeatError():0.00} m)");
+            Check(_ghost!.Rides.RideOf(Game.Roster.OwnId ?? 0) is { SeatIndex: var seat } && seat == ride.SeatIndex, "fantasma vê o passageiro no banco certo");
+            int seats = Game.Seats.SeatPositions(ride.DriverId).Count;
+            _wantedSeat = seats - 1 == ride.SeatIndex ? 0 : seats - 1;
+            Check(Game.Rides.ChangeSeat(_wantedSeat), $"pedido de troca para o banco {_wantedSeat}");
+            Next();
+        }
+
+        void CheckSeatChangedAndGoFar()
+        {
+            Check(CameraToSeatError() < SeatToleranceMetres, $"câmera foi para o banco novo (erro {CameraToSeatError():0.00} m)");
+            Check(Game!.Rides.AimedSeat != Game.Rides.LocalRide!.SeatIndex, "banco atual nunca aparece como alvo de troca");
+            _ghost!.OffsetMetres = RideFarOffsetMetres;
+            Next();
+        }
+
+        float OwnBusDistance() =>
+            (PBSLoaderCommonUtils.Veiculos.Veiculo.Raiz.position - Il2Cpp.MouseOrbitCSHARP.instance.transform.position).magnitude;
+
+        float CameraToSeatError()
+        {
+            if (Game!.Rides.LocalRide is not { } ride || !Game.Seats.TryGetSeat(ride.DriverId, ride.SeatIndex, out Vector3 seat, out Quaternion rotation))
+                return float.MaxValue;
+            Vector3 eye = seat + rotation * new Vector3(0f, RiderView.SeatedEyeHeight, RiderView.EyeForward);
+            return (Il2Cpp.MouseOrbitCSHARP.instance.transform.position - eye).magnitude;
+        }
+
+        void CheckRideFollows()
+        {
+            Check(CameraToSeatError() < SeatToleranceMetres, $"câmera continua no banco a {OwnBusDistance():0} m do próprio ônibus (erro {CameraToSeatError():0.00} m)");
+            float drift = (PBSLoaderCommonUtils.Veiculos.Veiculo.Raiz.position - _ownBusBeforeRide).magnitude;
+            Check(drift < 0.2f, $"próprio ônibus parado onde ficou (andou {drift:0.00} m)");
+            _ghost!.OffsetMetres = RideGhostOffsetMetres;
+            Game!.Rides.Leave(Time.unscaledTime);
+            Next();
+        }
+
+        void CheckLeft()
+        {
+            Check(Game!.Rides.LastEnd == RideChange.Left, $"carona encerrada por descer ({Game.Rides.LastEnd})");
+            Check(!PBSLoaderCommonUtils.Partida.Vista.Assumida && Game.Rides.View.FrozenBodies == 0, "câmera e ônibus devolvidos ao jogador");
+            _ghost!.DoorsOpen = false;
+            _ghost.OffsetMetres = GhostClient.DefaultOffsetMetres;
+            PBSLoaderCommonUtils.Veiculos.Porta? door = PBSLoaderCommonUtils.Veiculos.Veiculo.Portas.Todas.FirstOrDefault();
+            if (door != null && !door.Aberta) PBSLoaderCommonUtils.Veiculos.Comandos.Porta(door);
+            _ghost.WalkingAt = Game.LastSent!.Sections[0].Position + WalkerOffset;
+            Next();
+        }
+
+        void GhostRequestsRide()
+        {
+            _ghost!.RequestRide(Game!.Roster.OwnId!.Value, 0);
+            Next();
+        }
+
+        void CheckDriverSide()
+        {
+            ushort ghost = GhostSeenHere()!.Id;
+            Check(Game!.Rides.Rides.RideOf(ghost) is { SeatIndex: 0 }, "fantasma no banco 0 do ônibus local");
+            if (Game.Rides.Avatars.TryGetFigure(ghost, out GameObject? figure) && Game.Seats.TryGetSeat(Game.Roster.OwnId!.Value, 0, out Vector3 seat, out _))
+                Check((figure!.transform.position - seat).magnitude < SeatToleranceMetres, $"boneco sentado no banco ({(figure.transform.position - seat).magnitude:0.00} m)");
+            DropObserver();
+            _ghost!.WalkingAt = null;
+            Game.Rides.Eject(ghost);
+            Next();
+        }
+
+        void GhostRetries()
+        {
+            _ghost!.WalkingAt = Game!.LastSent!.Sections[0].Position + WalkerOffset;
+            _ghost.RequestRide(Game.Roster.OwnId!.Value, 0);
+            Next();
+        }
+
+        void FinishRides()
+        {
+            Check(_ghost!.LastRefusal == RideRefusal.Ejected, $"passageiro tirado não sobe de novo ({_ghost.LastRefusal})");
+            _ghost.WalkingAt = null;
+            PBSLoaderCommonUtils.Veiculos.Porta? door = PBSLoaderCommonUtils.Veiculos.Veiculo.Portas.Todas.FirstOrDefault();
+            if (door is { Aberta: true }) PBSLoaderCommonUtils.Veiculos.Comandos.Porta(door);
             ForceOriginShift();
         }
 

@@ -34,6 +34,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly bool _p2pNoLod;
         readonly Dictionary<ushort, RemotePuppet> _puppets = new();
         readonly Dictionary<ushort, (VehicleChoice Vehicle, VehicleLayout Layout)> _layouts = new();
+        readonly Dictionary<ushort, (VehicleLayout Layout, int RideVersion, IReadOnlyList<SeatPlace> Free)> _freeSeats = new();
+        readonly RideRoster _rides;
         readonly List<RemotePuppet> _ordered = new();
         readonly List<LodPlayerInput> _inputs = new();
         readonly PuppetNameplates _nameplates = new();
@@ -42,9 +44,10 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly PuppetLoadReport _load = new();
         bool _skippedWork;
 
-        internal PuppetDirector(RemoteRoster roster, MapAnchor anchor, ContentSession? content, string cacheRoot)
+        internal PuppetDirector(RemoteRoster roster, RideRoster rides, MapAnchor anchor, ContentSession? content, string cacheRoot)
         {
             _roster = roster;
+            _rides = rides;
             _anchor = anchor;
             _p2pNoLod = content == null;
             _work = new FrameBudgetQueue(Stopwatch.GetTimestamp, Stopwatch.Frequency, (_, e) =>
@@ -103,6 +106,18 @@ namespace PBSLoaderCommonMultiplayer.Client
             _layouts.TryGetValue(player.Id, out (VehicleChoice Vehicle, VehicleLayout Layout) entry) && entry.Vehicle == player.Vehicle
                 ? entry.Layout
                 : null;
+
+        /// <summary>Bancos da lista do motorista sem jogador de carona; a mesma lista até a lista ou as caronas mudarem.</summary>
+        IReadOnlyList<SeatPlace>? FreeSeatsOf(RemotePlayer player)
+        {
+            if (LayoutOf(player) is not { Seats.Count: > 0 } layout) return null;
+            if (_freeSeats.TryGetValue(player.Id, out var cached) && ReferenceEquals(cached.Layout, layout) && cached.RideVersion == _rides.Version)
+                return cached.Free;
+            var taken = new HashSet<int>(_rides.PassengersOf(player.Id).Select(r => (int)r.SeatIndex));
+            List<SeatPlace> free = layout.Seats.Where((_, index) => !taken.Contains(index)).ToList();
+            _freeSeats[player.Id] = (layout, _rides.Version, free);
+            return free;
+        }
 
         internal void ApplyLayout(VehicleLayout layout)
         {
@@ -187,6 +202,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                         if (!_p2pNoLod) _skins.Request(puppet.Skin, nowMs);
                         _signs.Request(puppet.Sign);
                     }
+                    puppet.PassengerSeats = FreeSeatsOf(puppet.Player);
                     puppet.ApplyLod(decision, time, delta, Animate, HoldPlaceholders, localProtected, shadowed.Contains(i));
                 }
                 tApply = _frame.Elapsed.TotalMilliseconds;
@@ -281,6 +297,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         void Remove(RemotePlayer player)
         {
             _layouts.Remove(player.Id);
+            _freeSeats.Remove(player.Id);
             if (!_puppets.Remove(player.Id, out RemotePuppet? puppet)) return;
             VehicleChoice previous = puppet.Vehicle;
             puppet.Dispose();

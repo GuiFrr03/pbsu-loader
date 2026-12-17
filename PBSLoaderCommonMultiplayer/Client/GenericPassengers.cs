@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using UnityEngine;
 
@@ -32,14 +34,20 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly List<GameObject> _figures = new();
         int _shownCount = -1;
         bool _shownVisible;
+        IReadOnlyList<SeatPlace>? _seats;
+        int[] _seatOrder = Array.Empty<int>();
 
         internal GenericPassengers(ushort seed) => _seed = seed;
 
         internal int VisibleCount => _shownVisible ? Math.Max(0, _shownCount) : 0;
 
-        internal void Update(int count, bool visible, IReadOnlyList<Transform> sections, IReadOnlyList<SectionBox>? boxes)
+        /// <param name="seats">Bancos reais livres (a mesma lista enquanto não mudar); null usa a grade pela caixa, e lista vazia
+        /// não mostra ninguém.</param>
+        internal void Update(int count, bool visible, IReadOnlyList<Transform> sections, IReadOnlyList<SectionBox>? boxes,
+            IReadOnlyList<SeatPlace>? seats = null)
         {
-            int limit = sections.Count * MaxPerSection;
+            if (!ReferenceEquals(seats, _seats)) UseSeats(seats, sections, boxes);
+            int limit = _seats != null ? _seatOrder.Length : sections.Count * MaxPerSection;
             int clamped = visible ? Math.Clamp(count, 0, limit) : 0;
             bool needMore = clamped > _figures.Count && boxes != null && boxes.Count > 0;
             if (!needMore && clamped == _shownCount && visible == _shownVisible) return;
@@ -64,12 +72,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             while (_figures.Count < needed)
             {
                 int idx = _figures.Count;
-                int section = idx % sectionCount;
-                int slot = idx / sectionCount;
-                SectionBox box = boxes[section];
                 var go = new GameObject($"Passageiro_{idx}");
-                go.transform.SetParent(sections[section], false);
-                go.transform.localPosition = SeatPosition(box, slot);
+                Place(go.transform, idx, sections, boxes);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var renderer = go.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = materials[(_seed + idx * 3) % materials.Length];
@@ -77,6 +81,37 @@ namespace PBSLoaderCommonMultiplayer.Client
                 renderer.receiveShadows = false;
                 _figures.Add(go);
             }
+        }
+
+        void UseSeats(IReadOnlyList<SeatPlace>? seats, IReadOnlyList<Transform> sections, IReadOnlyList<SectionBox>? boxes)
+        {
+            _seats = seats;
+            _seatOrder = seats == null
+                ? Array.Empty<int>()
+                : Enumerable.Range(0, seats.Count).Where(i => seats[i].Section < sections.Count).OrderBy(SeatShuffleKey).ToArray();
+            if (boxes == null || boxes.Count == 0) return;
+            for (int i = 0; i < _figures.Count; i++)
+                if (_figures[i] != null && !_figures[i].WasCollected) Place(_figures[i].transform, i, sections, boxes);
+            _shownCount = -1;
+        }
+
+        long SeatShuffleKey(int seatIndex) => (seatIndex * 2654435761u) ^ (_seed * 40503u);
+
+        void Place(Transform figure, int idx, IReadOnlyList<Transform> sections, IReadOnlyList<SectionBox> boxes)
+        {
+            if (idx < _seatOrder.Length)
+            {
+                SeatPlace seat = _seats![_seatOrder[idx]];
+                figure.SetParent(sections[seat.Section], false);
+                figure.localPosition = LocalVehicleCapture.ToUnity(seat.Local);
+                figure.localRotation = Quaternion.Euler(0f, seat.YawDegrees, 0f);
+                return;
+            }
+            int sectionCount = Math.Min(sections.Count, boxes.Count);
+            int section = idx % sectionCount;
+            figure.SetParent(sections[section], false);
+            figure.localPosition = SeatPosition(boxes[section], idx / sectionCount);
+            figure.localRotation = Quaternion.identity;
         }
 
         static Vector3 SeatPosition(SectionBox box, int slot)

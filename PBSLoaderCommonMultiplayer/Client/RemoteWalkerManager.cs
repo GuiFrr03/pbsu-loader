@@ -13,8 +13,7 @@ namespace PBSLoaderCommonMultiplayer.Client
     /// <summary>
     /// Sincroniza jogadores andando a pé (integração sem dependência rígida com o mod FreeWalk):
     /// detecta o objeto <c>AndarAPe_Jogador</c> localmente, envia <see cref="PlayerWalkerState"/> a 12 Hz e renderiza
-    /// nos outros clientes um pedestre real do Proton Bus (<see cref="MEPAI_Traffic_System_Controller.ReturnRandomPeopleNovo"/>)
-    /// com animação nativa de caminhada/parado e agachamento.
+    /// nos outros clientes um <see cref="PedestrianFigure"/> com animação nativa de caminhada/parado e agachamento.
     /// </summary>
     internal sealed class RemoteWalkerManager : IDisposable
     {
@@ -27,11 +26,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         sealed class WalkerAvatar
         {
             public ushort PlayerId;
-            public GameObject? Root;
-            public Animator? Anim;
-            public int IdAnimAnda;
-            public int IdAnimSentado;
-            public int IdAnimTipoAnda;
+            public PedestrianFigure? Figure;
+            public GameObject? Root => Figure is { Alive: true } figure ? figure.Root : null;
             public Vector3 PrevMapPos;
             public Vector3 TargetMapPos;
             public float PrevYaw;
@@ -245,25 +241,10 @@ namespace PBSLoaderCommonMultiplayer.Client
                 avatar.Root.transform.localScale = new Vector3(1f, avatar.SmoothedScaleY, 1f);
 
                 avatar.SmoothedSpeed = Mathf.Lerp(avatar.SmoothedSpeed, avatar.SpeedMs, Math.Min(1f, dt * 10f));
-                UpdateAnimation(avatar);
+                avatar.Figure!.Animate(avatar.SmoothedSpeed > 0.15f ? avatar.SmoothedSpeed : 0f, seated: false);
             }
 
             foreach (ushort id in _stale) Remove(id);
-        }
-
-        static void UpdateAnimation(WalkerAvatar avatar)
-        {
-            Animator? anim = avatar.Anim;
-            if (anim == null || anim.WasCollected) return;
-            try
-            {
-                if (!anim.enabled) anim.enabled = true;
-                if (avatar.IdAnimSentado != 0) anim.SetBool(avatar.IdAnimSentado, false);
-                if (avatar.IdAnimAnda != 0) anim.SetFloat(avatar.IdAnimAnda, avatar.SmoothedSpeed > 0.15f ? avatar.SmoothedSpeed : 0f);
-            }
-            catch
-            {
-            }
         }
 
         bool CanSpawnInScene() =>
@@ -274,120 +255,14 @@ namespace PBSLoaderCommonMultiplayer.Client
         void SpawnAvatar(WalkerAvatar avatar)
         {
             AvatarsSpawned++;
-            GameObject? go = null;
-            try
-            {
-                go = MEPAI_Traffic_System_Controller.ReturnRandomPeopleNovo(MEPAI_Traffic_System_Controller.TipoPessoaASpawn.pedestre);
-                if (go != null && !go.WasCollected)
-                {
-                    go.name = $"MP_Pedestre_{avatar.PlayerId}";
-                    PedsMEPSegueWayPointSoPedestre? ped = go.GetComponent<PedsMEPSegueWayPointSoPedestre>();
-                    GameObject? animatedBody = null;
-                    if (ped != null && !ped.WasCollected)
-                    {
-                        // O Awake do pedestre já monta o modelo ao instanciar; cada Setup3DModel a mais cria outros corpos.
-                        if (ped.modelo == null || ped.modelo.WasCollected)
-                            ped.Setup3DModel();
-                        animatedBody = ped.modelo;
-                        avatar.IdAnimAnda = ped.idAnimAnda;
-                        avatar.IdAnimSentado = ped.idAnimSentado;
-                        avatar.IdAnimTipoAnda = ped.idAnimTipoAnda;
-                        if (ped.guardaCuva != null && !ped.guardaCuva.WasCollected) ped.guardaCuva.SetActive(false);
-                    }
-                    avatar.Anim = KeepSingleBody(go, animatedBody);
-                    StripPedestrianAi(go);
-                    go.SetActive(true);
-                }
-            }
-            catch (Exception e) when (e is not OutOfMemoryException)
-            {
-                MelonLogger.Warning($"[Multiplayer] modelo de pedestre nativo indisponível ({e.GetType().Name}); usando substituto.");
-                if (go != null && !go.WasCollected) UnityEngine.Object.Destroy(go);
-                go = null;
-            }
-
-            if (go == null)
-                go = BuildFallbackFigure(avatar.PlayerId);
-
-            go.transform.SetPositionAndRotation(_anchor.ToWorld(avatar.TargetMapPos), Quaternion.Euler(0f, avatar.TargetYaw, 0f));
-            avatar.Root = go;
-        }
-
-        // O Setup3DModel do jogo põe dois corpos no pedestre (modelo, com o Animator, e modeloEmPe); o jogo alterna
-        // entre eles, mas o avatar sem IA mostraria os dois sobrepostos.
-        static Animator? KeepSingleBody(GameObject root, GameObject? preferredBody)
-        {
-            Animator[] bodies = root.GetComponentsInChildren<Animator>(true);
-            Animator? kept = null;
-            foreach (Animator body in bodies)
-            {
-                if (body == null || body.WasCollected) continue;
-                if (preferredBody != null && !preferredBody.WasCollected && body.gameObject.Pointer == preferredBody.Pointer) kept = body;
-            }
-            foreach (Animator body in bodies)
-            {
-                if (body == null || body.WasCollected) continue;
-                kept ??= body;
-                GameObject owner = body.gameObject;
-                if (owner.Pointer == root.Pointer) continue;
-                owner.SetActive(body.Pointer == kept.Pointer);
-            }
-            return kept;
-        }
-
-        internal static int CountVisibleBodies(GameObject root)
-        {
-            int visible = 0;
-            foreach (Animator body in root.GetComponentsInChildren<Animator>(false))
-                if (body != null && !body.WasCollected && body.GetComponentInChildren(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>(), false) != null) visible++;
-            return visible;
+            avatar.Figure = PedestrianFigure.Spawn($"MP_Pedestre_{avatar.PlayerId}", avatar.PlayerId);
+            avatar.Figure.Root.transform.SetPositionAndRotation(_anchor.ToWorld(avatar.TargetMapPos), Quaternion.Euler(0f, avatar.TargetYaw, 0f));
         }
 
         internal bool TryGetAvatarRoot(ushort playerId, out GameObject? root)
         {
-            root = _avatars.TryGetValue(playerId, out WalkerAvatar? avatar) && avatar.Root != null && !avatar.Root.WasCollected ? avatar.Root : null;
+            root = _avatars.TryGetValue(playerId, out WalkerAvatar? avatar) ? avatar.Root : null;
             return root != null;
-        }
-
-        static void StripPedestrianAi(GameObject go)
-        {
-            foreach (MonoBehaviour mb in go.GetComponentsInChildren<MonoBehaviour>(true))
-                if (mb != null && !mb.WasCollected) mb.enabled = false;
-            foreach (Collider col in go.GetComponentsInChildren<Collider>(true))
-                if (col != null && !col.WasCollected) col.enabled = false;
-            foreach (Rigidbody rb in go.GetComponentsInChildren<Rigidbody>(true))
-            {
-                if (rb == null || rb.WasCollected) continue;
-                rb.isKinematic = true;
-                rb.useGravity = false;
-            }
-            foreach (AudioSource src in go.GetComponentsInChildren<AudioSource>(true))
-                if (src != null && !src.WasCollected) { src.Stop(); src.enabled = false; }
-        }
-
-        static GameObject BuildFallbackFigure(ushort playerId)
-        {
-            var root = new GameObject($"MP_Pedestre_{playerId}");
-            Color color = RemotePuppet.ColorOf(playerId);
-            Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default")!;
-            var mat = new Material(shader);
-            if (mat.HasProperty("_Color")) mat.color = color;
-
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = new Vector3(0f, 0.85f, 0f);
-            body.transform.localScale = new Vector3(0.46f, 0.65f, 0.34f);
-            if (body.GetComponent<Collider>() is { } bc) bc.enabled = false;
-            if (body.GetComponent<Renderer>() is { } br) br.sharedMaterial = mat;
-
-            GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            head.transform.SetParent(root.transform, false);
-            head.transform.localPosition = new Vector3(0f, 1.62f, 0f);
-            head.transform.localScale = new Vector3(0.26f, 0.28f, 0.26f);
-            if (head.GetComponent<Collider>() is { } hc) hc.enabled = false;
-            if (head.GetComponent<Renderer>() is { } hr) hr.sharedMaterial = mat;
-
-            return root;
         }
 
         void OnPlayerRemoved(RemotePlayer player) => Remove(player.Id);
@@ -402,9 +277,8 @@ namespace PBSLoaderCommonMultiplayer.Client
 
         static void DestroyAvatar(WalkerAvatar avatar)
         {
-            if (avatar.Root != null && !avatar.Root.WasCollected) UnityEngine.Object.Destroy(avatar.Root);
-            avatar.Root = null;
-            avatar.Anim = null;
+            avatar.Figure?.Destroy();
+            avatar.Figure = null;
         }
 
         public void Dispose()

@@ -4,6 +4,7 @@ using System.Net;
 using PBSLoaderCommonMultiplayer.Protocol.Joining;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
+using PBSLoaderCommonMultiplayer.Protocol.Wire;
 
 namespace PBSLoaderCommonMultiplayer.Client
 {
@@ -41,7 +42,10 @@ namespace PBSLoaderCommonMultiplayer.Client
             if (_pacer == null && _connection.Handshake.State == JoinState.Joined && Roster.Start(_connection.Handshake.Welcome!))
             {
                 _pacer = new SnapshotPacer(Roster.SnapshotRateHz);
-                _connection.SessionPacket = packet => Roster.Apply(packet, JoinFlow.NowMs);
+                _connection.SessionPacket = packet =>
+                {
+                    if (!ApplyRide(packet)) Roster.Apply(packet, JoinFlow.NowMs);
+                };
             }
             if (!Joined || mirror == null || !_pacer!.IsDue(nowMs)) return;
             SendWalkerState();
@@ -50,8 +54,39 @@ namespace PBSLoaderCommonMultiplayer.Client
             {
                 Sections = mirror.Sections.Select(p => p with { Position = p.Position + offset }).ToArray(),
                 Passengers = Passengers,
+                DoorsOpenMask = DoorsOpen ? (byte)1 : mirror.DoorsOpenMask,
             };
             _connection.Send(_pacer.Build(shifted, nowMs).Encode(), reliable: false);
+        }
+
+        internal bool DoorsOpen { get; set; }
+
+        internal RideRoster Rides { get; } = new();
+
+        internal RideRefusal? LastRefusal { get; private set; }
+
+        internal void RequestRide(ushort driverId, byte seat)
+        {
+            LastRefusal = null;
+            _connection.Send(new RideRequest(driverId, seat).Encode(), reliable: true);
+        }
+
+        bool ApplyRide(ReadOnlySpan<byte> packet)
+        {
+            try
+            {
+                switch (MessageCodec.PeekType(packet))
+                {
+                    case MessageType.RideState: Rides.Apply(RideState.Decode(packet)); return true;
+                    case MessageType.RideOptions: Rides.Apply(RideOptions.Decode(packet)); return true;
+                    case MessageType.RideRefused: LastRefusal = RideRefused.Decode(packet).Reason; return true;
+                    default: return false;
+                }
+            }
+            catch (MalformedPacketException)
+            {
+                return true;
+            }
         }
 
         internal void AnnounceSign(string sign) => _connection.Send(new SetSign(sign).Encode(), reliable: true);

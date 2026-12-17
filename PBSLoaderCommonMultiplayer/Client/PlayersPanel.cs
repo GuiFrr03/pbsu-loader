@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using MelonLoader;
 using PBSLoaderCommonInterface;
+using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Sync;
 using UnityEngine;
 
@@ -33,6 +34,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             MelonPreferences_Entry<int> remoteVolume,
             MelonPreferences_Entry<bool> chatVisible,
             MelonPreferences_Entry<bool> feedVisible,
+            MelonPreferences_Entry<bool> acceptRides,
             Action openVehicleSwitch,
             Action leaveToMenu,
             Func<PrivateRoomHost?>? activeHost = null)
@@ -76,6 +78,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 .BotaoAcao("Sair da sessão", ConfirmLeave, perigo: true, icone: Icones.Desligar)
                 .FimSe()
                 .Se(() => _tab == 1)
+                .Secao("Carona")
+                .Preferencia(acceptRides)
                 .Secao("Áudio e visual")
                 .Preferencia(remoteVolume, 0f, 100f, 5f)
                 .Preferencia(chatVisible)
@@ -128,6 +132,16 @@ namespace PBSLoaderCommonMultiplayer.Client
         void OnRowClicked(Row row)
         {
             if (row.IsLocal) return;
+            SessionClient? game = _game();
+            if (game != null && game.Roster.OwnId is ushort own && game.Rides.Rides.RideOf(row.PlayerId)?.DriverId == own)
+            {
+                Telas.Confirmar(
+                    "Tirar do ônibus",
+                    $"Deseja tirar {row.Name} do seu ônibus? Essa pessoa só poderá subir de novo depois que você trocar de ônibus.",
+                    "Tirar",
+                    () => game.Rides.Eject(row.PlayerId));
+                return;
+            }
             PrivateRoomHost? host = _activeHost();
             if (host == null) return;
             Telas.Confirmar(
@@ -177,7 +191,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             string rawLocal = (_localPlayerName() ?? "").Trim();
             string localBase = rawLocal.Length > 0 ? rawLocal : "Você";
             string localName = isHost ? $"{localBase} (você · Host)" : $"{localBase} (você)";
-            string localState = game.IsLocalWalking ? "a pé" : "dirigindo";
+            string localState = RideStatus(game, game.Roster.OwnId ?? 0) ?? (game.IsLocalWalking ? "a pé" : "dirigindo");
             rows.Add(new Row(game.Roster.OwnId ?? 0, IsLocal: true, localName, $"{VehicleName(game.LocalVehicle.VehicleId)} · {localState}", -1f));
 
             var remotes = new List<Row>(game.Roster.Players.Count);
@@ -186,7 +200,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 game.Puppets.TryGet(player.Id, out RemotePuppet? puppet);
                 float? distance = puppet?.DistanceToCamera;
                 string where = distance == null ? "localizando…" : FormatDistance(distance.Value);
-                string status = game.IsPlayerWalking(player.Id) ? "a pé" : Status(puppet, p2p);
+                string status = RideStatus(game, player.Id) ?? (game.IsPlayerWalking(player.Id) ? "a pé" : Status(puppet, p2p));
                 remotes.Add(new Row(player.Id, IsLocal: false, player.Name, $"{VehicleName(player.Vehicle.VehicleId)} · {where} · {status}", distance ?? float.MaxValue));
             }
             remotes.Sort((a, b) =>
@@ -196,6 +210,15 @@ namespace PBSLoaderCommonMultiplayer.Client
             });
             rows.AddRange(remotes);
             return rows;
+        }
+
+        static string? RideStatus(SessionClient game, ushort playerId)
+        {
+            RideState? ride = game.Rides.Rides.RideOf(playerId);
+            if (ride == null) return null;
+            if (ride.DriverId == game.Roster.OwnId) return "no seu ônibus (clique para tirar)";
+            string driver = game.Roster.TryGet(ride.DriverId, out RemotePlayer d) ? d.Name : "outro jogador";
+            return $"de carona com {driver}";
         }
 
         static string FormatDistance(float metres) =>

@@ -189,6 +189,25 @@ namespace PBSLoaderCommonMultiplayer.Tests.Sync
         }
 
         [Fact]
+        public void ResentLayoutEndsOnlyRidesWhoseSeatMoved()
+        {
+            var book = new RideBook();
+            VehicleLayout first = RideMessageTests.Layout(seats: 4) with { PlayerId = Driver };
+            book.SetLayout(first);
+            book.Board(Passenger, new RideRequest(Driver, 0), NearOpenBus());
+            book.Board(Other, new RideRequest(Driver, 2), NearOpenBus());
+
+            Assert.Empty(book.SetLayout(first with { Seats = first.Seats.ToArray() }));
+
+            var shifted = first.Seats.ToList();
+            shifted.Insert(1, new SeatPlace(0, new Vector3(-0.6f, 1.1f, -4.6f), 180f));
+            RideEnd ended = Assert.Single(book.SetLayout(first with { Seats = shifted }));
+
+            Assert.Equal(new RideState(Other, 0, 0, RideChange.SeatRemoved), ended.Message);
+            Assert.NotNull(book.RideOf(Passenger));
+        }
+
+        [Fact]
         public void ChangingVehicleEndsRidesBothWaysAndForgetsTheLayout()
         {
             var book = new RideBook();

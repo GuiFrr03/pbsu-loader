@@ -27,6 +27,8 @@ namespace PBSLoaderCommonMultiplayer.Client
         /// <summary>Piso e parede do ônibus podem vir achatados; a física do Unity precisa de alguma espessura.</summary>
         const float MinColliderThickness = 0.05f;
 
+        const float LayoutColliderMarginMetres = 1.5f;
+
         readonly RemotePlayer _player;
         readonly VisualEntry[] _entries;
         readonly SkinEntry? _skin;
@@ -36,6 +38,7 @@ namespace PBSLoaderCommonMultiplayer.Client
         readonly List<GameObject> _sections = new();
         readonly List<BoxCollider> _colliders = new();
         bool _usesVehicleColliders;
+        VehicleLayout? _pendingLayout;
         readonly GenericPassengers _passengers;
         readonly PuppetMapMarker _mapMarker;
         readonly PuppetAudio _audio;
@@ -75,6 +78,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 section.SetActive(false);
                 _sections.Add(section);
             }
+            SectionTransforms = Transforms();
             _mapMarker = new PuppetMapMarker(_sections[0].transform, _color);
             _audio = new PuppetAudio(audioLibrary, player.Vehicle.VehicleId, _sections[_sections.Count - 1].transform, _sections[0].transform);
         }
@@ -132,6 +136,27 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal PuppetLoad Load => _activeModel is { Visible: true } model
             ? new PuppetLoad(ActiveDisplay, model.RendererCount, model.ShadowCasterCount)
             : new PuppetLoad(ActiveDisplay, 0, 0);
+
+        internal IReadOnlyList<Transform> SectionTransforms { get; }
+
+        internal bool DoorsOpen => _lastState is { DoorsOpenMask: not 0 };
+
+        /// <summary>Bancos da lista do motorista ainda livres, para os passageiros genéricos do LOD0; null usa a grade.</summary>
+        internal IReadOnlyList<SeatPlace>? PassengerSeats { get; set; }
+
+        /// <summary>Distância no chão de um ponto do mundo até a carroceria (caixa das malhas de alguma seção).</summary>
+        internal float HorizontalDistanceTo(Vector3 world)
+        {
+            IReadOnlyList<SectionBox> boxes = BestBounds() ?? new[] { PuppetBounds.Default };
+            float best = float.MaxValue;
+            for (int s = 0; s < _sections.Count && s < boxes.Count; s++)
+            {
+                Transform t = _sections[s].transform;
+                Vector3 local = Quaternion.Inverse(t.rotation) * (world - t.position);
+                best = Math.Min(best, PuppetBounds.HorizontalDistance(boxes[s], LocalVehicleCapture.ToNumerics(local)));
+            }
+            return best;
+        }
 
         /// <summary>Primeira seção, ou null depois do <see cref="Dispose"/> ou da troca de cena.</summary>
         internal Transform? Root => _sections.Count > 0 && _sections[0] != null && !_sections[0].WasCollected ? _sections[0].transform : null;
@@ -245,6 +270,7 @@ namespace PBSLoaderCommonMultiplayer.Client
             }
 
             IReadOnlyList<SectionBox>? bounds = BestBounds();
+            if (_pendingLayout != null && bounds != null) UseLayoutColliders(bounds);
             if (_hologram != null && bounds != null && !_hologramHasRealBounds)
             {
                 _hologramHasRealBounds = true;
@@ -265,7 +291,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _activeModel.UpdateAnimations(clampedDt, _lastState, _sections, DistanceToCamera);
             }
             _audio.Update(_lastState, ActiveDisplay, DistanceToCamera, timeSeconds, clampedDt);
-            _passengers.Update(_lastState.Passengers, ActiveDisplay == DisplayLod.Lod0, Transforms(), bounds);
+            _passengers.Update(_lastState.Passengers, ActiveDisplay == DisplayLod.Lod0, Transforms(), bounds, PassengerSeats);
             if (localProtected)
             {
                 if (_collidersOn) DisableColliders(timeSeconds, 0f);
@@ -515,16 +541,36 @@ namespace PBSLoaderCommonMultiplayer.Client
             return true;
         }
 
-        /// <summary>Colisores reais do ônibus do outro jogador no lugar da caixa calculada pelas malhas do pacote visual.</summary>
+        /// <summary>
+        /// Colisores reais do ônibus do outro jogador no lugar da caixa calculada pelas malhas do pacote visual. Só entram
+        /// depois que a caixa das malhas é conhecida, e só os que cabem nela.
+        /// </summary>
         internal void ApplyLayout(VehicleLayout layout)
         {
             if (layout.Colliders.Count == 0 || !layout.FitsSections(_sections.Count)) return;
+            _pendingLayout = layout;
+            if (BestBounds() is { } bounds) UseLayoutColliders(bounds);
+        }
+
+        internal int RejectedColliders { get; private set; }
+
+        void UseLayoutColliders(IReadOnlyList<SectionBox> bounds)
+        {
+            VehicleLayout layout = _pendingLayout!;
+            _pendingLayout = null;
+            List<ColliderBox> plausible = layout.Colliders
+                .Where(c => SectionSpace.FitsMeshBounds(c, bounds, LayoutColliderMarginMetres))
+                .ToList();
+            RejectedColliders = layout.Colliders.Count - plausible.Count;
+            if (RejectedColliders > 0)
+                MelonLoader.MelonLogger.Warning($"[Multiplayer] {_player.Name}: {RejectedColliders} colisor(es) maior(es) que o ônibus ignorado(s)");
+            if (plausible.Count == 0) return;
             // As caixas novas podem já tocar o ônibus local: nascem desligadas e passam pela mesma checagem de sobreposição.
             if (_collidersOn) DisableColliders(Time.unscaledTime, 0f);
             foreach (BoxCollider old in _colliders)
                 if (old != null && !old.WasCollected) UnityEngine.Object.Destroy(old);
             _colliders.Clear();
-            foreach (ColliderBox box in layout.Colliders)
+            foreach (ColliderBox box in plausible)
             {
                 GameObject section = _sections[box.Section];
                 EnsureKinematicBody(section);

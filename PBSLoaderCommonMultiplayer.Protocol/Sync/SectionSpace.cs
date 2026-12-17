@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Visual;
 
 namespace PBSLoaderCommonMultiplayer.Protocol.Sync
 {
@@ -13,6 +14,21 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
     {
         public static Vector3 ToLocal(Vector3 world, Vector3 sectionPosition, Quaternion sectionRotation) =>
             Vector3.Transform(world - sectionPosition, Quaternion.Inverse(sectionRotation));
+
+        /// <summary>
+        /// O colisor cabe na caixa das malhas da seção com folga de <paramref name="marginMetres"/>. A lista de colisores vem
+        /// do outro jogador; as malhas vêm do pacote visual do servidor, que ele não controla.
+        /// </summary>
+        public static bool FitsMeshBounds(ColliderBox collider, IReadOnlyList<SectionBox> sectionBoxes, float marginMetres)
+        {
+            if (collider.Section >= sectionBoxes.Count) return false;
+            SectionBox bounds = sectionBoxes[collider.Section];
+            Vector3 half = collider.Size * 0.5f;
+            Vector3 low = bounds.Min - new Vector3(marginMetres), high = bounds.Max + new Vector3(marginMetres);
+            Vector3 colliderLow = collider.Center - half, colliderHigh = collider.Center + half;
+            return colliderLow.X >= low.X && colliderLow.Y >= low.Y && colliderLow.Z >= low.Z
+                && colliderHigh.X <= high.X && colliderHigh.Y <= high.Y && colliderHigh.Z <= high.Z;
+        }
 
         /// <summary>Caixa alinhada à seção que contém os cantos (no mundo) de um colisor.</summary>
         public static ColliderBox Box(byte section, IReadOnlyList<Vector3> worldCorners, Vector3 sectionPosition, Quaternion sectionRotation)

@@ -55,10 +55,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
         /// </summary>
         public IReadOnlyList<RideEnd> SetLayout(VehicleLayout layout)
         {
+            _layouts.TryGetValue(layout.PlayerId, out VehicleLayout? previous);
             _layouts[layout.PlayerId] = layout;
             int seats = SeatCountOf(layout.PlayerId);
-            return EndRides(r => r.DriverId == layout.PlayerId && r.SeatIndex >= seats, RideChange.SeatRemoved);
+            return EndRides(r => r.DriverId == layout.PlayerId && (r.SeatIndex >= seats || SeatMoved(previous, layout, r.SeatIndex)), RideChange.SeatRemoved);
         }
+
+        static bool SeatMoved(VehicleLayout? previous, VehicleLayout current, int seatIndex) =>
+            previous != null && seatIndex < previous.Seats.Count && seatIndex < current.Seats.Count
+            && previous.Seats[seatIndex] != current.Seats[seatIndex];
 
         int SeatCountOf(ushort driverId) =>
             _layouts.TryGetValue(driverId, out VehicleLayout? layout) && layout.Seats.Count > 0 ? layout.Seats.Count : GenericSeatLimit;
@@ -143,14 +148,15 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Sync
         {
             if (view.PassengerWalker is not { IsActive: true } walker) return RideRefusal.NotWalking;
             if (view.DriverSnapshot is not { } snapshot || snapshot.DoorsOpenMask == 0) return RideRefusal.DoorsClosed;
-            return IsNearAnySection(walker.Position, snapshot) ? null : RideRefusal.TooFar;
+            return IsWithinBoardingReach(walker.Position, snapshot.Sections.Select(s => s.Position)) ? null : RideRefusal.TooFar;
         }
 
-        static bool IsNearAnySection(Vector3 position, VehicleSnapshot snapshot)
+        /// <summary>A regra de distância do pedido, para o cliente só oferecer a carona quando o servidor vai aceitar.</summary>
+        public static bool IsWithinBoardingReach(Vector3 position, IEnumerable<Vector3> sectionPositions)
         {
-            foreach (SectionPose section in snapshot.Sections)
+            foreach (Vector3 section in sectionPositions)
             {
-                Vector3 delta = position - section.Position;
+                Vector3 delta = position - section;
                 bool closeOnPlane = delta.X * delta.X + delta.Z * delta.Z <= MaxBoardingDistance * MaxBoardingDistance;
                 if (closeOnPlane && MathF.Abs(delta.Y) <= MaxBoardingHeight) return true;
             }
