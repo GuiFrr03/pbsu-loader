@@ -537,7 +537,7 @@ namespace PBSLoaderCommonInterface
                 catch (Exception e) { MelonLoader.MelonLogger.Warning("[Telas] ação na thread principal: " + e.Message); }
             }
             PBSLoaderCommonUtils.Entrada.Mouse.Soltar("TelaCheia", Atual != null || ConfirmacaoAberta);
-            if (TelaMods.Aberta || _quadroDaUltimaTroca == Time.frameCount) return;
+            if (TelaMods.Aberta || CommunityNoticeScreen.Busy || _quadroDaUltimaTroca == Time.frameCount) return;
             if (ConfirmacaoAberta)
             {
                 TeclasDaConfirmacao();

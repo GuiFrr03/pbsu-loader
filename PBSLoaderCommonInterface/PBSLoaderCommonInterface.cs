@@ -5,7 +5,7 @@ using PBSLoaderCommonUtils;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.12.4", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.12.5", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 
 namespace PBSLoaderCommonInterface
@@ -159,6 +159,7 @@ namespace PBSLoaderCommonInterface
             }
             using (Desempenho.Medir("painel mods")) TelaMods.Atualizar();
             using (Desempenho.Medir("paineis")) Paineis.Atualizar();
+            using (Desempenho.Medir("aviso da comunidade")) CommunityNoticeScreen.Update();
             using (Desempenho.Medir("telas cheias")) PBSLoaderCommonInterface.Telas.Atualizar();
             using (Desempenho.Medir("permissão")) PermissaoScripts.Atualizar();
             using (Desempenho.Medir("avisos de atualização")) Atualizacoes.ModUpdateNotifier.Tick();
@@ -251,6 +252,7 @@ namespace PBSLoaderCommonInterface
                     double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - ini) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                     LoggerInstance.Msg($"Tela '{t.Nome}' montada em {ms:0} ms");
                     Desempenho.Marco("montada " + t.Nome);
+                    if (t is TelaMenu) CommunityNoticeScreen.ShowOnce();
                 }
                 catch (Exception e)
                 {

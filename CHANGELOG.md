@@ -2,6 +2,10 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonInterface 0.12.5 (2026-12-17)
+
+- **Aviso de projeto da comunidade (`CommunityNoticeScreen`):** depois da abertura do jogo, uma tela cheia avisa que o PBSLoader é um projeto da comunidade feito por fãs, sem ligação ou afiliação com a MEP, e que não existe versão para celular. Embaixo ficam os grupos de suporte (Discord e Facebook). "Continuar", Enter ou Esc fecham; volta a cada vez que o jogo abre. Não aparece nos tours de inspeção.
+
 ## PBSLoaderCommonMultiplayer 0.10.0 / mp-servidor 0.9.0 (2026-12-17)
 
 - **Carona no ônibus de outro jogador (ADR-MP10):** a pé, perto de um ônibus com a porta aberta, **F** pede carona e senta no banco livre mais próximo; **E** troca para o banco livre para onde se olha; **F** de novo desce. A câmera fica no banco, o seu ônibus fica parado e você volta a ele ao descer ou se o motorista sair. Quem dirige decide: opção "Aceitar caronas" (ligada) e "Tirar do ônibus" na lista de jogadores; quem foi tirado não sobe de novo naquele ônibus. Vale no servidor dedicado (mp-servidor 0.9.0) e nas Salas Privadas. Precisa do modo a pé da PBSLoaderCommonUtils; com o FreeWalk antigo instalado a carona fica indisponível.
