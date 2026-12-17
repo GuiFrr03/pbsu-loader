@@ -6,7 +6,7 @@ using PBSLoaderCommonMultiplayer.Export;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonUtils;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.9.0", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.10.0", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 [assembly: MelonAdditionalDependencies("PBSLoaderCommonUtils", "PBSLoaderCommonInterface")]
 

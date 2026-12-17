@@ -2,6 +2,16 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.10.0 / mp-servidor 0.9.0 (2026-12-17)
+
+- **Carona no ônibus de outro jogador (ADR-MP10):** a pé, perto de um ônibus com a porta aberta, **F** pede carona e senta no banco livre mais próximo; **E** troca para o banco livre para onde se olha; **F** de novo desce. A câmera fica no banco, o seu ônibus fica parado e você volta a ele ao descer ou se o motorista sair. Quem dirige decide: opção "Aceitar caronas" (ligada) e "Tirar do ônibus" na lista de jogadores; quem foi tirado não sobe de novo naquele ônibus. Vale no servidor dedicado (mp-servidor 0.9.0) e nas Salas Privadas. Precisa do modo a pé da PBSLoaderCommonUtils; com o FreeWalk antigo instalado a carona fica indisponível.
+- **Bancos e colisores reais (`VehicleLayout`):** o ônibus de cada jogador anuncia os bancos e as caixas de colisão do próprio veículo; o fantoche usa essas caixas (as maiores que o ônibus são ignoradas) e os passageiros genéricos sentam nos bancos de verdade.
+- **Letreiro personalizado nas Salas Privadas:** as imagens de um letreiro que não existe na pasta do mapa dos outros viajam pela sala, como o visual do ônibus. Ao trocar de letreiro, a oferta antiga sai da sala.
+- **Mesmos objetos sorteados do mapa no servidor dedicado:** carros parados e outros objetos `_rand_` usam a semente do servidor e ficam iguais para todos.
+- **Motor do tráfego nos ônibus remotos:** fantoches sem som próprio usam o som de motor dos ônibus do tráfego.
+- **Boneco a pé com um corpo só:** o segundo corpo do modelo de pedestre fica escondido.
+- Compatível com servidores anteriores (protocolo 3): sem o mp-servidor 0.9.0, carona, bancos, colisores e semente do mapa ficam desligados.
+
 ## PBSLoaderCommonUtils 2.3.1 / PBSLoaderCommonInterface 0.12.4 (2026-12-16)
 
 - **Fim da travada depois de cada coleta de lixo do .NET (`FinalizerHandleRelease`, `DeferredHandleRelease`):** o finalizador dos wrappers do Il2CppInterop deixa de liberar o GC handle na thread de finalização e o entrega a uma fila que a thread principal esvazia no começo de cada quadro (até 8192 por quadro). Ler e liberar handle disputam a mesma trava do libil2cpp, e a disputa deixava um quadro de 100 a 250 ms a cada GC, em todos os mods. Desliga com a preferência `LiberarHandlesNaThreadPrincipal` (vale ao reabrir o jogo). O `sdk.txt` ganha a seção `[handles do Il2Cpp]`.
