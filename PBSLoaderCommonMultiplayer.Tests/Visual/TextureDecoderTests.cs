@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using Xunit;
 
@@ -122,6 +123,42 @@ namespace PBSLoaderCommonMultiplayer.Tests.Visual
         }
 
         // PNG RGBA de 8 bits sem filtro, montado à mão para não depender de um codificador nos testes.
+        [Fact]
+        public void CompressedPaintIsDxt1WithTheFullMipChainWhenOpaque()
+        {
+            byte[] rgba = Solid(64, 32, 200);
+            for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
+
+            EncodedTexture texture = TextureDecoder.DecodeCompressed(Png(64, 32, rgba), 2048);
+
+            Assert.Equal(TextureCodec.Dxt1, texture.Codec);
+            Assert.Equal((64, 32), (texture.Width, texture.Height));
+            Assert.Equal(TextureMips.MaxMips(64, 32), texture.Mips);
+            Assert.Equal(TextureMips.ChainBytes(64, 32, TextureCodec.Dxt1, texture.Mips), texture.Chain.Length);
+            // Um oitavo do RGBA no nível 0: é o que deixa o envio à placa de vídeo barato.
+            Assert.Equal(64 * 32 / 2, (int)TextureMips.MipBytes(64, 32, TextureCodec.Dxt1));
+        }
+
+        [Fact]
+        public void CompressedPaintWithTransparencyIsDxt5AndRespectsTheSideLimit()
+        {
+            byte[] rgba = Solid(256, 128, 120);
+            for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 60;
+
+            EncodedTexture texture = TextureDecoder.DecodeCompressed(Png(256, 128, rgba), 64);
+
+            Assert.Equal(TextureCodec.Dxt5, texture.Codec);
+            Assert.Equal((64, 32), (texture.Width, texture.Height));
+        }
+
+        [Fact]
+        public void CompressedDecodeRefusesHugeHeadersToo()
+        {
+            byte[] png = Png(8192, 4096, Array.Empty<byte>(), rows: 0);
+
+            Assert.Throws<PBSLoaderCommonMultiplayer.Protocol.Content.ContentRejectedException>(() => TextureDecoder.DecodeCompressed(png, 2048));
+        }
+
         static byte[] Png(int width, int height, byte[] rgba, int? rows = null)
         {
             using var output = new MemoryStream();

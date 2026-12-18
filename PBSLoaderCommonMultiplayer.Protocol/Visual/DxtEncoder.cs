@@ -1,19 +1,19 @@
 using System;
 using System.IO;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
-using PBSLoaderCommonMultiplayer.Protocol.Visual;
 using StbImageSharp;
 
-namespace PBSLoaderCommonMultiplayer.Server.Visual
+namespace PBSLoaderCommonMultiplayer.Protocol.Visual
 {
     /// <summary>Textura pronta para o pacote visual: dimensões, codec DXT1/DXT5, contagem de mips e cadeia binária.</summary>
-    internal sealed record EncodedTexture(int Width, int Height, TextureCodec Codec, int Mips, byte[] Chain, bool HasAlpha);
+    public sealed record EncodedTexture(int Width, int Height, TextureCodec Codec, int Mips, byte[] Chain, bool HasAlpha);
 
     /// <summary>
     /// Decodifica imagens PNG/JPG/BMP/TGA sem depender do Unity e comprime em cadeia completa de mipmaps DXT1 (BC1) ou
-    /// DXT5 (BC3), gerando arquivos <c>.pbstex</c> idênticos aos da exportação pela GPU.
+    /// DXT5 (BC3), gerando arquivos <c>.pbstex</c> idênticos aos da exportação pela GPU. O mp-servidor usa para os pacotes
+    /// visuais e o mod, para as pinturas que chegam de outros jogadores (envio à placa de vídeo bem menor que em RGBA).
     /// </summary>
-    internal static class DxtEncoder
+    public static class DxtEncoder
     {
         public const long MaxImageFileBytes = 48L << 20;
 
@@ -26,19 +26,21 @@ namespace PBSLoaderCommonMultiplayer.Server.Visual
             return EncodeImageBytes(File.ReadAllBytes(path), forceAlpha);
         }
 
-        public static EncodedTexture EncodeImageBytes(byte[] bytes, bool forceAlpha = false)
+        public static EncodedTexture EncodeImageBytes(byte[] bytes, bool forceAlpha = false, int maxSide = TextureMips.MaxSize)
         {
             ImageResult decoded = ImageResult.FromMemory(bytes, ColorComponents.RedGreenBlueAlpha);
             if (decoded.Width <= 0 || decoded.Height <= 0)
                 throw new ContentRejectedException("imagem inválida para textura");
             // O Unity usa linha 0 embaixo (V=0); StbImageSharp entrega linha 0 no topo.
             byte[] flipped = FlipVertical(decoded.Data, decoded.Width, decoded.Height);
-            return EncodeRgba(flipped, decoded.Width, decoded.Height, forceAlpha);
+            return EncodeRgba(flipped, decoded.Width, decoded.Height, forceAlpha, maxSide);
         }
 
-        public static EncodedTexture EncodeRgba(byte[] rgba, int srcWidth, int srcHeight, bool forceAlpha = false)
+        /// <summary>Codifica pixels RGBA com a linha 0 embaixo, como o Unity espera, reduzidos até <paramref name="maxSide"/>.</summary>
+        public static EncodedTexture EncodeRgba(byte[] rgba, int srcWidth, int srcHeight, bool forceAlpha = false, int maxSide = TextureMips.MaxSize)
         {
-            float scale = MathF.Min(1f, (float)TextureMips.MaxSize / Math.Max(srcWidth, srcHeight));
+            if (maxSide < TextureMips.MinSize) throw new ArgumentOutOfRangeException(nameof(maxSide));
+            float scale = MathF.Min(1f, (float)Math.Min(maxSide, TextureMips.MaxSize) / Math.Max(srcWidth, srcHeight));
             int width = Math.Max(TextureMips.MinSize, ((int)(srcWidth * scale) / 4) * 4);
             int height = Math.Max(TextureMips.MinSize, ((int)(srcHeight * scale) / 4) * 4);
 

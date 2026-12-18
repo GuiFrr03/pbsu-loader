@@ -38,14 +38,28 @@ namespace PBSLoaderCommonMultiplayer.Protocol.Visual
         public static DecodedTexture Decode(byte[] encoded, int maxSide)
         {
             ArgumentNullException.ThrowIfNull(encoded);
-            using (var header = new MemoryStream(encoded, writable: false))
-            {
-                ImageInfo? info = ImageInfo.FromStream(header);
-                if (info is { } known && (long)known.Width * known.Height > MaxDecodedPixels)
-                    throw new ContentRejectedException("image too large to decode");
-            }
+            RejectHugeHeader(encoded);
             ImageResult image = ImageResult.FromMemory(encoded, ColorComponents.RedGreenBlueAlpha);
             return FromRgba(image.Data, image.Width, image.Height, maxSide);
+        }
+
+        /// <summary>
+        /// Como <see cref="Decode"/>, mas comprimido em DXT1 (sem transparência) ou DXT5. Mais lento aqui, na thread de
+        /// trabalho, e de 4 a 8 vezes menor para enviar à placa de vídeo na thread principal.
+        /// </summary>
+        public static EncodedTexture DecodeCompressed(byte[] encoded, int maxSide)
+        {
+            ArgumentNullException.ThrowIfNull(encoded);
+            RejectHugeHeader(encoded);
+            return DxtEncoder.EncodeImageBytes(encoded, maxSide: maxSide);
+        }
+
+        static void RejectHugeHeader(byte[] encoded)
+        {
+            using var header = new MemoryStream(encoded, writable: false);
+            ImageInfo? info = ImageInfo.FromStream(header);
+            if (info is { } known && (long)known.Width * known.Height > MaxDecodedPixels)
+                throw new ContentRejectedException("image too large to decode");
         }
 
         /// <summary>

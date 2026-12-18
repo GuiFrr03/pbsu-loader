@@ -144,7 +144,7 @@ namespace PBSLoaderCommonMultiplayer.Client
                     if (!File.Exists(pair.Value) || new FileInfo(pair.Value).Length > VehicleSkin.MaxImageBytes) continue;
                     byte[] bytes = await File.ReadAllBytesAsync(pair.Value, token).ConfigureAwait(false);
                     if (!VehicleSkin.HasAcceptableSize(bytes)) continue;
-                    if (PreparedImage.Prepare(bytes, MaxTextureSide) is { } image) images[pair.Key] = image;
+                    if (PreparedImage.Prepare(bytes, MaxTextureSide, compress: true) is { } image) images[pair.Key] = image;
                 }
                 return images.Count > 0 ? images : null;
             }, token);
