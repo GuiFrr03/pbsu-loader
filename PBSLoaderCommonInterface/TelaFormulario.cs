@@ -1033,9 +1033,10 @@ namespace PBSLoaderCommonInterface
                 dica: "Cálculo mais preciso para reboques e articulados em velocidade.");
         }
 
-        void CameraEEspelhos()
+        // Método à parte: o .NET só procura o MovimentoCabeca ao compilar este corpo, que não roda com a Utils antiga.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void OpMovimentoDaCabeca()
         {
-            OpSecao("Câmera");
             // O toggle do jogo continua por trás: ele grava a própria opção ao fechar as configurações, então acompanha a
             // escolha (ligado só no Proton) para não desfazê-la.
             OpOpcoesMod("Movimento da cabeça", new[] { "Proton", "OMSI", "Desligado" },
@@ -1050,6 +1051,14 @@ namespace PBSLoaderCommonInterface
                 substitui: "tg movimento da cabeca",
                 dica: "OMSI: a cabeça é jogada para a frente ao frear e para fora nas curvas, e volta sozinha. "
                     + "Trocar de ou para Proton vale ao recomeçar a viagem.");
+        }
+
+        void CameraEEspelhos()
+        {
+            OpSecao("Câmera");
+            // Com a PBSLoaderCommonUtils antiga não existe a escolha do movimento: fica o toggle do jogo.
+            if (PBSLoaderCommonUtils.Sdk.Requer("2.4.0", "PBSLoaderCommonInterface")) OpMovimentoDaCabeca();
+            else OpChave("tg movimento da cabeca", "Movimento da cabeça");
             OpChave("tg girar camera com volante", "Girar a câmera com o volante");
             OpChave("tgGirarCamComMouse", "Girar a câmera com o mouse");
             OpChave("tg cam. volta sozinha", "Câmera interna volta ao centro");

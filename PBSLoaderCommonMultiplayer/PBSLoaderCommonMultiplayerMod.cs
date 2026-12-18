@@ -6,7 +6,7 @@ using PBSLoaderCommonMultiplayer.Export;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonUtils;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.10.2", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonMultiplayer.PBSLoaderCommonMultiplayerMod), "PBSLoaderCommonMultiplayer", "0.11.0", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 [assembly: MelonAdditionalDependencies("PBSLoaderCommonUtils", "PBSLoaderCommonInterface")]
 
@@ -29,7 +29,7 @@ namespace PBSLoaderCommonMultiplayer
 
         public override void OnInitializeMelon()
         {
-            if (!Sdk.Requer("2.2.1", ModName)) return;
+            if (!Sdk.Requer("2.4.0", ModName)) return;
             VerifyContentCodec();
             string? preparedFolder = ArgumentValue(ExportFlag);
             if (preparedFolder != null)

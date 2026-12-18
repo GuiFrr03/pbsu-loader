@@ -2,6 +2,30 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.11.0 / PBSLoaderCommonUtils 2.4.0 / PBSLoaderCommonInterface 0.13.0 (2026-12-18)
+
+Atualize os três juntos: o multiplayer 0.11.0 exige a PBSLoaderCommonUtils 2.4.0 e avisa na tela se ela for mais antiga.
+
+**PBSLoaderCommonMultiplayer 0.11.0**
+
+- **Menos travada quando alguém entra perto de você:** a pintura de cada ônibus chega à placa de vídeo comprimida em DXT, preparada numa thread de trabalho. Cada textura ia em RGBA, com 22 MB numa 2048², e custava de 27 a 38 ms de quadro; agora vai com 2,7 MB e leva de 1 a 6 ms. A pintura pode aparecer alguns segundos depois do ônibus.
+- **Ônibus próximos não são recarregados o tempo todo:** o visual que deixa de ser usado fica na memória por até 5 minutos, dentro de uma reserva de 512 MB. Antes ele saía depois de 30 s, e num terminal cheio o mesmo ônibus de 100 MB era montado de novo a cada minuto.
+- **Letreiros certos nos ônibus dos outros:** cada peça de letreiro segue o mesmo tipo que o jogo usa: LED, capelinha digital, lona de linha, lona de destino, capelinha de PVC, placas e letreiros rolantes. Ônibus de LED não mostram mais a lona, e ônibus de lona não mostram mais o LED. Se a linha não tem a imagem daquele tipo, a peça fica com a textura do próprio ônibus, como no jogo. Nos servidores dedicados, o letreiro de lona visto de média distância só fica certo depois de atualizar o mp-servidor e preparar o conteúdo de novo.
+- **Letreiros rolantes sem esticar:** eles mantêm a escala de textura do modelo e deslizam como no jogo.
+- **Chat:** o campo de texto ganha foco assim que o chat abre. Enquanto você digita, nenhuma tecla aciona o ônibus: os números não trocam a câmera, e S, espaço, F5 a F8, Shift, Ctrl e o Esc do jogo ficam desligados até enviar ou fechar.
+- O log fica mais curto: os quadros lentos que não são do multiplayer saem num resumo a cada 30 s.
+- Protocolo sem mudança: funciona com o mp-servidor 0.9.0 e com quem ainda está na 0.10.x na mesma sala.
+
+**PBSLoaderCommonUtils 2.4.0**
+
+- **Movimento da cabeça no estilo OMSI:** na câmera do motorista, a cabeça é jogada para a frente ao frear, para fora nas curvas e para baixo nos buracos, e volta ao centro sozinha. O encosto segura o movimento para trás. Quem tinha o "Movimento da cabeça" do jogo ligado passa para o OMSI; quem tinha desligado continua sem movimento.
+- **O andar a pé do PBSLoader manda:** se o mod avulso FreeWalk ainda estiver na pasta Mods, ele é desligado ao abrir o jogo, e o log avisa que dá para apagar o arquivo.
+- Para os mods: `Teclado.BloquearTeclasDiretas` corta também as teclas que o jogo lê sem passar pelo Rewired, e `Teclado.TeclaDesceu` lê a tecla mesmo com o bloqueio ligado. `MovimentoCabeca.Modo` diz e muda o movimento da cabeça.
+
+**PBSLoaderCommonInterface 0.13.0**
+
+- **Configurações → Câmera:** "Movimento da cabeça" deixa de ser liga/desliga e passa a ter três opções: Proton (o do jogo), OMSI ou Desligado. Trocar de ou para Proton vale ao recomeçar a viagem.
+
 ## PBSLoaderCommonInterface 0.12.5 (2026-12-17)
 
 - **Aviso de projeto da comunidade (`CommunityNoticeScreen`):** depois da abertura do jogo, uma tela cheia avisa que o PBSLoader é um projeto da comunidade feito por fãs, sem ligação ou afiliação com a MEP, e que não existe versão para celular. Embaixo ficam os grupos de suporte (Discord e Facebook). "Continuar", Enter ou Esc fecham; volta a cada vez que o jogo abre. Não aparece nos tours de inspeção.
