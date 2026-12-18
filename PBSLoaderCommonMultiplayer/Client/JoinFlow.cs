@@ -6,6 +6,7 @@ using PBSLoaderCommonInterface;
 using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Joining;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
+using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using PBSLoaderCommonUtils;
 using UnityEngine.SceneManagement;
 
@@ -69,6 +70,9 @@ namespace PBSLoaderCommonMultiplayer.Client
         internal string? MapDisplayName =>
             _privateMap?.Name
             ?? _session?.Catalog?.Map.Name;
+
+        /// <summary>O servidor dedicado da sessão atual; null numa sala privada.</summary>
+        internal ServerEntry? ServerEntry => _session?.Server;
 
         internal ServerConnection? Connection => _connection;
 

@@ -1072,6 +1072,19 @@ namespace PBSLoaderCommonInterface
             OpChave("tg otimizar espelhos", "Otimizar espelhos");
         }
 
+        void OpDiscord()
+        {
+            OpSecao("Discord");
+            OpOpcoesMod("Mostrar o jogo no Discord", new[] { "Ligado", "Desligado" },
+                () => PBSLoaderCommonUtils.Discord.PresencaDiscord.Ativa ? 0 : 1,
+                (i, _) => { PBSLoaderCommonUtils.Discord.PresencaDiscord.Ativa = i == 0; MelonLoader.MelonPreferences.Save(); },
+                dica: "Mostra no seu perfil o mapa, há quanto tempo você joga e o ônibus. Em sala multiplayer, mostra a sala.");
+            OpOpcoesMod("Botão de participar", new[] { "Ligado", "Desligado" },
+                () => PBSLoaderCommonUtils.Discord.PresencaDiscord.BotaoDeEntrar ? 0 : 1,
+                (i, _) => { PBSLoaderCommonUtils.Discord.PresencaDiscord.BotaoDeEntrar = i == 0; MelonLoader.MelonPreferences.Save(); },
+                dica: "Em servidor dedicado aberto, seus amigos entram pelo Discord. Salas privadas e com senha nunca mostram o botão.");
+        }
+
         void Som()
         {
             OpSecao("Efeitos sonoros");
@@ -1106,6 +1119,7 @@ namespace PBSLoaderCommonInterface
             OpChave("tg destravar opcoes ocultas", "Destravar opções ocultas");
             OpAjuda("t aviso opcoes ocultas");
             OpChave("tg mostrar news home", "Mostrar novidades na tela inicial");
+            if (PBSLoaderCommonUtils.Sdk.Atende(PBSLoaderCommonUtils.Sdk.Versao, "2.5.0")) OpDiscord();
             // Tudo o que o jogo tiver e não foi colocado acima (opções novas de versões futuras),
             // excluindo opções exclusivas de celular quando rodando no PC.
             var ignorados = new HashSet<string> { "btAjuda" };

@@ -109,6 +109,16 @@ namespace PBSLoaderCommonMultiplayer.Client
             Screen.Abrir();
         }
 
+        /// <summary>Abre a tela com o servidor do convite do Discord selecionado; devolve o motivo se não der.</summary>
+        internal string? OpenForAddress(ServerAddress address)
+        {
+            ServerEntry? entry = Servers.Entries.FirstOrDefault(e => e.Address == address);
+            if (entry == null && !Servers.AddFavorite(address.ToString(), out entry, out string? error)) return error;
+            Selected = entry;
+            Open();
+            return null;
+        }
+
         internal void Refresh()
         {
             _localMapCheckCache.Clear();

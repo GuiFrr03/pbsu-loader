@@ -2,6 +2,26 @@
 
 Cada componente tem versão e release próprios no GitHub, com a tag `<componente>-v<versão>`.
 
+## PBSLoaderCommonMultiplayer 0.12.0 / PBSLoaderCommonUtils 2.5.0 / PBSLoaderCommonInterface 0.14.0 (2026-12-18)
+
+Atualize os três juntos: o multiplayer 0.12.0 exige a PBSLoaderCommonUtils 2.5.0 e avisa na tela se ela for mais antiga.
+
+**PBSLoaderCommonUtils 2.5.0**
+
+- **Jogo no Discord:** o perfil mostra o mapa, há quanto tempo você está nele e o ônibus. No menu, aparece "No menu principal". O tempo recomeça a cada mapa novo, não a cada troca de ônibus. Se o Discord estiver fechado, o jogo segue normal e conecta quando ele abrir.
+- O jogo se registra como programa do Discord no seu usuário do Windows (só HKCU, sem administrador), para o botão de participar abrir o jogo fechado. Desligar o botão não apaga o registro: a chave é `HKCU\Software\Classes\discord-1554219761548664853`.
+- Para os mods: `PresencaDiscord.DefinirSala`, `LimparSala` e `EntradaPedida` informam a sala e recebem o pedido de entrada; `Ativa` e `BotaoDeEntrar` ligam e desligam.
+
+**PBSLoaderCommonMultiplayer 0.12.0**
+
+- **Sala no Discord:** em servidor dedicado, o perfil mostra a sala, os jogadores e o botão "Participar" para os amigos. Servidor com senha e sala privada mostram a sala, mas sem botão.
+- **Entrar pelo convite:** o clique abre a tela de servidores com o servidor do amigo selecionado; escolher ônibus e baixar o conteúdo continua com você. O convite só abre no menu principal, fora de uma sessão; fora do menu, o jogo avisa e espera.
+- Protocolo sem mudança: funciona com o mp-servidor 0.9.x.
+
+**PBSLoaderCommonInterface 0.14.0**
+
+- **Opções → Avançado → Discord:** liga e desliga "Mostrar o jogo no Discord" e o "Botão de participar".
+
 ## PBSLoaderCommonMultiplayer 0.11.0 / PBSLoaderCommonUtils 2.4.0 / PBSLoaderCommonInterface 0.13.0 (2026-12-18)
 
 Atualize os três juntos: o multiplayer 0.11.0 exige a PBSLoaderCommonUtils 2.4.0 e avisa na tela se ela for mais antiga.

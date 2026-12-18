@@ -3,6 +3,7 @@ using System.IO;
 using MelonLoader;
 using MelonLoader.Utils;
 using PBSLoaderCommonUtils.Conteudo;
+using PBSLoaderCommonUtils.Discord;
 using PBSLoaderCommonUtils.Entrada;
 using PBSLoaderCommonUtils.Interface;
 using PBSLoaderCommonUtils.Linhas;
@@ -46,6 +47,7 @@ namespace PBSLoaderCommonUtils
             FinalizerHandleRelease.Install(cat, HarmonyInstance);
             Ar.CriarPreferencias(cat);
             Faixa.CriarPreferencias(cat);
+            PresencaDiscord.CriarPreferencias(cat);
             CameraLivre.Iniciar();
             AndarAPe.Iniciar();
             MovimentoCabeca.Iniciar();
@@ -56,6 +58,7 @@ namespace PBSLoaderCommonUtils
             _sairAposLer = Environment.CommandLine.Contains("--pbsloadercommonutils-teclas-sair");
             Carregador.Iniciar();
             Teste.Iniciar();
+            PresencaDiscord.Iniciar();
         }
 
         public override void OnLateInitializeMelon() => Sdk.Seguro(AndarAPe.DepoisDeTodosIniciarem, "AndarAPe.Legado");
@@ -99,6 +102,7 @@ namespace PBSLoaderCommonUtils
             Sdk.AvisarQuadro();
             Sdk.Seguro(Carregador.Quadro, "Conteudo");
             Sdk.Seguro(Teste.Quadro, "Teste");
+            Sdk.Seguro(PresencaDiscord.Quadro, "Discord");
             if (_sairAposLer && Il2CppMep.MEPControlesBus.instance != null && _sairEm < 0) _sairEm = Time.unscaledTime + 8f;
             if (_sairEm > 0 && Time.unscaledTime > _sairEm)
             {
@@ -123,7 +127,11 @@ namespace PBSLoaderCommonUtils
             Sdk.Seguro(Carregador.QuadroTardio, "Conteudo");
         }
 
-        public override void OnApplicationQuit() => Sdk.Seguro(Salvos.GravarAgora, "Salvos");
+        public override void OnApplicationQuit()
+        {
+            Sdk.Seguro(Salvos.GravarAgora, "Salvos");
+            Sdk.Seguro(PresencaDiscord.Encerrar, "Discord");
+        }
 
         public override void OnGUI()
         {

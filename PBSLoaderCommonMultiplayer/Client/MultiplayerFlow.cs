@@ -9,6 +9,8 @@ using PBSLoaderCommonMultiplayer.Protocol.Content;
 using PBSLoaderCommonMultiplayer.Protocol.Messages;
 using PBSLoaderCommonMultiplayer.Protocol.Servers;
 using PBSLoaderCommonMultiplayer.Protocol.Visual;
+using PBSLoaderCommonUtils;
+using PBSLoaderCommonUtils.Discord;
 using PBSLoaderCommonUtils.Partida;
 
 namespace PBSLoaderCommonMultiplayer.Client
@@ -69,12 +71,44 @@ namespace PBSLoaderCommonMultiplayer.Client
             Chat = new ChatHud(() => Join.Joined, () => _chatVisible.Value, text => Join.Game?.SendChat(text));
             Feed = new EventFeedHud(() => Join.Joined, () => _feedVisible.Value);
             Community = new CommunityPrompt();
+            DiscordRoom = new DiscordRoomPublisher(Join);
+            PresencaDiscord.EntradaPedida += OnDiscordJoinRequested;
             Menu.AcaoPrincipal(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", "Servidores ou sala privada com amigos", Servers.Open, 10);
             PainelMods.Nome(PBSLoaderCommonMultiplayerMod.ModName, "Multiplayer", Icones.Globo);
             PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Trocar ônibus / pintura", OpenInSessionVehicleSwitch,
                 "Troca de ônibus ou pintura sem sair da sessão atual");
             PainelMods.Acao(PBSLoaderCommonMultiplayerMod.ModName, "Sessão Multiplayer", () => Players.Toggle(),
                 $"Abre ou fecha o painel da sessão ({PlayersPanel.Shortcut})");
+        }
+
+        internal DiscordRoomPublisher DiscordRoom { get; }
+
+        ServerAddress? _pendingDiscordJoin;
+
+        void OnDiscordJoinRequested(string secret)
+        {
+            if (!DiscordJoinSecret.TryParse(secret, out ServerAddress? address))
+            {
+                MelonLogger.Warning("[Multiplayer] convite do Discord ignorado: segredo desconhecido");
+                return;
+            }
+            _pendingDiscordJoin = address;
+        }
+
+        // O convite espera o menu principal: no carregamento do jogo ou dirigindo, a tela de servidores não abre.
+        void OpenPendingDiscordJoin()
+        {
+            if (_pendingDiscordJoin is not { } address) return;
+            if (Join.Joined || Sdk.Fase != Fase.Menu)
+            {
+                PBSLoaderCommonUtils.Interface.Avisos.Notificar(PBSLoaderCommonMultiplayerMod.ModName, "discord", PBSLoaderCommonUtils.Interface.Gravidade.Info,
+                    "Convite do Discord", "Volte ao menu principal, fora de qualquer sessão, para entrar na sala do seu amigo.", 8f);
+                return;
+            }
+            _pendingDiscordJoin = null;
+            string? problem = Servers.OpenForAddress(address);
+            if (problem != null)
+                PBSLoaderCommonUtils.Interface.Avisos.Notificar(PBSLoaderCommonMultiplayerMod.ModName, "discord", PBSLoaderCommonUtils.Interface.Gravidade.Aviso, "Convite do Discord", problem, 8f);
         }
 
         string PlayersDockTooltip()
@@ -160,6 +194,8 @@ namespace PBSLoaderCommonMultiplayer.Client
             Community.Tick();
             Servers.Tick();
             Join.Tick();
+            DiscordRoom.Tick();
+            OpenPendingDiscordJoin();
             SyncSessionEvents();
             Dock.Tick();
             Chat.Tick();
@@ -346,6 +382,8 @@ namespace PBSLoaderCommonMultiplayer.Client
                 _attachedGame.FeedEvent -= OnFeedEvent;
                 _attachedGame = null;
             }
+            PresencaDiscord.EntradaPedida -= OnDiscordJoinRequested;
+            PresencaDiscord.LimparSala();
             Chat.Dispose();
             Feed.Dispose();
             Dock.Dispose();
