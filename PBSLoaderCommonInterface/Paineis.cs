@@ -75,6 +75,7 @@ namespace PBSLoaderCommonInterface
 
         internal readonly List<Item> Itens = new();
         internal GameObject Janela;
+        internal RectTransform JanelaRt;
         // Dono que não é janela de painel (a coluna de detalhes de uma TelaCheia): remonta a si mesmo quando o painel muda.
         internal Action AoMudar;
 
@@ -285,6 +286,7 @@ namespace PBSLoaderCommonInterface
             if (p.Janela == null) return;
             UnityEngine.Object.Destroy(p.Janela);
             p.Janela = null;
+            p.JanelaRt = null;
             if (p.Aberto) Mostrar(p);
         }
 
@@ -292,8 +294,9 @@ namespace PBSLoaderCommonInterface
         {
             if (p.Janela != null && !p.Janela.WasCollected) { p.Janela.SetActive(true); return; }
             Canvas();
-            p.Janela = Montar(p).gameObject;
-            Anim.Aparecer(p.Janela, p.Janela.GetComponent<RectTransform>());
+            p.JanelaRt = Montar(p);
+            p.Janela = p.JanelaRt.gameObject;
+            Anim.Aparecer(p.Janela, p.JanelaRt);
         }
 
         internal static void Esconder(Painel p)
@@ -851,8 +854,8 @@ namespace PBSLoaderCommonInterface
             foreach (var p in _todos)
             {
                 if (!p.Aberto || p.Janela == null || p.Janela.WasCollected || !p.Janela.activeInHierarchy) continue;
-                var rt = p.Janela.GetComponent<RectTransform>();
-                if (rt != null && RectTransformUtility.RectangleContainsScreenPoint(rt, pos)) return true;
+                var rt = p.JanelaRt;
+                if (rt != null && !rt.WasCollected && RectTransformUtility.RectangleContainsScreenPoint(rt, pos, null)) return true;
             }
             return false;
         }

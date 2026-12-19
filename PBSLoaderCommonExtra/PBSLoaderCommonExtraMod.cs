@@ -180,6 +180,7 @@ public sealed class PBSLoaderCommonExtraMod : MelonMod
         }
 
         _interaction?.OnVehicleChanged();
+        _gearLever?.OnVehicleChanged();
         _screens?.Reload();
         _powertrain?.OnVehicleChanged();
         _suspension?.OnVehicleChanged();

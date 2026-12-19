@@ -44,25 +44,25 @@ namespace PBSLoaderCommonUtils.Entrada
             _tentou = true;
             try
             {
-                _segurada = Ganchar("UnityEngine.Input::GetKeyInt(UnityEngine.KeyCode)", DesvioSegurada);
-                _desceu = Ganchar("UnityEngine.Input::GetKeyDownInt(UnityEngine.KeyCode)", DesvioDesceu);
-                _subiu = Ganchar("UnityEngine.Input::GetKeyUpInt(UnityEngine.KeyCode)", DesvioSubiu);
+                Ganchar("UnityEngine.Input::GetKeyInt(UnityEngine.KeyCode)", DesvioSegurada, out _segurada);
+                Ganchar("UnityEngine.Input::GetKeyDownInt(UnityEngine.KeyCode)", DesvioDesceu, out _desceu);
+                Ganchar("UnityEngine.Input::GetKeyUpInt(UnityEngine.KeyCode)", DesvioSubiu, out _subiu);
             }
             catch (Exception e)
             {
-                // Sem o gancho, digitar no chat ainda suspende o Rewired; só as teclas lidas direto continuam valendo.
+                // Sem o gancho, digitar no chat ainda suspende o Rewired; só as teclas diretas continuam valendo.
                 MelonLogger.Warning("[Teclado] gancho das teclas diretas do jogo indisponível: " + e.Message);
                 Bloqueando = false;
+                OcultandoAlt = false;
             }
         }
 
-        static NativeHook<LerTecla> Ganchar(string icall, LerTecla desvio)
+        static void Ganchar(string icall, LerTecla desvio, out NativeHook<LerTecla> destino)
         {
             IntPtr alvo = IL2CPP.il2cpp_resolve_icall(icall);
             if (alvo == IntPtr.Zero) throw new InvalidOperationException("icall não encontrado: " + icall);
-            var gancho = new NativeHook<LerTecla>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
-            gancho.Attach();
-            return gancho;
+            destino = new NativeHook<LerTecla>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
+            destino.Attach();
         }
 
         /// <summary>A tecla desceu neste quadro, mesmo com o bloqueio ligado.</summary>

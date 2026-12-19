@@ -24,6 +24,7 @@ internal sealed class SmoothGearLever
     // Deslocamento mínimo entre marchas engatadas (1..6, R) para uma malha ser considerada peça da alavanca
     // (indicadores de marcha no painel e pedais de embreagem ficam na mesma posição entre 1..6).
     const float MinLeverDisplacement = 0.015f;
+    const float SetupGiveUpSeconds = 15f;
 
     readonly MelonLogger.Instance _log;
     readonly MelonPreferences_Entry<bool> _enabled;
@@ -32,6 +33,7 @@ internal sealed class SmoothGearLever
     bool _ready;
     bool _attempted;
     bool _morphMode;
+    float _firstSetupAttempt = -1f;
 
     // Modo morph (suporta 1 ou mais peças/materiais da alavanca simultaneamente)
     readonly List<MorphPart> _morphParts = new();
@@ -58,13 +60,14 @@ internal sealed class SmoothGearLever
         public readonly MeshFilter Filter;
         public readonly Mesh OrigMesh;
         public readonly Mesh CloneMesh;
-        public readonly Vector3[] WorkVerts;
+        public readonly Il2CppStructArray<Vector3> WorkVerts;
         public readonly Dictionary<int, Vector3[]> GearVerts;
+        public readonly int MaxGear;
         public Vector3[]? FromVerts;
         public Vector3[]? ToVerts;
         public Vector3[]? QueuedVerts;
 
-        public MorphPart(MeshRenderer renderer, MeshFilter filter, Mesh origMesh, Mesh cloneMesh, Vector3[] workVerts, Dictionary<int, Vector3[]> gearVerts)
+        public MorphPart(MeshRenderer renderer, MeshFilter filter, Mesh origMesh, Mesh cloneMesh, Il2CppStructArray<Vector3> workVerts, Dictionary<int, Vector3[]> gearVerts)
         {
             Renderer = renderer;
             Filter = filter;
@@ -72,10 +75,17 @@ internal sealed class SmoothGearLever
             CloneMesh = cloneMesh;
             WorkVerts = workVerts;
             GearVerts = gearVerts;
+            int max = 0;
+            foreach (int g in gearVerts.Keys) if (g > max) max = g;
+            MaxGear = max;
         }
 
-        public Vector3[]? VertsFor(int gear) =>
-            GearVerts.TryGetValue(gear, out var v) ? v : (GearVerts.TryGetValue(0, out var n) ? n : null);
+        public Vector3[]? VertsFor(int gear)
+        {
+            if (GearVerts.TryGetValue(gear, out var v)) return v;
+            if (gear > MaxGear && MaxGear > 0 && GearVerts.TryGetValue(MaxGear, out var m)) return m;
+            return GearVerts.TryGetValue(0, out var n) ? n : null;
+        }
     }
 
     readonly struct NeutralPart
@@ -119,19 +129,20 @@ internal sealed class SmoothGearLever
 
         if (!Veiculo.Existe)
         {
-            if (_ready || _attempted) ResetState();
+            if (_ready || _attempted) { RestoreIfNeeded(); ResetState(); }
             return;
         }
 
         var bus = Avancado.Controles;
         if (bus == null || bus.WasCollected)
         {
-            if (_ready || _attempted) ResetState();
+            if (_ready || _attempted) { RestoreIfNeeded(); ResetState(); }
             return;
         }
 
         if (_bus == null || _bus.WasCollected || _bus.Pointer != bus.Pointer)
         {
+            RestoreIfNeeded();
             ResetState();
             _bus = bus;
         }
@@ -143,7 +154,7 @@ internal sealed class SmoothGearLever
             if (!_ready) return;
         }
 
-        if (!bus.ehCambioManual || !bus.animarCambioManual) return;
+        if (!bus.ehCambioManual || bus.ehSoAutomatico || !bus.animarCambioManual) return;
 
         int gear = ResolveTargetGear(bus);
         if (gear != _lastTargetGear)
@@ -176,8 +187,8 @@ internal sealed class SmoothGearLever
         bool shifting = Veiculo.Cambio.Trocando || bus.tahTrocandoDeMarcha;
 
         // Durante a troca de marcha (ex.: 1 -> 2), o VPP passa momentaneamente por 0 (neutro).
-        // Se o input já aponta para a nova marcha engatada, usamos ela direto (sem ir pro neutro em 1<->2 e 5<->6).
-        if (desired != 0 && actual == 0)
+        // Se estiver trocando e o input já aponta para a nova marcha engatada, usamos ela direto.
+        if (shifting && desired != 0 && actual == 0)
         {
             _pendingNeutralSince = -1f;
             return desired;
@@ -189,11 +200,11 @@ internal sealed class SmoothGearLever
             return actual;
         }
 
-        // actual == 0: se veio de uma marcha engatada, segura brevemente enquanto o câmbio está trocando
-        // para não puxar pro neutro antes da nova marcha engatar (e permite 1<->2 e 5<->6 irem direto).
+        // actual == 0: se veio de uma marcha engatada, segura brevemente (Time.time para respeitar pausa)
+        // enquanto o câmbio está trocando para permitir 1<->2 e 5<->6 irem direto sem puxar pro neutro.
         if (_lastTargetGear != 0)
         {
-            float now = Time.unscaledTime;
+            float now = Time.time;
             if (_pendingNeutralSince < 0f) _pendingNeutralSince = now;
             float espera = shifting ? 0.45f : 0.08f;
             if (now - _pendingNeutralSince < espera) return _lastTargetGear;
@@ -217,7 +228,7 @@ internal sealed class SmoothGearLever
 
     void TrySetup(MEPControlesBus bus)
     {
-        if (!bus.ehCambioManual || !bus.animarCambioManual)
+        if (!bus.ehCambioManual || bus.ehSoAutomatico || !bus.animarCambioManual)
         {
             _attempted = true;
             return;
@@ -229,6 +240,10 @@ internal sealed class SmoothGearLever
             _attempted = true;
             return;
         }
+
+        float now = Time.unscaledTime;
+        if (_firstSetupAttempt < 0f) _firstSetupAttempt = now;
+        bool timedOut = now - _firstSetupAttempt >= SetupGiveUpSeconds;
 
         var busTf = bus.transform;
         var allGearArrays = new (int gear, Il2CppReferenceArray<MeshRenderer>? arr)[]
@@ -242,18 +257,31 @@ internal sealed class SmoothGearLever
             (6, bus.cambioAGB6),
         };
 
-        // Verifica se alguma malha de cambioAGBN já está carregada.
-        bool anyLoaded = false;
+        // Aguarda carregamento de cambioAGBN e pelo menos 2 outras marchas (ou timeout de 15 s).
+        bool neutralLoaded = false;
         for (int i = 0; i < neutralArr.Length; i++)
         {
             var r = neutralArr[i];
-            if (r != null && !r.WasCollected && TryComputeRendererBounds(busTf, r, out _)) { anyLoaded = true; break; }
+            if (r != null && !r.WasCollected && TryComputeRendererBounds(busTf, r, out _)) { neutralLoaded = true; break; }
         }
-        if (!anyLoaded) return; // malhas ainda carregando
+        int loadedOtherGears = 0;
+        for (int g = 0; g < allGearArrays.Length; g++)
+        {
+            var arr = allGearArrays[g].arr;
+            if (arr == null) continue;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                var r = arr[i];
+                if (r != null && !r.WasCollected && TryComputeRendererBounds(busTf, r, out _)) { loadedOtherGears++; break; }
+            }
+        }
+        if (!neutralLoaded || loadedOtherGears < 2)
+        {
+            if (timedOut) _attempted = true;
+            return;
+        }
 
         // 1. Modo morph exato por peça: avalia CADA MeshRenderer de cambioAGBN individualmente.
-        // Só entra no morph quem tiver correspondência em outras marchas E se mover de verdade entre marchas engatadas
-        // (1..6, R) — ignorando automaticamente mostradores de marcha no painel e pedais de embreagem.
         if (TrySetupMorphByDisplacement(busTf, neutralArr, allGearArrays, out int preservedCount))
         {
             _lastTargetGear = CurrentGear(bus);
@@ -266,7 +294,7 @@ internal sealed class SmoothGearLever
                 mp.QueuedVerts = null;
                 if (initVerts != null)
                 {
-                    Array.Copy(initVerts, mp.WorkVerts, mp.WorkVerts.Length);
+                    for (int k = 0; k < initVerts.Length; k++) mp.WorkVerts[k] = initVerts[k];
                     mp.CloneMesh.vertices = mp.WorkVerts;
                     mp.CloneMesh.RecalculateBounds();
                 }
@@ -334,7 +362,7 @@ internal sealed class SmoothGearLever
                 if (nVertsRaw == null || nVertsRaw.Length == 0) { preservedCount++; continue; }
 
                 int count = nVertsRaw.Length;
-                string? matName = nr.sharedMaterial != null ? nr.sharedMaterial.name : null;
+                string? matName = nr.sharedMaterial != null && !nr.sharedMaterial.WasCollected ? nr.sharedMaterial.name : null;
                 var nVerts = new Vector3[count];
                 for (int i = 0; i < count; i++) nVerts[i] = nVertsRaw[i];
 
@@ -350,7 +378,7 @@ internal sealed class SmoothGearLever
                     var (gear, arr) = allGearArrays[g];
                     if (arr == null || arr.Length == 0) continue;
 
-                    MeshRenderer? match = FindMatchingRendererInRegion(busTf, arr, searchRegion, count, matName, usedOtherRenderers);
+                    MeshRenderer? match = FindMatchingRendererInRegion(busTf, arr, searchRegion, nBounds.center, count, matName, usedOtherRenderers);
                     if (match == null) continue;
 
                     var gmf = match.GetComponent<MeshFilter>();
@@ -380,7 +408,7 @@ internal sealed class SmoothGearLever
                 clone.name = neutralMesh.name + "_SmoothMorph";
                 clone.MarkDynamic();
                 createdClones.Add((mf, neutralMesh, clone));
-                _morphParts.Add(new MorphPart(nr, mf, neutralMesh, clone, new Vector3[count], gearVerts));
+                _morphParts.Add(new MorphPart(nr, mf, neutralMesh, clone, new Il2CppStructArray<Vector3>(count), gearVerts));
 
                 for (int i = 0; i < matchedOthers.Count; i++)
                 {
@@ -440,11 +468,16 @@ internal sealed class SmoothGearLever
         Transform busTf,
         Il2CppReferenceArray<MeshRenderer> arr,
         Bounds region,
+        Vector3 neutralCenter,
         int vertexCount,
         string? matName,
         HashSet<IntPtr> alreadyUsed)
     {
-        MeshRenderer? fallback = null;
+        MeshRenderer? bestMat = null;
+        float bestMatDist = float.MaxValue;
+        MeshRenderer? bestAny = null;
+        float bestAnyDist = float.MaxValue;
+
         for (int i = 0; i < arr.Length; i++)
         {
             var r = arr[i];
@@ -455,11 +488,18 @@ internal sealed class SmoothGearLever
             if (mesh == null || mesh.WasCollected || mesh.vertexCount != vertexCount) continue;
             if (!TryComputeRendererBounds(busTf, r, out Bounds rb) || !region.Intersects(rb)) continue;
 
-            if (!string.IsNullOrEmpty(matName) && r.sharedMaterial != null && r.sharedMaterial.name == matName)
-                return r;
-            fallback ??= r;
+            float distSq = (rb.center - neutralCenter).sqrMagnitude;
+            bool sameMat = !string.IsNullOrEmpty(matName) && r.sharedMaterial != null && !r.sharedMaterial.WasCollected && r.sharedMaterial.name == matName;
+            if (sameMat)
+            {
+                if (distSq < bestMatDist) { bestMatDist = distSq; bestMat = r; }
+            }
+            else if (distSq < bestAnyDist)
+            {
+                bestAnyDist = distSq; bestAny = r;
+            }
         }
-        return fallback;
+        return bestMat ?? bestAny;
     }
 
     bool TrySetupRotationFallback(
@@ -679,8 +719,14 @@ internal sealed class SmoothGearLever
         return true;
     }
 
-    Quaternion RotationFor(int gear) =>
-        _gearRotations.TryGetValue(gear, out Quaternion q) ? q : Quaternion.identity;
+    Quaternion RotationFor(int gear)
+    {
+        if (_gearRotations.TryGetValue(gear, out Quaternion q)) return q;
+        int maxGear = 0;
+        foreach (int g in _gearRotations.Keys) if (g > maxGear) maxGear = g;
+        if (gear > maxGear && maxGear > 0 && _gearRotations.TryGetValue(maxGear, out Quaternion mq)) return mq;
+        return Quaternion.identity;
+    }
 
     // 1 <-> 2 e 5 <-> 6 vão direto no mesmo trilho sem passar pelo neutro;
     // 3 <-> 4, 4 <-> 5 e demais trocas entre marchas engatadas passam pelo neutro.
@@ -704,7 +750,8 @@ internal sealed class SmoothGearLever
             for (int i = 0; i < _morphParts.Count; i++)
             {
                 var mp = _morphParts[i];
-                var current = (Vector3[])mp.WorkVerts.Clone();
+                var current = new Vector3[mp.WorkVerts.Length];
+                for (int k = 0; k < current.Length; k++) current[k] = mp.WorkVerts[k];
                 var neutral = mp.VertsFor(0);
                 var target = mp.VertsFor(toGear);
                 mp.FromVerts = current;
@@ -794,17 +841,12 @@ internal sealed class SmoothGearLever
         }
     }
 
-    static void SetRendererVisible(MeshRenderer r, bool visible, Transform busTf)
+    static void SetRendererVisible(MeshRenderer r, bool visible)
     {
         if (r == null || r.WasCollected) return;
         if (visible)
         {
-            var tf = r.transform;
-            while (tf != null && !tf.WasCollected && tf != busTf && !r.gameObject.activeInHierarchy)
-            {
-                if (!tf.gameObject.activeSelf) tf.gameObject.SetActive(true);
-                tf = tf.parent;
-            }
+            if (!r.gameObject.activeSelf) r.gameObject.SetActive(true);
             if (!r.enabled) r.enabled = true;
         }
         else
@@ -815,12 +857,11 @@ internal sealed class SmoothGearLever
 
     void ApplyMorphVisibility(MEPControlesBus bus)
     {
-        var busTf = bus.transform;
         for (int i = 0; i < _hiddenOtherGearRenderers.Count; i++)
-            SetRendererVisible(_hiddenOtherGearRenderers[i], false, busTf);
+            SetRendererVisible(_hiddenOtherGearRenderers[i], false);
 
         for (int i = 0; i < _morphParts.Count; i++)
-            SetRendererVisible(_morphParts[i].Renderer, true, busTf);
+            SetRendererVisible(_morphParts[i].Renderer, true);
     }
 
     void ApplyRotationPose(MEPControlesBus bus)
@@ -834,7 +875,7 @@ internal sealed class SmoothGearLever
             if (kv.Key == 0) continue;
             bool shouldShow = showOriginalGear && kv.Key == _lastTargetGear;
             var list = kv.Value;
-            for (int i = 0; i < list.Count; i++) SetRendererVisible(list[i], shouldShow, busTf);
+            for (int i = 0; i < list.Count; i++) SetRendererVisible(list[i], shouldShow);
         }
 
         Quaternion busRot = busTf.rotation;
@@ -844,7 +885,7 @@ internal sealed class SmoothGearLever
             var p = _neutralParts[i];
             if (p.Renderer == null || p.Renderer.WasCollected || p.Transform == null || p.Transform.WasCollected) continue;
             bool showNeutral = !showOriginalGear;
-            SetRendererVisible(p.Renderer, showNeutral, busTf);
+            SetRendererVisible(p.Renderer, showNeutral);
             if (!showNeutral) continue;
 
             Vector3 posInBus = _pivotBusLocal + _currentRot * (p.OrigPosInBus - _pivotBusLocal);
@@ -857,6 +898,8 @@ internal sealed class SmoothGearLever
     void RestoreIfNeeded()
     {
         if (!_ready) return;
+        // Marca _ready = false antes de chamar AtualizaCambioManual() para evitar reentrância no Postfix.
+        _ready = false;
 
         if (_morphMode)
         {
@@ -890,10 +933,16 @@ internal sealed class SmoothGearLever
 
     void ResetState()
     {
+        for (int i = 0; i < _morphParts.Count; i++)
+        {
+            var clone = _morphParts[i].CloneMesh;
+            if (clone != null && !clone.WasCollected) UnityEngine.Object.Destroy(clone);
+        }
         _bus = null;
         _ready = false;
         _attempted = false;
         _morphMode = false;
+        _firstSetupAttempt = -1f;
         _morphParts.Clear();
         _hiddenOtherGearRenderers.Clear();
         _neutralParts.Clear();

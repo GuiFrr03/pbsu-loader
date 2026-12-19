@@ -160,6 +160,7 @@ namespace PBSLoaderCommonInterface
             }
             using (Desempenho.Medir("painel mods")) TelaMods.Atualizar();
             using (Desempenho.Medir("paineis")) Paineis.Atualizar();
+            BloqueioScrollCamera.AtualizarCache();
             using (Desempenho.Medir("aviso da comunidade")) CommunityNoticeScreen.Update();
             using (Desempenho.Medir("telas cheias")) PBSLoaderCommonInterface.Telas.Atualizar();
             using (Desempenho.Medir("permissão")) PermissaoScripts.Atualizar();

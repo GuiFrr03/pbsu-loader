@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
@@ -513,48 +514,60 @@ namespace PBSLoaderCommonInterface
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         delegate void LerScroll(out Vector2 ret);
 
-        static readonly LerEixo DesvioAxis = nome => BloquearEixo(nome) ? 0f : _axis.Trampoline(nome);
-        static readonly LerEixo DesvioAxisRaw = nome => BloquearEixo(nome) ? 0f : _axisRaw.Trampoline(nome);
+        static readonly LerEixo DesvioAxis = nome =>
+        {
+            try { return BloquearEixo(nome) ? 0f : _axis.Trampoline(nome); }
+            catch { try { return _axis.Trampoline(nome); } catch { return 0f; } }
+        };
+        static readonly LerEixo DesvioAxisRaw = nome =>
+        {
+            try { return BloquearEixo(nome) ? 0f : _axisRaw.Trampoline(nome); }
+            catch { try { return _axisRaw.Trampoline(nome); } catch { return 0f; } }
+        };
         static readonly LerScroll DesvioScroll = (out Vector2 ret) =>
         {
-            if (_profundidadeCamera > 0) { ret = Vector2.zero; return; }
-            _scrollDelta.Trampoline(out ret);
+            try
+            {
+                if (_profundidadeCamera > 0 && Environment.CurrentManagedThreadId == _mainThreadId) { ret = Vector2.zero; return; }
+                _scrollDelta.Trampoline(out ret);
+            }
+            catch { ret = Vector2.zero; }
         };
 
         static NativeHook<LerEixo> _axis, _axisRaw;
         static NativeHook<LerScroll> _scrollDelta;
         static bool _instalado;
+        static int _mainThreadId;
         static int _profundidadeCamera;
-        static int _frameCache = -1;
-        static bool _sobreMenuCache;
+        static volatile bool _sobreMenu;
 
-        static bool SobreMenuLateral()
+        // Chamado uma vez por quadro na thread principal (AtualizarQuadro) para não chamar APIs Unity de dentro do detour nativo.
+        internal static void AtualizarCache()
         {
-            int f = Time.frameCount;
-            if (f != _frameCache)
-            {
-                _frameCache = f;
-                _sobreMenuCache = !Vista.Assumida && (TelaAlt.MouseSobreSidebar() || Paineis.MouseSobrePainel());
-            }
-            return _sobreMenuCache;
+            _sobreMenu = !Sdk.ModoSeguro && !Vista.Assumida && (TelaAlt.MouseSobreSidebar() || Paineis.MouseSobrePainel());
         }
 
         static bool BloquearEixo(IntPtr nome)
         {
-            if (nome == IntPtr.Zero || !SobreMenuLateral()) return false;
-            string s = IL2CPP.Il2CppStringToManaged(nome);
-            return s != null && s.IndexOf("Scroll", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!_sobreMenu || nome == IntPtr.Zero || Environment.CurrentManagedThreadId != _mainThreadId) return false;
+            try
+            {
+                string s = IL2CPP.Il2CppStringToManaged(nome);
+                return s != null && s.IndexOf("Scroll", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch { return false; }
         }
 
         internal static void Instalar()
         {
             if (_instalado) return;
             _instalado = true;
+            _mainThreadId = Environment.CurrentManagedThreadId;
             try
             {
-                _axis = Ganchar("UnityEngine.Input::GetAxis(System.String)", DesvioAxis);
-                _axisRaw = Ganchar("UnityEngine.Input::GetAxisRaw(System.String)", DesvioAxisRaw);
-                _scrollDelta = Ganchar("UnityEngine.Input::get_mouseScrollDelta_Injected(UnityEngine.Vector2&)", DesvioScroll);
+                Ganchar("UnityEngine.Input::GetAxis(System.String)", DesvioAxis, out _axis);
+                Ganchar("UnityEngine.Input::GetAxisRaw(System.String)", DesvioAxisRaw, out _axisRaw);
+                Ganchar("UnityEngine.Input::get_mouseScrollDelta_Injected(UnityEngine.Vector2&)", DesvioScroll, out _scrollDelta);
             }
             catch (Exception e)
             {
@@ -562,18 +575,17 @@ namespace PBSLoaderCommonInterface
             }
         }
 
-        static NativeHook<T> Ganchar<T>(string icall, T desvio) where T : Delegate
+        static void Ganchar<T>(string icall, T desvio, out NativeHook<T> destino) where T : Delegate
         {
             IntPtr alvo = IL2CPP.il2cpp_resolve_icall(icall);
             if (alvo == IntPtr.Zero) throw new InvalidOperationException("icall não encontrado: " + icall);
-            var gancho = new NativeHook<T>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
-            gancho.Attach();
-            return gancho;
+            destino = new NativeHook<T>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
+            destino.Attach();
         }
 
         static void Entrar(out bool entrou)
         {
-            entrou = SobreMenuLateral();
+            entrou = _sobreMenu;
             if (entrou) _profundidadeCamera++;
         }
 
@@ -604,15 +616,19 @@ namespace PBSLoaderCommonInterface
     }
 
     // Quando o atalho da carroceria usa Alt, oculta LeftAlt/RightAlt das leituras nativas do jogo
-    // usando o gancho compartilhado Teclado.OcultarAlt (PBSLoaderCommonUtils) apenas durante
+    // usando o gancho compartilhado Teclado.OcultarAlt (PBSLoaderCommonUtils >= 2.6.0) apenas durante
     // MepCanvasPC.Update, MepMobileControls.Update e VPStandardInputMep.UpdateVehicle/FixedUpdateVehicle.
     internal static class BloqueioAltDirecao
     {
+        static readonly bool _suportaOcultarAlt = Sdk.Atende(Sdk.Versao, "2.6.0");
         static int _ocultarProfundidade;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void DefinirOcultarAlt(bool ocultar) => Teclado.OcultarAlt(ocultar);
 
         static bool UsaAlt()
         {
-            if (!TelaAlt.AtivoNaPartida || TelaAlt.TeclaCarroceria == null) return false;
+            if (Sdk.ModoSeguro || !_suportaOcultarAlt || !TelaAlt.AtivoNaPartida || TelaAlt.TeclaCarroceria == null) return false;
             var tecla = TelaAlt.TeclaCarroceria.Combinacao.Tecla;
             return tecla == KeyCode.LeftAlt || tecla == KeyCode.RightAlt;
         }
@@ -621,14 +637,15 @@ namespace PBSLoaderCommonInterface
         {
             entrou = UsaAlt();
             if (!entrou) return;
-            if (_ocultarProfundidade++ == 0) Teclado.OcultarAlt(true);
+            if (_ocultarProfundidade == 0) DefinirOcultarAlt(true);
+            _ocultarProfundidade++;
             Il2Cpp.MepMobileControls.apertandoAlt = false;
         }
 
         static void Sair(bool entrou)
         {
             if (!entrou) return;
-            if (_ocultarProfundidade > 0 && --_ocultarProfundidade == 0) Teclado.OcultarAlt(false);
+            if (_ocultarProfundidade > 0 && --_ocultarProfundidade == 0) DefinirOcultarAlt(false);
             Il2Cpp.MepMobileControls.apertandoAlt = false;
         }
 
@@ -662,21 +679,51 @@ namespace PBSLoaderCommonInterface
     }
 
     // Com "Rodar fora de foco" ativo (Alt+Tab), o Unity continua atualizando Input.mousePosition fora da janela,
-    // fazendo o controle por mouse/VPP esterçar o volante sozinho (ex.: tudo pra direita). Fora de foco,
-    // pausa a leitura de direção e mantém o esterçamento onde o jogador deixou até voltar ao jogo.
+    // fazendo o controle por mouse/VPP esterçar o volante sozinho. Fora de foco, pausa o mouse-steering e
+    // preserva apenas o esterçamento (deixando acelerador/freio soltarem normalmente ao perder o foco).
     internal static class BloqueioDirecaoForaDeFoco
     {
+        static bool Bloquear() => !Sdk.ModoSeguro && !Application.isFocused;
+
         [HarmonyPatch(typeof(Il2Cpp.MepMobileControls), "PegaMouseMep")]
-        static class PatchPegaMouseMep { static bool Prefix() => Application.isFocused; }
+        static class PatchPegaMouseMep { static bool Prefix() => !Bloquear(); }
 
         [HarmonyPatch(typeof(Il2Cpp.MepMobileControls), "PegaMouseMep2")]
-        static class PatchPegaMouseMep2 { static bool Prefix() => Application.isFocused; }
+        static class PatchPegaMouseMep2 { static bool Prefix() => !Bloquear(); }
+
+        struct EstadoVpp
+        {
+            public bool ativo;
+            public float steer, input, ext;
+        }
+
+        static void SalvarVpp(Il2Cpp.VPStandardInputMep inst, out EstadoVpp estado)
+        {
+            if (!Bloquear() || inst == null || inst.WasCollected) { estado = default; return; }
+            estado = new EstadoVpp { ativo = true, steer = inst.m_steerValue, input = inst.steerInput, ext = inst.externalSteer };
+        }
+
+        static void RestaurarVpp(Il2Cpp.VPStandardInputMep inst, EstadoVpp estado)
+        {
+            if (!estado.ativo || inst == null || inst.WasCollected) return;
+            inst.m_steerValue = estado.steer;
+            inst.steerInput = estado.input;
+            inst.externalSteer = estado.ext;
+        }
 
         [HarmonyPatch(typeof(Il2Cpp.VPStandardInputMep), nameof(Il2Cpp.VPStandardInputMep.UpdateVehicle))]
-        static class PatchVppUpdate { static bool Prefix() => Application.isFocused; }
+        static class PatchVppUpdate
+        {
+            static void Prefix(Il2Cpp.VPStandardInputMep __instance, out EstadoVpp __state) => SalvarVpp(__instance, out __state);
+            static void Finalizer(Il2Cpp.VPStandardInputMep __instance, EstadoVpp __state) => RestaurarVpp(__instance, __state);
+        }
 
         [HarmonyPatch(typeof(Il2Cpp.VPStandardInputMep), nameof(Il2Cpp.VPStandardInputMep.FixedUpdateVehicle))]
-        static class PatchVppFixedUpdate { static bool Prefix() => Application.isFocused; }
+        static class PatchVppFixedUpdate
+        {
+            static void Prefix(Il2Cpp.VPStandardInputMep __instance, out EstadoVpp __state) => SalvarVpp(__instance, out __state);
+            static void Finalizer(Il2Cpp.VPStandardInputMep __instance, EstadoVpp __state) => RestaurarVpp(__instance, __state);
+        }
 
         struct EstadoMobile
         {
@@ -689,7 +736,7 @@ namespace PBSLoaderCommonInterface
         {
             static void Prefix(Il2Cpp.MepMobileControls __instance, out EstadoMobile __state)
             {
-                if (Application.isFocused || __instance == null) { __state = default; return; }
+                if (!Bloquear() || __instance == null || __instance.WasCollected) { __state = default; return; }
                 __state = new EstadoMobile
                 {
                     ativo = true,
@@ -702,9 +749,9 @@ namespace PBSLoaderCommonInterface
                 };
             }
 
-            static void Postfix(Il2Cpp.MepMobileControls __instance, EstadoMobile __state)
+            static void Finalizer(Il2Cpp.MepMobileControls __instance, EstadoMobile __state)
             {
-                if (!__state.ativo || __instance == null) return;
+                if (!__state.ativo || __instance == null || __instance.WasCollected) return;
                 __instance.m_steerValue = __state.steer;
                 Il2Cpp.MepMobileControls.inputVolante = __state.inputVolante;
                 Il2Cpp.MepMobileControls.inputVolanteTemp = __state.inputVolanteTemp;

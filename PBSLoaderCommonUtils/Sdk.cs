@@ -18,7 +18,7 @@ namespace PBSLoaderCommonUtils
     public static class Sdk
     {
         /// <summary>Versão da API (semver). Mudança no primeiro número quebra mods.</summary>
-        public const string Versao = "2.5.0";
+        public const string Versao = "2.6.0";
 
         /// <summary>
         /// <paramref name="instalada"/> é pelo menos <paramref name="minima"/>? Aceita "2", "2.1" ou "2.1.3". Mínima vazia
