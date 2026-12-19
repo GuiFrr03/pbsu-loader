@@ -19,14 +19,20 @@ namespace PBSLoaderCommonUtils.Entrada
         delegate byte LerTecla(int tecla);
 
         // Os delegates de desvio precisam viver enquanto o gancho existir: o GC não pode recolhê-los.
-        static readonly LerTecla DesvioSegurada = tecla => Bloqueando ? (byte)0 : _segurada!.Trampoline(tecla);
-        static readonly LerTecla DesvioDesceu = tecla => Bloqueando ? (byte)0 : _desceu!.Trampoline(tecla);
-        static readonly LerTecla DesvioSubiu = tecla => Bloqueando ? (byte)0 : _subiu!.Trampoline(tecla);
+        static readonly LerTecla DesvioSegurada = tecla => Bloquear(tecla) ? (byte)0 : _segurada!.Trampoline(tecla);
+        static readonly LerTecla DesvioDesceu = tecla => Bloquear(tecla) ? (byte)0 : _desceu!.Trampoline(tecla);
+        static readonly LerTecla DesvioSubiu = tecla => Bloquear(tecla) ? (byte)0 : _subiu!.Trampoline(tecla);
 
         static NativeHook<LerTecla>? _segurada, _desceu, _subiu;
 
         /// <summary>Lido a cada chamada do jogo; o <see cref="Teclado"/> atualiza uma vez por quadro.</summary>
         internal static volatile bool Bloqueando;
+
+        /// <summary>Quando verdadeiro, oculta apenas LeftAlt/RightAlt das leituras diretas do jogo (sem duplicar NativeHook).</summary>
+        internal static volatile bool OcultandoAlt;
+
+        static bool Bloquear(int tecla) =>
+            Bloqueando || (OcultandoAlt && (tecla == (int)KeyCode.LeftAlt || tecla == (int)KeyCode.RightAlt));
 
         static bool _tentou;
 

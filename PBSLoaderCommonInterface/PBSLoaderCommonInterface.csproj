@@ -54,6 +54,7 @@
        faltarem (Som.ExtrairPadroes). Quem trocou um som pelo seu não perde a troca. -->
   <ItemGroup>
     <EmbeddedResource Include="sons\*.*" LogicalName="PBSLoaderCommonInterface.sons.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="icones\*.png" LogicalName="PBSLoaderCommonInterface.icones.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

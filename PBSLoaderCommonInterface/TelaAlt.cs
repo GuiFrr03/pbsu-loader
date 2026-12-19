@@ -604,49 +604,11 @@ namespace PBSLoaderCommonInterface
     }
 
     // Quando o atalho da carroceria usa Alt, oculta LeftAlt/RightAlt das leituras nativas do jogo
-    // apenas durante MepCanvasPC.Update, MepMobileControls.Update e VPStandardInputMep.UpdateVehicle/FixedUpdateVehicle.
-    // Assim o jogo nunca detecta o Alt nativo (sem centralizar a direção, sem flick e sem pausar o giro do volante),
-    // enquanto os atalhos dos mods (PBSLoaderCommonUtils) continuam lendo o Alt normalmente.
+    // usando o gancho compartilhado Teclado.OcultarAlt (PBSLoaderCommonUtils) apenas durante
+    // MepCanvasPC.Update, MepMobileControls.Update e VPStandardInputMep.UpdateVehicle/FixedUpdateVehicle.
     internal static class BloqueioAltDirecao
     {
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        delegate byte LerTecla(int tecla);
-
-        static readonly LerTecla DesvioSegurada = tecla => Ocultar(tecla) ? (byte)0 : _segurada.Trampoline(tecla);
-        static readonly LerTecla DesvioDesceu = tecla => Ocultar(tecla) ? (byte)0 : _desceu.Trampoline(tecla);
-        static readonly LerTecla DesvioSubiu = tecla => Ocultar(tecla) ? (byte)0 : _subiu.Trampoline(tecla);
-
-        static NativeHook<LerTecla> _segurada, _desceu, _subiu;
-        static bool _instalado;
         static int _ocultarProfundidade;
-
-        static bool Ocultar(int tecla) =>
-            _ocultarProfundidade > 0 && (tecla == (int)KeyCode.LeftAlt || tecla == (int)KeyCode.RightAlt);
-
-        internal static void Instalar()
-        {
-            if (_instalado) return;
-            _instalado = true;
-            try
-            {
-                _segurada = Ganchar("UnityEngine.Input::GetKeyInt(UnityEngine.KeyCode)", DesvioSegurada);
-                _desceu = Ganchar("UnityEngine.Input::GetKeyDownInt(UnityEngine.KeyCode)", DesvioDesceu);
-                _subiu = Ganchar("UnityEngine.Input::GetKeyUpInt(UnityEngine.KeyCode)", DesvioSubiu);
-            }
-            catch (Exception e)
-            {
-                MelonLoader.MelonLogger.Warning("[TelaAlt] gancho de Alt indisponível: " + e.Message);
-            }
-        }
-
-        static NativeHook<LerTecla> Ganchar(string icall, LerTecla desvio)
-        {
-            IntPtr alvo = IL2CPP.il2cpp_resolve_icall(icall);
-            if (alvo == IntPtr.Zero) throw new InvalidOperationException("icall não encontrado: " + icall);
-            var gancho = new NativeHook<LerTecla>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
-            gancho.Attach();
-            return gancho;
-        }
 
         static bool UsaAlt()
         {
@@ -659,14 +621,14 @@ namespace PBSLoaderCommonInterface
         {
             entrou = UsaAlt();
             if (!entrou) return;
-            _ocultarProfundidade++;
+            if (_ocultarProfundidade++ == 0) Teclado.OcultarAlt(true);
             Il2Cpp.MepMobileControls.apertandoAlt = false;
         }
 
         static void Sair(bool entrou)
         {
             if (!entrou) return;
-            if (_ocultarProfundidade > 0) _ocultarProfundidade--;
+            if (_ocultarProfundidade > 0 && --_ocultarProfundidade == 0) Teclado.OcultarAlt(false);
             Il2Cpp.MepMobileControls.apertandoAlt = false;
         }
 

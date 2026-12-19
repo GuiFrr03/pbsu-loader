@@ -69,7 +69,6 @@ namespace PBSLoaderCommonInterface
             TelaAlt.TeclaCarroceria = Atalhos.Registrar("PBSLoaderCommonInterface", "Carroceria", "Painel da carroceria", "LeftAlt",
                 descricao: "Abre e fecha o painel da direita com luzes, portas, ar-condicionado e outros controles do ônibus");
             BloqueioScrollCamera.Instalar();
-            BloqueioAltDirecao.Instalar();
             Theme.CriarPreferencias(cat);
             Som.CriarPreferencias(cat);
             Garagem.Previa3D.CriarPreferencias(cat);

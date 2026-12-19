@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Roda esquerda -->
+  <rect x="2.2" y="5.2" width="4.2" height="13.6" rx="1.4" />
+  <!-- Roda direita -->
+  <rect x="17.6" y="5.2" width="4.2" height="13.6" rx="1.4" />
+  <!-- Eixo horizontal -->
+  <line x1="6.4" y1="12" x2="17.6" y2="12" />
+  <!-- Trava do diferencial (X central) -->
+  <line x1="9.3" y1="8.3" x2="14.7" y2="15.7" />
+  <line x1="9.3" y1="15.7" x2="14.7" y2="8.3" />
+</svg>

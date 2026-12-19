@@ -114,7 +114,7 @@ namespace PBSLoaderCommonInterface
 
             Solido = Retangulo("PBSLoaderCommonInterface_Solido");
             Borda = Contorno("PBSLoaderCommonInterface_Borda");
-            IconeDiferencial = SpriteDiferencial("PBSLoaderCommonInterface_Diferencial");
+            IconeDiferencial = SpriteEmbutido("PBSLoaderCommonInterface.icones.diferencial.png", "PBSLoaderCommonInterface_Diferencial");
 
             GradienteLateral = Gradiente("PBSLoaderCommonInterface_GradL", 256, 1, x => Mathf.Lerp(0.92f, 0.15f, Mathf.SmoothStep(0f, 1f, x)));
             GradienteBase = Gradiente("PBSLoaderCommonInterface_GradB", 1, 256, y => Mathf.Lerp(0.85f, 0f, Mathf.SmoothStep(0f, 1f, y)));
@@ -203,42 +203,17 @@ namespace PBSLoaderCommonInterface
             return Nomear(CriarSprite(tex, new Rect(0, 0, t, t), new Vector2(0.5f, 0.5f), 100f, new Vector4(2, 2, 2, 2)), nome);
         }
 
-        // Ícone de trava do diferencial de caminhão/ônibus (duas rodas ligadas pelo eixo com X no centro).
-        static Sprite SpriteDiferencial(string nome)
+        // Carrega um ícone PNG (rasterizado de icones/*.svg) embutido na DLL.
+        static Sprite SpriteEmbutido(string recurso, string nome)
         {
-            const int t = 48;
-            const float meio = 1.85f;
-            var tex = NovaTextura(nome, t, t);
-            var px = new Il2CppStructArray<Color32>(t * t);
-
-            static float Caixa(float x, float y, float bx, float by, float r)
-            {
-                float qx = Mathf.Abs(x) - bx + r, qy = Mathf.Abs(y) - by + r;
-                return Mathf.Sqrt(Mathf.Max(qx, 0f) * Mathf.Max(qx, 0f) + Mathf.Max(qy, 0f) * Mathf.Max(qy, 0f))
-                    + Mathf.Min(Mathf.Max(qx, qy), 0f) - r;
-            }
-            static float Seg(float x, float y, float ax, float ay, float bx, float by)
-            {
-                float pax = x - ax, pay = y - ay, bax = bx - ax, bay = by - ay;
-                float h = Mathf.Clamp01((pax * bax + pay * bay) / (bax * bax + bay * bay));
-                float dx = pax - bax * h, dy = pay - bay * h;
-                return Mathf.Sqrt(dx * dx + dy * dy);
-            }
-
-            for (int y = 0; y < t; y++)
-                for (int x = 0; x < t; x++)
-                {
-                    float cx = x + 0.5f, cy = y + 0.5f;
-                    float d = Mathf.Abs(Caixa(cx - 8.5f, cy - 24f, 4.2f, 12.5f, 2.2f));
-                    d = Mathf.Min(d, Mathf.Abs(Caixa(cx - 39.5f, cy - 24f, 4.2f, 12.5f, 2.2f)));
-                    d = Mathf.Min(d, Seg(cx, cy, 12.7f, 24f, 35.3f, 24f));
-                    d = Mathf.Min(d, Seg(cx, cy, 19f, 16.5f, 29f, 31.5f));
-                    d = Mathf.Min(d, Seg(cx, cy, 19f, 31.5f, 29f, 16.5f));
-                    float a = 1f - Mathf.InverseLerp(meio - 0.8f, meio + 0.8f, d);
-                    px[y * t + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255f));
-                }
-            tex.SetPixels32(px); tex.Apply(false, true);
-            return Nomear(CriarSprite(tex, new Rect(0, 0, t, t), new Vector2(0.5f, 0.5f), 100f, Vector4.zero), nome);
+            using var s = typeof(Theme).Assembly.GetManifestResourceStream(recurso);
+            if (s == null) return null;
+            var dados = new byte[s.Length];
+            int lidos = 0;
+            while (lidos < dados.Length) { int n = s.Read(dados, lidos, dados.Length - lidos); if (n <= 0) break; lidos += n; }
+            var tex = NovaTextura(nome, 2, 2);
+            if (!ImageConversion.LoadImage(tex, dados, true)) { Object.Destroy(tex); return null; }
+            return Nomear(CriarSprite(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f, Vector4.zero), nome);
         }
 
         // ---------- texturas ----------
