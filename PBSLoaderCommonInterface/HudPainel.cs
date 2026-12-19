@@ -42,6 +42,7 @@ namespace PBSLoaderCommonInterface
         static string _marchaMostrada, _arMostrado;
         static float _paradaDesde = -10f;
         static bool _paradaAntes;
+        static float _deslocX;
 
         /// <summary>Altura que o painel ocupa agora (0 escondido), para os avisos ficarem em cima.</summary>
         internal static float Ocupa { get; private set; }
@@ -134,9 +135,13 @@ namespace PBSLoaderCommonInterface
                 return;
             }
             Construir();
-            if (!_canvas.activeSelf) _canvas.SetActive(true);
+            bool abriuAgora = !_canvas.activeSelf;
+            if (abriuAgora) { _canvas.SetActive(true); _deslocX = TelaAlt.LarguraOcupada; }
             float margem = HudAvisos.Margem?.Value ?? 24f;
-            _raiz.anchoredPosition = new Vector2(-24 - TelaAlt.LarguraOcupada, margem); // à esquerda do painel da carroceria, se aberto
+            float alvoX = TelaAlt.LarguraOcupada;
+            _deslocX = Mathf.Lerp(_deslocX, alvoX, 1f - Mathf.Exp(-Anim.Dt / 0.08f));
+            if (Mathf.Abs(_deslocX - alvoX) < 0.25f) _deslocX = alvoX;
+            _raiz.anchoredPosition = new Vector2(-24f - _deslocX, margem); // desliza para a esquerda do painel da carroceria, se aberto
             Ocupa = Altura + 8f;
 
             int vel = Mathf.RoundToInt(Mathf.Abs(Veiculo.VelocidadeKmh));

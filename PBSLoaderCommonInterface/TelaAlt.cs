@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using HarmonyLib;
+using Il2CppInterop.Runtime;
+using MelonLoader.NativeUtils;
 using PBSLoaderCommonUtils;
 using UnityEngine;
 using UnityEngine.UI;
@@ -52,7 +56,6 @@ namespace PBSLoaderCommonInterface
         // ficam no painel da direita (TelaAltCarroceria.cs).
         static readonly (string grupo, (string caminho, string icone, string rotulo)[] itens)[] Funcoes =
         {
-            ("Condução", new[] { ("btTravaDiferencial", Ico.Carro, "Trava do diferencial") }),
             ("Fotos", new[] { ("bt screenshot", Ico.Camera, "Tirar foto"), ("bt screenshot 360", Ico.Foto360, "Foto 360°") }),
         };
 
@@ -74,9 +77,10 @@ namespace PBSLoaderCommonInterface
         // Estado entre partidas (enquanto o jogo estiver aberto): sidebar aberta e seções expandidas.
         static bool _aberta;
         static readonly HashSet<string> _abertas = new() { "Veículo" };
-        static RectTransform _raizAtual;
+        static RectTransform _raizAtual, _sidebarAtual, _carroceriaAtual;
 
         internal static bool Aberta => _aberta && _raizAtual != null && !_raizAtual.WasCollected && _raizAtual.gameObject.activeInHierarchy;
+        internal static bool AtivoNaPartida => _raizAtual != null && !_raizAtual.WasCollected && _raizAtual.gameObject.activeInHierarchy;
         internal static float LarguraEsquerdaOcupada => Aberta ? Largura + Margem : 0f;
 
         sealed class Secao
@@ -112,6 +116,7 @@ namespace PBSLoaderCommonInterface
         void Sidebar()
         {
             _sidebar = Kit.Novo("Sidebar", raiz);
+            _sidebarAtual = _sidebar;
             _sidebar.anchorMin = new Vector2(0, 0); _sidebar.anchorMax = new Vector2(0, 1); _sidebar.pivot = new Vector2(0, 0.5f);
             _sidebar.offsetMin = new Vector2(Margem, Margem); _sidebar.offsetMax = new Vector2(Margem + Largura, -Margem);
             Kit.Fundo(_sidebar, Theme.Solido, Theme.Painel);
@@ -485,6 +490,266 @@ namespace PBSLoaderCommonInterface
             bool usando = TelaMods.Aberta || painel
                 || ((_aberta || _carroceriaAberta) && _raizAtual != null && !_raizAtual.WasCollected && _raizAtual.gameObject.activeInHierarchy);
             Mouse.Soltar("PBSLoaderCommonInterface", usando);
+        }
+
+        internal static bool MouseSobreSidebar()
+        {
+            var pos = Input.mousePosition;
+            return Contem(_sidebarAtual, _aberta, pos) || Contem(_carroceriaAtual, _carroceriaAberta, pos);
+        }
+
+        static bool Contem(RectTransform rt, bool aberta, Vector3 pos) =>
+            aberta && rt != null && !rt.WasCollected && rt.gameObject.activeInHierarchy
+            && RectTransformUtility.RectangleContainsScreenPoint(rt, pos, null);
+    }
+
+    // Impede que o scroll do mouse sobre as sidebars ou painéis laterais dê zoom na câmera do jogo,
+    // sem bloquear o Input.mouseScrollDelta usado pelos ScrollRects do uGUI.
+    internal static class BloqueioScrollCamera
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate float LerEixo(IntPtr nome);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate void LerScroll(out Vector2 ret);
+
+        static readonly LerEixo DesvioAxis = nome => BloquearEixo(nome) ? 0f : _axis.Trampoline(nome);
+        static readonly LerEixo DesvioAxisRaw = nome => BloquearEixo(nome) ? 0f : _axisRaw.Trampoline(nome);
+        static readonly LerScroll DesvioScroll = (out Vector2 ret) =>
+        {
+            if (_profundidadeCamera > 0) { ret = Vector2.zero; return; }
+            _scrollDelta.Trampoline(out ret);
+        };
+
+        static NativeHook<LerEixo> _axis, _axisRaw;
+        static NativeHook<LerScroll> _scrollDelta;
+        static bool _instalado;
+        static int _profundidadeCamera;
+        static int _frameCache = -1;
+        static bool _sobreMenuCache;
+
+        static bool SobreMenuLateral()
+        {
+            int f = Time.frameCount;
+            if (f != _frameCache)
+            {
+                _frameCache = f;
+                _sobreMenuCache = !Vista.Assumida && (TelaAlt.MouseSobreSidebar() || Paineis.MouseSobrePainel());
+            }
+            return _sobreMenuCache;
+        }
+
+        static bool BloquearEixo(IntPtr nome)
+        {
+            if (nome == IntPtr.Zero || !SobreMenuLateral()) return false;
+            string s = IL2CPP.Il2CppStringToManaged(nome);
+            return s != null && s.IndexOf("Scroll", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        internal static void Instalar()
+        {
+            if (_instalado) return;
+            _instalado = true;
+            try
+            {
+                _axis = Ganchar("UnityEngine.Input::GetAxis(System.String)", DesvioAxis);
+                _axisRaw = Ganchar("UnityEngine.Input::GetAxisRaw(System.String)", DesvioAxisRaw);
+                _scrollDelta = Ganchar("UnityEngine.Input::get_mouseScrollDelta_Injected(UnityEngine.Vector2&)", DesvioScroll);
+            }
+            catch (Exception e)
+            {
+                MelonLoader.MelonLogger.Warning("[TelaAlt] gancho de scroll da câmera indisponível: " + e.Message);
+            }
+        }
+
+        static NativeHook<T> Ganchar<T>(string icall, T desvio) where T : Delegate
+        {
+            IntPtr alvo = IL2CPP.il2cpp_resolve_icall(icall);
+            if (alvo == IntPtr.Zero) throw new InvalidOperationException("icall não encontrado: " + icall);
+            var gancho = new NativeHook<T>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
+            gancho.Attach();
+            return gancho;
+        }
+
+        static void Entrar(out bool entrou)
+        {
+            entrou = SobreMenuLateral();
+            if (entrou) _profundidadeCamera++;
+        }
+
+        static void Sair(bool entrou)
+        {
+            if (entrou && _profundidadeCamera > 0) _profundidadeCamera--;
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.MouseOrbitCSHARP), nameof(Il2Cpp.MouseOrbitCSHARP.ZoomExterno))]
+        static class PatchZoomExterno { static bool Prefix() => _profundidadeCamera == 0; }
+
+        [HarmonyPatch(typeof(Il2Cpp.MouseOrbitCSHARP), nameof(Il2Cpp.MouseOrbitCSHARP.ZoomInterno))]
+        static class PatchZoomInterno { static bool Prefix() => _profundidadeCamera == 0; }
+
+        [HarmonyPatch(typeof(Il2Cpp.MouseOrbitCSHARP), nameof(Il2Cpp.MouseOrbitCSHARP.Update))]
+        static class PatchUpdate
+        {
+            static void Prefix(out bool __state) => Entrar(out __state);
+            static void Finalizer(bool __state) => Sair(__state);
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.MouseOrbitCSHARP), nameof(Il2Cpp.MouseOrbitCSHARP.LateUpdate))]
+        static class PatchLateUpdate
+        {
+            static void Prefix(out bool __state) => Entrar(out __state);
+            static void Finalizer(bool __state) => Sair(__state);
+        }
+    }
+
+    // Quando o atalho da carroceria usa Alt, oculta LeftAlt/RightAlt das leituras nativas do jogo
+    // apenas durante MepCanvasPC.Update, MepMobileControls.Update e VPStandardInputMep.UpdateVehicle/FixedUpdateVehicle.
+    // Assim o jogo nunca detecta o Alt nativo (sem centralizar a direção, sem flick e sem pausar o giro do volante),
+    // enquanto os atalhos dos mods (PBSLoaderCommonUtils) continuam lendo o Alt normalmente.
+    internal static class BloqueioAltDirecao
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate byte LerTecla(int tecla);
+
+        static readonly LerTecla DesvioSegurada = tecla => Ocultar(tecla) ? (byte)0 : _segurada.Trampoline(tecla);
+        static readonly LerTecla DesvioDesceu = tecla => Ocultar(tecla) ? (byte)0 : _desceu.Trampoline(tecla);
+        static readonly LerTecla DesvioSubiu = tecla => Ocultar(tecla) ? (byte)0 : _subiu.Trampoline(tecla);
+
+        static NativeHook<LerTecla> _segurada, _desceu, _subiu;
+        static bool _instalado;
+        static int _ocultarProfundidade;
+
+        static bool Ocultar(int tecla) =>
+            _ocultarProfundidade > 0 && (tecla == (int)KeyCode.LeftAlt || tecla == (int)KeyCode.RightAlt);
+
+        internal static void Instalar()
+        {
+            if (_instalado) return;
+            _instalado = true;
+            try
+            {
+                _segurada = Ganchar("UnityEngine.Input::GetKeyInt(UnityEngine.KeyCode)", DesvioSegurada);
+                _desceu = Ganchar("UnityEngine.Input::GetKeyDownInt(UnityEngine.KeyCode)", DesvioDesceu);
+                _subiu = Ganchar("UnityEngine.Input::GetKeyUpInt(UnityEngine.KeyCode)", DesvioSubiu);
+            }
+            catch (Exception e)
+            {
+                MelonLoader.MelonLogger.Warning("[TelaAlt] gancho de Alt indisponível: " + e.Message);
+            }
+        }
+
+        static NativeHook<LerTecla> Ganchar(string icall, LerTecla desvio)
+        {
+            IntPtr alvo = IL2CPP.il2cpp_resolve_icall(icall);
+            if (alvo == IntPtr.Zero) throw new InvalidOperationException("icall não encontrado: " + icall);
+            var gancho = new NativeHook<LerTecla>(alvo, Marshal.GetFunctionPointerForDelegate(desvio));
+            gancho.Attach();
+            return gancho;
+        }
+
+        static bool UsaAlt()
+        {
+            if (!TelaAlt.AtivoNaPartida || TelaAlt.TeclaCarroceria == null) return false;
+            var tecla = TelaAlt.TeclaCarroceria.Combinacao.Tecla;
+            return tecla == KeyCode.LeftAlt || tecla == KeyCode.RightAlt;
+        }
+
+        static void Entrar(out bool entrou)
+        {
+            entrou = UsaAlt();
+            if (!entrou) return;
+            _ocultarProfundidade++;
+            Il2Cpp.MepMobileControls.apertandoAlt = false;
+        }
+
+        static void Sair(bool entrou)
+        {
+            if (!entrou) return;
+            if (_ocultarProfundidade > 0) _ocultarProfundidade--;
+            Il2Cpp.MepMobileControls.apertandoAlt = false;
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.MepCanvasPC), nameof(Il2Cpp.MepCanvasPC.Update))]
+        static class PatchCanvasPC
+        {
+            static void Prefix(out bool __state) => Entrar(out __state);
+            static void Finalizer(bool __state) => Sair(__state);
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.MepMobileControls), nameof(Il2Cpp.MepMobileControls.Update))]
+        static class PatchMobileControls
+        {
+            static void Prefix(out bool __state) => Entrar(out __state);
+            static void Finalizer(bool __state) => Sair(__state);
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.VPStandardInputMep), nameof(Il2Cpp.VPStandardInputMep.UpdateVehicle))]
+        static class PatchVppUpdate
+        {
+            static void Prefix(out bool __state) => Entrar(out __state);
+            static void Finalizer(bool __state) => Sair(__state);
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.VPStandardInputMep), nameof(Il2Cpp.VPStandardInputMep.FixedUpdateVehicle))]
+        static class PatchVppFixedUpdate
+        {
+            static void Prefix(out bool __state) => Entrar(out __state);
+            static void Finalizer(bool __state) => Sair(__state);
+        }
+    }
+
+    // Com "Rodar fora de foco" ativo (Alt+Tab), o Unity continua atualizando Input.mousePosition fora da janela,
+    // fazendo o controle por mouse/VPP esterçar o volante sozinho (ex.: tudo pra direita). Fora de foco,
+    // pausa a leitura de direção e mantém o esterçamento onde o jogador deixou até voltar ao jogo.
+    internal static class BloqueioDirecaoForaDeFoco
+    {
+        [HarmonyPatch(typeof(Il2Cpp.MepMobileControls), "PegaMouseMep")]
+        static class PatchPegaMouseMep { static bool Prefix() => Application.isFocused; }
+
+        [HarmonyPatch(typeof(Il2Cpp.MepMobileControls), "PegaMouseMep2")]
+        static class PatchPegaMouseMep2 { static bool Prefix() => Application.isFocused; }
+
+        [HarmonyPatch(typeof(Il2Cpp.VPStandardInputMep), nameof(Il2Cpp.VPStandardInputMep.UpdateVehicle))]
+        static class PatchVppUpdate { static bool Prefix() => Application.isFocused; }
+
+        [HarmonyPatch(typeof(Il2Cpp.VPStandardInputMep), nameof(Il2Cpp.VPStandardInputMep.FixedUpdateVehicle))]
+        static class PatchVppFixedUpdate { static bool Prefix() => Application.isFocused; }
+
+        struct EstadoMobile
+        {
+            public bool ativo;
+            public float steer, inputVolante, inputVolanteTemp, xSetas, alvoMouse, rawVolante;
+        }
+
+        [HarmonyPatch(typeof(Il2Cpp.MepMobileControls), nameof(Il2Cpp.MepMobileControls.Update))]
+        static class PatchMobileUpdate
+        {
+            static void Prefix(Il2Cpp.MepMobileControls __instance, out EstadoMobile __state)
+            {
+                if (Application.isFocused || __instance == null) { __state = default; return; }
+                __state = new EstadoMobile
+                {
+                    ativo = true,
+                    steer = __instance.m_steerValue,
+                    inputVolante = Il2Cpp.MepMobileControls.inputVolante,
+                    inputVolanteTemp = Il2Cpp.MepMobileControls.inputVolanteTemp,
+                    xSetas = __instance.xVolanteSetasTemp,
+                    alvoMouse = __instance.alvoMouse,
+                    rawVolante = __instance.rawInputVolante,
+                };
+            }
+
+            static void Postfix(Il2Cpp.MepMobileControls __instance, EstadoMobile __state)
+            {
+                if (!__state.ativo || __instance == null) return;
+                __instance.m_steerValue = __state.steer;
+                Il2Cpp.MepMobileControls.inputVolante = __state.inputVolante;
+                Il2Cpp.MepMobileControls.inputVolanteTemp = __state.inputVolanteTemp;
+                __instance.xVolanteSetasTemp = __state.xSetas;
+                __instance.alvoMouse = __state.alvoMouse;
+                __instance.rawInputVolante = __state.rawVolante;
+            }
         }
     }
 }

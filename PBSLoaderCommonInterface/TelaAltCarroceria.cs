@@ -19,6 +19,7 @@ namespace PBSLoaderCommonInterface
     {
         static readonly (string grupo, (string caminho, string icone, string rotulo)[] itens)[] FuncoesCarroceria =
         {
+            ("Condução", new[] { ("btTravaDiferencial", (string)null, "Trava do diferencial") }),
             ("Janelas e cabine", new[] { ("btJanelasPeds", Ico.Janela, "Janelas dos passageiros"), ("btJanelaMoto", Ico.Janela, "Janela do motorista"),
                                          ("btTampoes", Ico.Cadeado, "Tampões do teto"), ("btParasol", Ico.Brilho, "Para-sol") }),
             ("Limpadores", new[] { ("btLimpador1", Ico.Girar, "Limpador 1"), ("btLimpador 1 rapido", Ico.Girar, "Limpador 1 rápido"),
@@ -37,6 +38,7 @@ namespace PBSLoaderCommonInterface
         void Carroceria()
         {
             _carroceria = Kit.Novo("Carroceria", raiz);
+            _carroceriaAtual = _carroceria;
             _carroceria.anchorMin = new Vector2(1, 0); _carroceria.anchorMax = new Vector2(1, 1); _carroceria.pivot = new Vector2(1, 0.5f);
             _carroceria.offsetMin = new Vector2(-Margem - LarguraCarroceria, Margem); _carroceria.offsetMax = new Vector2(-Margem, -Margem);
             Kit.Fundo(_carroceria, Theme.Solido, Theme.Painel);
@@ -71,7 +73,23 @@ namespace PBSLoaderCommonInterface
             {
                 var rotulo = RotuloGrupo(conteudo, grupo);
                 var botoes = new List<Kit.Botao>();
-                foreach (var (caminho, icone, texto) in itens) botoes.Add(Item(conteudo, caminho, icone, texto, null));
+                foreach (var (caminho, icone, texto) in itens)
+                {
+                    var b = Item(conteudo, caminho, icone, texto, null);
+                    if (caminho == "btTravaDiferencial" && Theme.IconeDiferencial != null)
+                    {
+                        var ic = Kit.Novo("Icone", b.go.transform);
+                        if (b.rotulo != null) ic.SetSiblingIndex(b.rotulo.transform.GetSiblingIndex());
+                        Kit.Tam(ic, 21, 21);
+                        var img = ic.gameObject.AddComponent<Image>();
+                        img.sprite = Theme.IconeDiferencial;
+                        img.preserveAspect = true;
+                        img.raycastTarget = false;
+                        img.color = Theme.TextoDim;
+                        b.visual.icone = img;
+                    }
+                    botoes.Add(b);
+                }
                 EsconderRotuloSemItens(rotulo, botoes);
             }
             AnimacoesCarroceria(conteudo);

@@ -845,6 +845,18 @@ namespace PBSLoaderCommonInterface
             }
         }
 
+        internal static bool MouseSobrePainel()
+        {
+            var pos = Input.mousePosition;
+            foreach (var p in _todos)
+            {
+                if (!p.Aberto || p.Janela == null || p.Janela.WasCollected || !p.Janela.activeInHierarchy) continue;
+                var rt = p.Janela.GetComponent<RectTransform>();
+                if (rt != null && RectTransformUtility.RectangleContainsScreenPoint(rt, pos)) return true;
+            }
+            return false;
+        }
+
         internal static string Diagnostico()
         {
             var sb = new System.Text.StringBuilder();

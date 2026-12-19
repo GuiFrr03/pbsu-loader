@@ -5,7 +5,7 @@ using PBSLoaderCommonUtils;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.14.0", "nzrn")]
+[assembly: MelonInfo(typeof(PBSLoaderCommonInterface.PBSLoaderCommonInterfaceMod), "PBSLoaderCommonInterface", "0.15.0", "nzrn")]
 [assembly: MelonGame(null, "Proton Bus Simulator")]
 
 namespace PBSLoaderCommonInterface
@@ -66,8 +66,10 @@ namespace PBSLoaderCommonInterface
             }, "Depuração: grava a UI em UserData e audita o layout");
             TelaAlt.TeclaMenu = Atalhos.Registrar("PBSLoaderCommonInterface", "MenuLateral", "Menu lateral da viagem", "BackQuote",
                 descricao: "Abre e fecha o menu lateral durante a partida");
-            TelaAlt.TeclaCarroceria = Atalhos.Registrar("PBSLoaderCommonInterface", "Carroceria", "Painel da carroceria", "",
+            TelaAlt.TeclaCarroceria = Atalhos.Registrar("PBSLoaderCommonInterface", "Carroceria", "Painel da carroceria", "LeftAlt",
                 descricao: "Abre e fecha o painel da direita com luzes, portas, ar-condicionado e outros controles do ônibus");
+            BloqueioScrollCamera.Instalar();
+            BloqueioAltDirecao.Instalar();
             Theme.CriarPreferencias(cat);
             Som.CriarPreferencias(cat);
             Garagem.Previa3D.CriarPreferencias(cat);
