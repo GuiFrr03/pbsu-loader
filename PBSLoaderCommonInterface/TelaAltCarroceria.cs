@@ -75,8 +75,12 @@ namespace PBSLoaderCommonInterface
                 var botoes = new List<Kit.Botao>();
                 foreach (var (caminho, icone, texto) in itens)
                 {
-                    var b = Item(conteudo, caminho, icone, texto, null);
-                    if (caminho == "btTravaDiferencial" && Theme.IconeDiferencial != null)
+                    bool usarDiferencial = caminho == "btTravaDiferencial" && Theme.IconeDiferencial != null;
+                    var iconeGlifo = caminho == "btTravaDiferencial" ? (usarDiferencial ? null : Ico.Carro) : icone;
+                    var b = Item(conteudo, caminho, iconeGlifo, texto, null);
+                    var estado = EstadoDe(caminho);
+                    if (estado != null) Sync(() => b.Selecionado(estado()));
+                    if (usarDiferencial)
                     {
                         var ic = Kit.Novo("Icone", b.go.transform);
                         if (b.rotulo != null) ic.SetSiblingIndex(b.rotulo.transform.GetSiblingIndex());
@@ -106,6 +110,35 @@ namespace PBSLoaderCommonInterface
                 // Teste automático (print do PBSLoaderCommonUtils): abre o painel uma vez, assim que houver ônibus.
                 if (_abrirNoTeste && Veiculo.Existe && Time.unscaledTime > 20f) { _abrirNoTeste = false; AbrirCarroceria(true); }
             });
+        }
+
+        // Estado ligado/desligado de cada botão original, lido do controlador do ônibus (o mesmo
+        // padrão visual dos demais toggles da interface: Selecionado = bloco invertido).
+        static Func<bool> EstadoDe(string caminho)
+        {
+            switch (caminho)
+            {
+                case "btTravaDiferencial": return () => Estado(c => c.diferencialTravado);
+                case "btJanelasPeds": return () => Estado(c => c.janelasAbertas);
+                case "btJanelaMoto": return () => Veiculo.Cabine.JanelaMotoristaAberta;
+                case "btTampoes": return () => Estado(c => c.tampaoAEM1aberto);
+                case "btParasol": return () => Estado(c => c.parasolAtivadoASU);
+                case "btLimpador1": return () => Estado(c => c.limpadoresAtivados && !c.limpadoresRapidosLigados);
+                case "btLimpador 1 rapido": return () => Estado(c => c.limpadoresRapidosLigados);
+                case "btLimpador 2": return () => Estado(c => c.limpadoresAtivados2 && !c.limpadoresRapidosLigados2);
+                case "btLimpador 2 rapido": return () => Estado(c => c.limpadoresRapidosLigados2);
+                default: return null;
+            }
+        }
+
+        static bool Estado(Func<Il2CppMep.MEPControlesBus, bool> ler)
+        {
+            try
+            {
+                var c = Avancado.Controles;
+                return c != null && !c.WasCollected && ler(c);
+            }
+            catch { return false; }
         }
 
         // Animações do mod do ônibus (btAnim ... btAnim (9)), em grade de 5; o grupo some sem nenhuma.
